@@ -3876,7 +3876,10 @@ def test_requests_from_other_sites_are_logged_out():
         # Following a link to the app, or loading it in an iframe, keeps the login.
         navigation = {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"}
         assert user(**navigation) == "admin"
-        assert user(
-            **{"Sec-Fetch-Site": "cross-site"}, Origin="https://docs.partner.example"
-        ) == "admin"
-
+        assert (
+            user(
+                **{"Sec-Fetch-Site": "cross-site"},
+                Origin="https://docs.partner.example",
+            )
+            == "admin"
+        )
