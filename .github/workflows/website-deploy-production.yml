@@ -97,11 +97,14 @@ jobs:
         run: bash scripts/upload_website_s3.sh js/_website/build gradio-website "" production
       # Pages keep their URL across deploys, so CloudFront must drop its copies.
       # /* counts as one path; the first 1,000 paths of a month are free.
+      # The wait gives up after 10 min. A slower invalidation still completes, so
+      # a timeout is only a warning: the files are already in S3.
       - name: Invalidate the CloudFront cache
         run: |
           id=$(aws cloudfront create-invalidation --distribution-id EPI6UBGVEERLY \
             --paths '/*' --query Invalidation.Id --output text)
-          aws cloudfront wait invalidation-completed --distribution-id EPI6UBGVEERLY --id "$id"
+          aws cloudfront wait invalidation-completed --distribution-id EPI6UBGVEERLY --id "$id" ||
+            echo "::warning::Invalidation $id is still in progress after 10 min. CloudFront completes it on its own."
 
   deploy-cloudflare:
     name: "website-deploy-cloudflare"
