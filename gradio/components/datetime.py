@@ -167,6 +167,10 @@ class DateTime(FormComponent):
                     delta = timedelta(minutes=num)
                 else:
                     delta = timedelta(seconds=num)
+                if self.timezone:
+                    return (datetime.now(pytz.utc) - delta).astimezone(
+                        pytz.timezone(self.timezone)
+                    )
                 return datetime.now() - delta
             else:
                 raise ValueError("Invalid 'now' time format")

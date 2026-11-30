@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 from typing import cast
 
 import pytest
@@ -95,6 +96,21 @@ class TestDateTimePreprocess:
         dt = gr.DateTime(timezone="US/Pacific")
         now = datetime.now().timestamp()
         assert within_range(dt.preprocess("now - 12d"), now - 12 * 24 * 60 * 60)
+
+    def test_preprocess_now_uses_timezone_for_datetime_type(self):
+        dt = gr.DateTime(type="datetime", timezone="Asia/Tokyo")
+        explicit = cast(datetime, dt.preprocess("2020-02-01 08:10:25"))
+        relative = cast(datetime, dt.preprocess("now - 3h"))
+        assert relative.utcoffset() == explicit.utcoffset()
+        assert relative - explicit > timedelta(0)
+
+    def test_preprocess_now_uses_timezone_for_string_type(self):
+        dt = gr.DateTime(type="string", timezone="Asia/Tokyo")
+        result = datetime.strptime(cast(str, dt.preprocess("now - 3h")), dt.time_format)
+        expected = datetime.strptime(
+            cast(str, dt.postprocess(time.time() - 3 * 60 * 60)), dt.time_format
+        )
+        assert abs((result - expected).total_seconds()) < 5
 
     def test_preprocess_invalid_now_raises(self):
         """Malformed 'now' expressions raise ValueError."""
