@@ -205,6 +205,9 @@
 		evt.preventDefault();
 		evt.stopPropagation();
 		dragging = false;
+		// The browser empties dataTransfer once the drop event is dispatched,
+		// and tick() in Svelte's async mode waits past that point.
+		const files = Array.from(evt.dataTransfer?.files ?? []);
 
 		if (value) {
 			handle_clear();
@@ -213,7 +216,7 @@
 
 		active_source = "upload";
 		await tick();
-		upload_input.load_files_from_drop(evt);
+		upload_input.load_dropped_files(files);
 	}
 </script>
 
