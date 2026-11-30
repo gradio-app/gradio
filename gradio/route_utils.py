@@ -1076,12 +1076,19 @@ def is_cross_origin_browser_request(request: fastapi.Request) -> bool:
 
     `Sec-Fetch-Site` is the reliable signal: browsers set it on every request to
     a secure origin and page scripts cannot change it. Where it is missing (older
-    browsers, plain-HTTP hosts) the `Origin` is compared with `Host`. A
-    client-supplied `X-Forwarded-Host` is deliberately not consulted there, since
-    a cross-origin page can set that header itself. Requests with neither header
-    come from non-browser clients, which carry no visitor cookies.
+    browsers, plain-HTTP hosts) the `Origin` is compared with `Host`, and with
+    `X-Forwarded-Host` for proxies that replace `Host`. Another site's page
+    cannot send `X-Forwarded-Host` itself: it is not a header browsers allow
+    without a CORS preflight, and `CustomCORSMiddleware` refuses it there.
+    Requests with neither header come from non-browser clients, which carry no
+    visitor cookies.
     """
     return _is_cross_origin(request.headers)
+
+
+# Headers a proxy sets to describe the original request. Pages on other origins
+# are not allowed to send them (see `CustomCORSMiddleware.preflight_response`).
+FORWARDED_HEADERS = ("forwarded", "x-forwarded-host", "x-forwarded-proto")
 
 
 def _is_cross_origin(headers: Headers) -> bool:
@@ -1091,8 +1098,15 @@ def _is_cross_origin(headers: Headers) -> bool:
     origin = headers.get("origin")
     if origin is None:
         return False
-    host = (headers.get("host") or "").strip().lower()
-    return not host or urlparse(origin).netloc.lower() != host
+    parsed = urlparse(origin.strip().lower())
+    # Some proxies append the default port to Host; browsers leave it out of Origin.
+    default_port = {"http": ":80", "https": ":443"}.get(parsed.scheme, ":")
+    hosts = [
+        host.split(",")[0].strip().lower().removesuffix(default_port)
+        for host in (headers.get("host"), headers.get("x-forwarded-host"))
+        if host
+    ]
+    return parsed.netloc.removesuffix(default_port) not in hosts
 
 
 def resolve_trusted_origins(
@@ -1257,7 +1271,13 @@ class CustomCORSMiddleware:
             headers["Access-Control-Allow-Origin"] = origin
         requested_headers = request_headers.get("access-control-request-headers")
         if requested_headers is not None:
-            headers["Access-Control-Allow-Headers"] = requested_headers
+            # A page on another origin has no business describing itself as a
+            # proxy; the same-origin check relies on these being a proxy's own.
+            headers["Access-Control-Allow-Headers"] = ", ".join(
+                header
+                for header in requested_headers.split(",")
+                if header.strip().lower() not in FORWARDED_HEADERS
+            )
         return PlainTextResponse("OK", status_code=200, headers=headers)
 
     async def simple_response(

@@ -3869,10 +3869,23 @@ def test_requests_from_other_sites_are_logged_out():
         assert user(**{"Sec-Fetch-Site": "cross-site"}, **other) is None
         # A sibling subdomain is another origin too.
         assert user(**{"Sec-Fetch-Site": "same-site"}) is None
-        # Browsers that send no Sec-Fetch-Site: Origin is compared with Host, and
-        # X-Forwarded-Host is ignored because a page can set it itself.
+        # Browsers that send no Sec-Fetch-Site: Origin is compared with Host, or
+        # with X-Forwarded-Host when a proxy replaced Host.
         assert user(Origin="https://app.example") == "admin"
-        assert user(**other, **{"X-Forwarded-Host": "evil.example"}) is None
+        assert user(**other) is None
+        proxied = {"Host": "127.0.0.1:7860", "X-Forwarded-Host": "app.example"}
+        assert user(Origin="https://app.example", **proxied) == "admin"
+        assert user(**other, **proxied) is None
+        # Another site's page cannot send X-Forwarded-Host: the preflight refuses it.
+        preflight = client.options(
+            "/gradio_api/user",
+            headers={
+                **other,
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "content-type, x-forwarded-host",
+            },
+        )
+        assert preflight.headers["access-control-allow-headers"] == "content-type"
         # Following a link to the app, or loading it in an iframe, keeps the login.
         navigation = {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"}
         assert user(**navigation) == "admin"
