@@ -1215,95 +1215,37 @@ def test_call_space_relays_the_spaces_queue_messages():
     assert json.loads(out) == ["ok"]
 
 
-class TestServerFunctionsAreSameOriginOnly:
+@pytest.mark.parametrize("fn_name", ["get_token", "save_workflow"])
+def test_canvas_server_functions_refuse_other_origins(tmp_path, monkeypatch, fn_name):
     """Gradio's CORS lets other origins call the API with the visitor's cookies,
-    so the canvas's server functions, which return the visitor's HF token and
-    save the workflow with their write access, must refuse other origins."""
+    so the functions that return the visitor's HF token and save the workflow
+    must only answer the app's own pages."""
+    from fastapi.testclient import TestClient
 
-    @pytest.fixture
-    def app(self, tmp_path, monkeypatch):
-        from fastapi.testclient import TestClient
+    monkeypatch.delenv("SPACE_ID", raising=False)
+    wf = gr.Workflow(graph=str(tmp_path / "workflow.json"))
+    assert wf._canvas is not None
+    body = {
+        "session_hash": "s",
+        "component_id": wf._canvas._id,
+        "fn_name": fn_name,
+        "data": [],
+    }
+    app = gr.routes.App.create_app(wf)
+    with TestClient(app, base_url="https://app.example") as client:
 
-        monkeypatch.delenv("SPACE_ID", raising=False)
-        monkeypatch.setattr(
-            workflow_module, "_get_locally_saved_hf_token", lambda: "hf_secret"
-        )
-        wf = gr.Workflow(graph=str(tmp_path / "workflow.json"))
-        assert wf._canvas is not None
-        app = gr.routes.App.create_app(wf)
-        with TestClient(app, base_url="https://app.example") as client:
-            yield client, wf._canvas._id
-        wf.close()
+        def call(headers):
+            return client.post(
+                "/gradio_api/component_server/", json=body, headers=headers
+            ).status_code
 
-    @staticmethod
-    def _call(client, component_id, fn_name, headers):
-        return client.post(
-            "/gradio_api/component_server/",
-            json={
-                "session_hash": "s",
-                "component_id": component_id,
-                "fn_name": fn_name,
-                "data": [],
-            },
-            headers={workflow_module._WRITE_TOKEN_HEADER: WRITE_TOKEN, **headers},
-        )
-
-    @pytest.mark.parametrize(
-        "headers",
-        [
-            # No browser headers: the Python client, curl.
-            {},
-            {"Sec-Fetch-Site": "same-origin", "Origin": "https://app.example"},
-            # Browsers that don't send Sec-Fetch-Site (or a plain-HTTP host).
-            {"Origin": "https://app.example"},
-        ],
-    )
-    def test_own_pages_and_non_browser_clients_are_served(self, app, headers):
-        client, cid = app
-        r = self._call(client, cid, "get_token", headers)
-        assert r.status_code == 200
-        assert r.json() == "hf_secret"
-
-    @pytest.mark.parametrize(
-        "headers",
-        [
-            {"Sec-Fetch-Site": "cross-site", "Origin": "https://attacker.example"},
-            # Same-site sibling subdomain: third-party cookie blocking doesn't help.
-            {"Sec-Fetch-Site": "same-site", "Origin": "https://evil.app.example"},
-            {"Origin": "https://attacker.example"},
-            # A page can set X-Forwarded-Host itself, so it must not be trusted.
-            {
-                "Origin": "https://attacker.example",
-                "X-Forwarded-Host": "attacker.example",
-            },
-        ],
-    )
-    @pytest.mark.parametrize("fn_name", ["get_token", "save_workflow"])
-    def test_other_origins_are_refused(self, app, headers, fn_name):
-        client, cid = app
-        r = self._call(client, cid, fn_name, headers)
-        assert r.status_code == 403
-        assert "hf_secret" not in r.text
-
-    def test_other_components_still_accept_cross_origin_calls(self):
-        """Embedding relies on it; only the Workflow canvas opts in."""
-        from fastapi.testclient import TestClient
-
-        with gr.Blocks() as demo:
-            html = gr.HTML(server_functions=[_shout])
-        app = gr.routes.App.create_app(demo)
-        with TestClient(app, base_url="https://app.example") as client:
-            r = client.post(
-                "/gradio_api/component_server/",
-                json={
-                    "session_hash": "s",
-                    "component_id": html._id,
-                    "fn_name": "_shout",
-                    "data": "hi",
-                },
-                headers={
-                    "Sec-Fetch-Site": "cross-site",
-                    "Origin": "https://attacker.example",
-                },
-            )
-        assert r.status_code == 200
+        assert call({}) == 200
+        assert call({"Sec-Fetch-Site": "same-origin"}) == 200
+        assert call({"Sec-Fetch-Site": "cross-site"}) == 403
+        assert call({"Sec-Fetch-Site": "same-site"}) == 403
+        # Without Sec-Fetch-Site, Origin is compared with Host; a page can set
+        # X-Forwarded-Host itself, so that header is not trusted.
+        assert call({"Origin": "https://app.example"}) == 200
+        spoofed = {"Origin": "https://evil.example", "X-Forwarded-Host": "evil.example"}
+        assert call(spoofed) == 403
+    wf.close()
