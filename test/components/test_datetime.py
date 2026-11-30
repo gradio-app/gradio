@@ -1,8 +1,8 @@
-import time
 from datetime import datetime, timedelta, timezone
 from typing import cast
 
 import pytest
+import pytz
 
 import gradio as gr
 
@@ -102,15 +102,18 @@ class TestDateTimePreprocess:
         explicit = cast(datetime, dt.preprocess("2020-02-01 08:10:25"))
         relative = cast(datetime, dt.preprocess("now - 3h"))
         assert relative.utcoffset() == explicit.utcoffset()
-        assert relative - explicit > timedelta(0)
+        expected = datetime.now(timezone.utc) - timedelta(hours=3)
+        assert abs((relative - expected).total_seconds()) < 5
 
     def test_preprocess_now_uses_timezone_for_string_type(self):
-        dt = gr.DateTime(type="string", timezone="Asia/Tokyo")
-        result = datetime.strptime(cast(str, dt.preprocess("now - 3h")), dt.time_format)
-        expected = datetime.strptime(
-            cast(str, dt.postprocess(time.time() - 3 * 60 * 60)), dt.time_format
-        )
-        assert abs((result - expected).total_seconds()) < 5
+        # Two zones, so the test fails on any host if the server's local time is used
+        for tz in ("Asia/Tokyo", "Asia/Kolkata"):
+            dt = gr.DateTime(type="string", timezone=tz)
+            result = datetime.strptime(
+                cast(str, dt.preprocess("now - 3h")), dt.time_format
+            )
+            expected = datetime.now(pytz.timezone(tz)) - timedelta(hours=3)
+            assert abs((result - expected.replace(tzinfo=None)).total_seconds()) < 5
 
     def test_preprocess_now_keeps_utc_offset_across_dst(self, monkeypatch):
         class FixedDatetime(datetime):
