@@ -1043,6 +1043,49 @@ describe("Live media of a WebRTC stream", () => {
 	});
 });
 
+describe("Outputs that arrive faster than their images load", () => {
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
+
+	test("an image shows once loaded, and only the latest output waiting loads next", async () => {
+		const loads: { src: string; finish: () => void }[] = [];
+		class SlowImage {
+			onload: (() => void) | null = null;
+			onerror: (() => void) | null = null;
+			set src(url: string) {
+				loads.push({ src: url, finish: () => this.onload?.() });
+			}
+		}
+		vi.stubGlobal("Image", SlowImage);
+		const output = (name: string): typeof fake_value => ({
+			...fake_value,
+			url: `https://example.com/${name}.png`
+		});
+		const { container, set_data } = await render(Image, {
+			...default_props,
+			interactive: false,
+			value: output("a")
+		});
+		const shown = (): string | null | undefined =>
+			container.querySelector("img")?.getAttribute("src");
+		expect(shown()).toBe(output("a").url);
+
+		await set_data({ value: output("b") });
+		await set_data({ value: output("c") });
+		await set_data({ value: output("d") });
+		expect(shown()).toBe(output("a").url);
+		expect(loads.map((l) => l.src)).toEqual([output("b").url]);
+
+		loads[0].finish();
+		await waitFor(() => expect(shown()).toBe(output("b").url));
+		expect(loads.map((l) => l.src)).toEqual([output("b").url, output("d").url]);
+		loads[1].finish();
+		await waitFor(() => expect(shown()).toBe(output("d").url));
+	});
+});
+
 describe("get_data", () => {
 	afterEach(() => cleanup());
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from "svelte";
 	import type { SelectData } from "@gradio/utils";
 	import { uploadToHuggingFace } from "@gradio/utils";
 	import {
@@ -64,6 +65,47 @@
 	};
 
 	let image_container: HTMLElement;
+
+	// A stream's next output can arrive before its image has loaded, and a new
+	// src drops the load in flight, so far from the server the image would
+	// never update. Each image loads off screen and shows once loaded; of
+	// those that arrive meanwhile, only the latest is kept.
+	let shown_url: string | null = $state(null);
+	let loading_url: string | null = null;
+	let queued_url: string | null = null;
+
+	function load(url: string): void {
+		loading_url = url;
+		const img = new window.Image();
+		img.onload = img.onerror = () => {
+			if (loading_url !== url) return;
+			shown_url = url;
+			loading_url = null;
+			const next = queued_url;
+			queued_url = null;
+			if (next) load(next);
+		};
+		img.src = url;
+	}
+
+	$effect(() => {
+		const url = value?.url ?? null;
+		untrack(() => {
+			if (!url) {
+				shown_url = loading_url = queued_url = null;
+			} else if (url === shown_url) {
+				loading_url = queued_url = null;
+			} else if (url === loading_url) {
+				queued_url = null;
+			} else if (shown_url === null && loading_url === null) {
+				shown_url = url;
+			} else if (loading_url) {
+				queued_url = url;
+			} else {
+				load(url);
+			}
+		});
+	});
 
 	// The live media of a WebRTC stream
 	const live = $derived(live_stream);
@@ -137,7 +179,7 @@
 		<button onclick={handle_click}>
 			<div class:selectable class="image-frame">
 				<Image
-					src={value.url}
+					src={shown_url ?? value.url}
 					restProps={{ loading: "lazy", alt: alt_text ?? "" }}
 					{onload}
 				/>
