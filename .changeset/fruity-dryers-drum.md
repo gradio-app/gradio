@@ -2,4 +2,4 @@
 "gradio": minor
 ---
 
-feat:Restrict gr.Workflow canvas server functions to same-origin requests
+feat:Treat requests from other sites' pages as logged out, and add trusted_origins
