@@ -112,6 +112,19 @@ class TestDateTimePreprocess:
         )
         assert abs((result - expected).total_seconds()) < 5
 
+    def test_preprocess_now_keeps_utc_offset_across_dst(self, monkeypatch):
+        class FixedDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                # 2026-11-01 04:00 PST, a few hours after the US fall-back
+                return datetime(2026, 11, 1, 12, 0, tzinfo=timezone.utc).astimezone(tz)
+
+        monkeypatch.setattr(gr.components.datetime, "datetime", FixedDatetime)
+        dt = gr.DateTime(type="datetime", timezone="US/Pacific")
+        result = cast(datetime, dt.preprocess("now - 1d"))
+        assert result.replace(tzinfo=None) == datetime(2026, 10, 31, 5, 0)
+        assert result.utcoffset() == timedelta(hours=-7)
+
     def test_preprocess_invalid_now_raises(self):
         """Malformed 'now' expressions raise ValueError."""
         dt = gr.DateTime(timezone="US/Pacific")
