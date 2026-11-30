@@ -1217,7 +1217,7 @@ export function submit(
 			suffix: string,
 			body: unknown,
 			keepalive = false
-		): void => {
+		): Promise<void> =>
 			job.then(
 				async () => {
 					if (!event_id_final || (!suffix && rate_limited)) return;
@@ -1246,6 +1246,30 @@ export function submit(
 				},
 				() => {}
 			);
+
+		// The server reads only a stream's newest chunk, so for camera frames,
+		// one at a time is sent and of those taken meanwhile only the latest
+		// waits. Otherwise an upload slower than the camera queues them up and
+		// the output falls further and further behind. Other chunks (audio) all go.
+		const latest_frame_only =
+			streamed_inputs.size > 0 &&
+			[...streamed_inputs].every((id) =>
+				is_streaming_webcam(config.components.find((c) => c.id === id))
+			);
+		let frame_in_flight = false;
+		let waiting_frame: unknown = null;
+		const send_frame = (body: unknown): void => {
+			if (frame_in_flight) {
+				waiting_frame = body;
+				return;
+			}
+			frame_in_flight = true;
+			post_to_event("", body).finally(() => {
+				frame_in_flight = false;
+				const next = waiting_frame;
+				waiting_frame = null;
+				if (next !== null) send_frame(next);
+			});
 		};
 
 		const iterator: SubmitIterable<GradioEvent> = {
@@ -1261,7 +1285,9 @@ export function submit(
 			},
 			cancel,
 			send_chunk: (payload: Record<string, unknown>) => {
-				post_to_event("", { ...payload, session_hash: this.session_hash });
+				const body = { ...payload, session_hash: this.session_hash };
+				if (latest_frame_only) send_frame(body);
+				else post_to_event("", body);
 				// The saved output is the last one, so keep the other inputs in step,
 				// after the job has written the first ones.
 				job.then(
@@ -1295,6 +1321,7 @@ export function submit(
 				// With read_to_end, messages keep coming until the event is over;
 				// keepalive lets the request outlive a page being unloaded
 				if (!options?.read_to_end) close();
+				waiting_frame = null;
 				post_to_event("/close", {}, options?.keepalive);
 			},
 			event_id: () => event_id_final,

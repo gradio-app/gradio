@@ -303,6 +303,52 @@ describe("submit iterator", () => {
 		expect(chunks).toBe(1);
 	});
 
+	test.each([
+		[
+			"a camera sends one frame at a time, then the latest",
+			"image",
+			["f1", "f4"]
+		],
+		["audio sends every chunk", "audio", ["f1", "f2", "f3", "f4"]]
+	])("chunks taken faster than they upload: %s", async (_, type, expected) => {
+		const app = await Client.connect("hmb/hello_world");
+		app.stream_status.open = true;
+		const dependency = app.config!.dependencies[0];
+		const input = app.config!.components.find(
+			(c) => c.id === dependency.inputs[0]
+		)!;
+		input.type = type;
+		input.props.streaming = true;
+		dependency.connection = "stream";
+		dependency.targets = [[input.id, "stream"]];
+		let release: () => void = () => {};
+		const first_held = new Promise<void>((r) => (release = r));
+		const sent: string[] = [];
+		server.use(
+			http.post(`${direct_space_url}/queue/join`, () =>
+				HttpResponse.json({ event_id: "frames" })
+			),
+			http.post(`${direct_space_url}/stream/frames`, async ({ request }) => {
+				const { data } = (await request.json()) as { data: string[] };
+				sent.push(data[0]);
+				if (data[0] === "f1") await first_held;
+				return HttpResponse.json({ msg: "success" });
+			})
+		);
+
+		const iterator = app.submit("/predict", ["hi"]);
+		await iterator.wait_for_id();
+		for (const frame of ["f1", "f2", "f3", "f4"]) {
+			iterator.send_chunk({ data: [frame] });
+		}
+		await vi.waitFor(() => expect(sent).toContain("f1"));
+		release();
+		await vi.waitFor(() => expect(sent.length).toBe(expected.length));
+		await new Promise((r) => setTimeout(r, 50));
+		expect([...sent].sort()).toEqual(expected);
+		await iterator.return();
+	});
+
 	test("a join refused with 429 reports the rate limit and ends the stream", async () => {
 		const app = await Client.connect("hmb/hello_world", {
 			events: ["data", "status"]
