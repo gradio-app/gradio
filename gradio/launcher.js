@@ -461,7 +461,7 @@ a { color: inherit; text-decoration: none; }
 /* ---- the tab ---- */
 .tab {
   position: fixed; right: 0; bottom: 0; z-index: 2147483000;
-  height: 44px; min-width: 54px; padding: 0 16px 0 17px;
+  height: 50px; min-width: 62px; padding: 0 18px 0 19px;
   display: flex; align-items: center; justify-content: center; gap: 9px;
   background: var(--panel); color: var(--text);
   border: 1px solid var(--hairline); border-width: 1px 0 0 1px; border-radius: 12px 0 0 0;
@@ -471,6 +471,8 @@ a { color: inherit; text-decoration: none; }
 }
 .tab:hover { background: var(--chip); }
 .tab.open { background: var(--chip); }
+.tab .logo { width: 25px; height: 25px; }
+.tab > .i { width: 18px; height: 18px; }
 .tab.off .logo { filter: grayscale(1); opacity: .45; }
 .tab.peek { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; border-color: var(--accent-line); }
 .tab.peek code { font-size: 12px; font-weight: 400; }
@@ -496,7 +498,7 @@ a { color: inherit; text-decoration: none; }
 /* ---- the panel ---- */
 .scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 2147482998; display: none; }
 .pop {
-  position: fixed; right: 10px; bottom: 54px; z-index: 2147482999;
+  position: fixed; right: 10px; bottom: 60px; z-index: 2147482999;
   width: 316px; max-height: calc(100vh - 80px); overflow: auto;
   background: var(--panel); border: 1px solid var(--hairline); border-radius: 12px;
   box-shadow: var(--shadow); display: flex; flex-direction: column;
