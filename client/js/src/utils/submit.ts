@@ -21,6 +21,7 @@ import {
 	BROKEN_CONNECTION_MSG,
 	NO_API_INFO_MSG,
 	QUEUE_FULL_MSG,
+	RATE_LIMITED_MSG,
 	SSE_URL,
 	SSE_DATA_URL,
 	RESET_URL,
@@ -609,7 +610,20 @@ export function submit(
 		}
 
 		function report_join_error(response: any, status: number): boolean {
-			if (status === 503) {
+			if (status === 429) {
+				fire_event({
+					type: "status",
+					stage: "error",
+					message: RATE_LIMITED_MSG,
+					// Otherwise a streaming input would join again on its next chunk
+					stream_ended: true,
+					queue: true,
+					endpoint: _endpoint,
+					fn_index,
+					time: new Date(),
+					visible: true
+				});
+			} else if (status === 503) {
 				fire_event({
 					type: "status",
 					stage: "error",
@@ -1197,6 +1211,7 @@ export function submit(
 			return new Promise((resolve) => resolvers.push(resolve));
 		}
 
+		let rate_limited = false;
 		// The event id is only known once queue/join has responded.
 		const post_to_event = (
 			suffix: string,
@@ -1204,14 +1219,30 @@ export function submit(
 			keepalive = false
 		): void => {
 			job.then(
-				() => {
-					if (!event_id_final) return;
-					this.post_data(
+				async () => {
+					if (!event_id_final || (!suffix && rate_limited)) return;
+					const [, status] = await this.post_data(
 						`${config.root}${api_prefix}/stream/${event_id_final}${suffix}`,
 						body,
 						undefined,
 						keepalive
 					);
+					// A rate limiter in front of the app (e.g. on Spaces) drops chunks
+					// before the server sees them, so the stream would only go quiet
+					if (suffix || status !== 429 || rate_limited) return;
+					rate_limited = true;
+					fire_event({
+						type: "status",
+						stage: "error",
+						message: RATE_LIMITED_MSG,
+						stream_ended: true,
+						queue: !skip_queue(fn_index, config),
+						endpoint: _endpoint,
+						fn_index,
+						time: new Date(),
+						visible: true
+					});
+					close();
 				},
 				() => {}
 			);

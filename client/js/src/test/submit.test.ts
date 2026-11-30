@@ -10,6 +10,7 @@ import {
 import { HttpResponse, http } from "msw";
 
 import { Client } from "../client";
+import { RATE_LIMITED_MSG } from "../constants";
 import {
 	clear_run_history,
 	load_run_history,
@@ -263,6 +264,71 @@ describe("submit iterator", () => {
 				"/stream/slow-event/close"
 			])
 		);
+	});
+
+	test("a chunk refused with 429 ends the stream with an error and stops sending chunks", async () => {
+		const app = await Client.connect("hmb/hello_world", {
+			events: ["data", "status"]
+		});
+		app.stream_status.open = true;
+		let chunks = 0;
+		server.use(
+			http.post(/\/stream\/[^/]+$/, () => {
+				chunks++;
+				// What a rate limiter in front of the app sends: HTML, not JSON
+				return new HttpResponse("<html>rate limited</html>", {
+					status: 429,
+					headers: { "Content-Type": "text/html" }
+				});
+			})
+		);
+
+		const iterator = app.submit("/predict", ["hi"]);
+		await iterator.wait_for_id();
+		const events: any[] = [];
+		const consumer = (async () => {
+			for await (const event of iterator) events.push(event);
+		})();
+		iterator.send_chunk({ data: ["a"] });
+		await race_with_timeout(consumer, 2000, "the stream did not end");
+
+		expect(events.at(-1)).toMatchObject({
+			type: "status",
+			stage: "error",
+			message: RATE_LIMITED_MSG,
+			stream_ended: true
+		});
+		iterator.send_chunk({ data: ["b"] });
+		await new Promise((r) => setTimeout(r, 50));
+		expect(chunks).toBe(1);
+	});
+
+	test("a join refused with 429 reports the rate limit and ends the stream", async () => {
+		const app = await Client.connect("hmb/hello_world", {
+			events: ["data", "status"]
+		});
+		app.stream_status.open = true;
+		server.use(
+			http.post(
+				`${direct_space_url}/queue/join`,
+				() =>
+					new HttpResponse("<html>rate limited</html>", {
+						status: 429,
+						headers: { "Content-Type": "text/html" }
+					})
+			)
+		);
+
+		const events: any[] = [];
+		for await (const event of app.submit("/predict", ["hi"]))
+			events.push(event);
+
+		expect(events.at(-1)).toMatchObject({
+			type: "status",
+			stage: "error",
+			message: RATE_LIMITED_MSG,
+			stream_ended: true
+		});
 	});
 
 	test.each([

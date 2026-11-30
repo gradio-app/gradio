@@ -34,7 +34,8 @@ export async function post_data(
 		status = response.status;
 	} catch (e) {
 		output = { error: `Could not parse server response: ${e}` };
-		status = 500;
+		// An error page from a proxy in front of the app is not JSON
+		status = response.ok ? 500 : response.status;
 	}
 	return [output, status];
 }

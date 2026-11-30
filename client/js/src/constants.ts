@@ -27,6 +27,8 @@ export const SPACE_URL = "https://hf.space/{}";
 export const QUEUE_FULL_MSG =
 	"This application is currently busy. Please try again. ";
 export const BROKEN_CONNECTION_MSG = "Connection errored out. ";
+export const RATE_LIMITED_MSG =
+	"Too many requests were sent to this app. Try again later.";
 export const CONFIG_ERROR_MSG = "Could not resolve app config. ";
 export const SPACE_STATUS_ERROR_MSG = "Could not get space status. ";
 export const API_INFO_ERROR_MSG = "Could not get API info. ";
