@@ -2026,6 +2026,13 @@ class App(FastAPI):
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Function not found.",
                 )
+            if getattr(
+                block, "same_origin_server_functions", False
+            ) and route_utils.is_cross_origin_browser_request(request):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Cross-origin requests are not allowed.",
+                )
             processed_input, *_ = special_args(
                 fn,
                 [body.data],

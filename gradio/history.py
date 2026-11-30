@@ -26,7 +26,7 @@ from fastapi import Depends, Path, Query, Request
 from huggingface_hub import HfApi
 from pydantic import BaseModel
 
-from gradio import oauth, processing_utils
+from gradio import oauth, processing_utils, route_utils
 from gradio.utils import get_space, get_upload_folder, is_in_or_equal
 
 logger = logging.getLogger(__name__)
@@ -574,12 +574,7 @@ def check_same_origin(request: Request) -> None:
     and have their runs saved to its bucket. Browsers always send Origin on these
     POSTs; clients that aren't browsers send none and carry no visitor cookies.
     """
-    origin = request.headers.get("origin")
-    if origin is None:
-        return
-    host = request.headers.get("x-forwarded-host") or request.headers.get("host")
-    host = (host or "").split(",")[0].strip().lower()
-    if not host or urlparse(origin).netloc.lower() != host:
+    if route_utils.is_cross_origin_browser_request(request):
         raise fastapi.HTTPException(403, "cross-origin request")
     content_type = request.headers.get("content-type", "")
     if content_type.split(";")[0].strip().lower() != "application/json":

@@ -1067,6 +1067,30 @@ def get_hostname(url: str) -> str:
         return ""
 
 
+def is_cross_origin_browser_request(request: fastapi.Request) -> bool:
+    """Whether a browser sent this request on behalf of a page from another origin.
+
+    Gradio's CORS lets other origins call the API with the visitor's cookies
+    (that is what makes embedding work), so a route that returns a credential or
+    acts with the visitor's identity has to check the caller itself.
+
+    `Sec-Fetch-Site` is the reliable signal: browsers set it on every request to
+    a secure origin and page scripts cannot change it. Where it is missing (older
+    browsers, plain-HTTP hosts) the `Origin` is compared with `Host`. A
+    client-supplied `X-Forwarded-Host` is deliberately not consulted there, since
+    a cross-origin page can set that header itself. Requests with neither header
+    come from non-browser clients, which carry no visitor cookies.
+    """
+    fetch_site = request.headers.get("sec-fetch-site")
+    if fetch_site is not None:
+        return fetch_site.strip().lower() not in ("same-origin", "none")
+    origin = request.headers.get("origin")
+    if origin is None:
+        return False
+    host = (request.headers.get("host") or "").strip().lower()
+    return not host or urlparse(origin).netloc.lower() != host
+
+
 class CustomCORSMiddleware:
     # This is a modified version of the Starlette CORSMiddleware that restricts the allowed origins when the host is localhost.
     # Adapted from: https://github.com/encode/starlette/blob/89fae174a1ea10f59ae248fe030d9b7e83d0b8a0/starlette/middleware/cors.py
