@@ -2167,11 +2167,6 @@ class Workflow(Blocks):
                 server_functions=server_functions,
                 app_view=_APP_ELEM_ID,
             )
-            # These functions return the visitor's HF token and act with it
-            # (and with the owner's write access), so only the app's own pages
-            # may call them: Gradio's CORS would otherwise let any site do so
-            # with the visitor's session cookie.
-            self._canvas.same_origin_server_functions = True
             # The "app view": a regular Gradio app built from the same
             # components that back the workflow's API endpoints (filled in by
             # `register_workflow_endpoints` below). The canvas overlays it; the

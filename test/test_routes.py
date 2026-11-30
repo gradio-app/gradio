@@ -3846,3 +3846,37 @@ def test_a_failed_flush_still_ends_the_runs_other_streams(monkeypatch):
         assert "direct" not in demo.pending_diff_streams
     finally:
         demo.close()
+
+
+def test_requests_from_other_sites_are_logged_out():
+    """Other origins may call the app, and browsers send the visitor's login
+    cookies along, so those requests must be treated as logged out unless the
+    origin is trusted."""
+    demo = gr.Interface(lambda x: x, "text", "text")
+    demo.auth = [("admin", "password")]
+    demo.auth_message = None
+    app = routes.App.create_app(demo, trusted_origins=["https://*.partner.example"])
+    with TestClient(app, base_url="https://app.example") as client:
+        client.post("/login", data={"username": "admin", "password": "password"})
+
+        def user(method="GET", **headers):
+            r = client.request(method, "/gradio_api/user", headers=headers)
+            return r.json() if r.status_code == 200 else r.status_code
+
+        other = {"Origin": "https://evil.example"}
+        assert user() == "admin"  # not a browser
+        assert user(**{"Sec-Fetch-Site": "same-origin"}) == "admin"
+        assert user(**{"Sec-Fetch-Site": "cross-site"}, **other) is None
+        # A sibling subdomain is another origin too.
+        assert user(**{"Sec-Fetch-Site": "same-site"}) is None
+        # Browsers that send no Sec-Fetch-Site: Origin is compared with Host, and
+        # X-Forwarded-Host is ignored because a page can set it itself.
+        assert user(Origin="https://app.example") == "admin"
+        assert user(**other, **{"X-Forwarded-Host": "evil.example"}) is None
+        # Following a link to the app, or loading it in an iframe, keeps the login.
+        navigation = {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"}
+        assert user(**navigation) == "admin"
+        assert user(
+            **{"Sec-Fetch-Site": "cross-site"}, Origin="https://docs.partner.example"
+        ) == "admin"
+

@@ -36,10 +36,6 @@ class WorkflowCanvas(BlockContext, Component):
 
     EVENTS = [Events.change]
 
-    # When set, `/component_server` refuses calls to this canvas's server
-    # functions from pages on other origins. `gr.Workflow` turns it on.
-    same_origin_server_functions: bool = False
-
     def __init__(
         self,
         value: str | Callable[..., str | None] | None = None,

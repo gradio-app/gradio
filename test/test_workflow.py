@@ -1215,37 +1215,34 @@ def test_call_space_relays_the_spaces_queue_messages():
     assert json.loads(out) == ["ok"]
 
 
-@pytest.mark.parametrize("fn_name", ["get_token", "save_workflow"])
-def test_canvas_server_functions_refuse_other_origins(tmp_path, monkeypatch, fn_name):
-    """Gradio's CORS lets other origins call the API with the visitor's cookies,
-    so the functions that return the visitor's HF token and save the workflow
-    must only answer the app's own pages."""
+def test_another_site_cannot_read_the_token_with_the_visitors_cookies(
+    tmp_path, monkeypatch
+):
+    """get_token returns the HF token of whoever the cookies identify, so a
+    request another site's page makes with those cookies must not count."""
     from fastapi.testclient import TestClient
 
     monkeypatch.delenv("SPACE_ID", raising=False)
+    monkeypatch.setattr(
+        workflow_module, "_get_locally_saved_hf_token", lambda: "hf_secret"
+    )
     wf = gr.Workflow(graph=str(tmp_path / "workflow.json"))
     assert wf._canvas is not None
     body = {
         "session_hash": "s",
         "component_id": wf._canvas._id,
-        "fn_name": fn_name,
+        "fn_name": "get_token",
         "data": [],
     }
     app = gr.routes.App.create_app(wf)
     with TestClient(app, base_url="https://app.example") as client:
+        client.cookies.set("gradio_workflow_write_token_7860", WRITE_TOKEN)
 
-        def call(headers):
+        def get_token(headers):
             return client.post(
                 "/gradio_api/component_server/", json=body, headers=headers
-            ).status_code
+            ).json()
 
-        assert call({}) == 200
-        assert call({"Sec-Fetch-Site": "same-origin"}) == 200
-        assert call({"Sec-Fetch-Site": "cross-site"}) == 403
-        assert call({"Sec-Fetch-Site": "same-site"}) == 403
-        # Without Sec-Fetch-Site, Origin is compared with Host; a page can set
-        # X-Forwarded-Host itself, so that header is not trusted.
-        assert call({"Origin": "https://app.example"}) == 200
-        spoofed = {"Origin": "https://evil.example", "X-Forwarded-Host": "evil.example"}
-        assert call(spoofed) == 403
+        assert get_token({"Sec-Fetch-Site": "same-origin"}) == "hf_secret"
+        assert get_token({"Sec-Fetch-Site": "cross-site"}) == ""
     wf.close()

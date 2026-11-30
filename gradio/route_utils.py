@@ -1067,12 +1067,12 @@ def get_hostname(url: str) -> str:
         return ""
 
 
+# Any of these hosts suggests that the Gradio app is running locally.
+LOCALHOST_ALIASES = ("localhost", "127.0.0.1", "0.0.0.0")
+
+
 def is_cross_origin_browser_request(request: fastapi.Request) -> bool:
     """Whether a browser sent this request on behalf of a page from another origin.
-
-    Gradio's CORS lets other origins call the API with the visitor's cookies
-    (that is what makes embedding work), so a route that returns a credential or
-    acts with the visitor's identity has to check the caller itself.
 
     `Sec-Fetch-Site` is the reliable signal: browsers set it on every request to
     a secure origin and page scripts cannot change it. Where it is missing (older
@@ -1081,14 +1081,118 @@ def is_cross_origin_browser_request(request: fastapi.Request) -> bool:
     a cross-origin page can set that header itself. Requests with neither header
     come from non-browser clients, which carry no visitor cookies.
     """
-    fetch_site = request.headers.get("sec-fetch-site")
+    return _is_cross_origin(request.headers)
+
+
+def _is_cross_origin(headers: Headers) -> bool:
+    fetch_site = headers.get("sec-fetch-site")
     if fetch_site is not None:
         return fetch_site.strip().lower() not in ("same-origin", "none")
-    origin = request.headers.get("origin")
+    origin = headers.get("origin")
     if origin is None:
         return False
-    host = (request.headers.get("host") or "").strip().lower()
+    host = (headers.get("host") or "").strip().lower()
     return not host or urlparse(origin).netloc.lower() != host
+
+
+def resolve_trusted_origins(
+    trusted_origins: Sequence[str] | str | None, parent_app: Any | None = None
+) -> list[str]:
+    """The origins whose pages may use a visitor's login, from the
+    `trusted_origins` argument, else the GRADIO_TRUSTED_ORIGINS environment
+    variable (comma-separated). When the app is mounted in a FastAPI app whose
+    own CORSMiddleware allows credentials for specific origins, those are
+    trusted too, since the developer has already opted them in."""
+    if trusted_origins is None:
+        trusted_origins = os.getenv("GRADIO_TRUSTED_ORIGINS", "")
+    if isinstance(trusted_origins, str):
+        trusted_origins = trusted_origins.split(",")
+    origins = [o.strip().rstrip("/").lower() for o in trusted_origins if o.strip()]
+    from starlette.middleware.cors import CORSMiddleware
+
+    for middleware in getattr(parent_app, "user_middleware", []):
+        if middleware.cls is CORSMiddleware:
+            options = getattr(middleware, "kwargs", None) or {}
+            if options.get("allow_credentials"):
+                origins += [
+                    o.rstrip("/").lower()
+                    for o in options.get("allow_origins", ())
+                    if o != "*"
+                ]
+    return origins
+
+
+class CrossOriginCredentialsMiddleware:
+    """Treats a request made by another site's page as coming from a logged-out
+    visitor, by removing its cookies before anything else sees them.
+
+    Other origins may call a Gradio app (that is what makes embedding work), and
+    a visitor's login cookies are sent along in iframes and so on other sites'
+    requests too. Without this, any website a signed-in visitor opened could act
+    in the app as them: read their OAuth token or private data from a handler,
+    or trigger one that writes with their access.
+
+    Cookies are kept for the app's own pages, for origins in `trusted_origins`,
+    and for GET navigations (following a link to the app, loading it in an
+    iframe, the OAuth redirect back from Hugging Face), whose responses the
+    other site cannot read. Clients that are not browsers are unaffected.
+    """
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        trusted_origins: Sequence[str] | str | None = None,
+        strict_cors: bool = True,
+        parent_app: Any | None = None,
+    ) -> None:
+        self.app = app
+        origins = resolve_trusted_origins(trusted_origins, parent_app)
+        self.trust_all = "*" in origins
+        self.trusted_origins = [
+            re.compile(r"[^/]*".join(re.escape(part) for part in origin.split("*")))
+            for origin in origins
+        ]
+        self.localhost_aliases = list(LOCALHOST_ALIASES)
+        if not strict_cors or os.getenv("GRADIO_LOCAL_DEV_MODE") is not None:
+            self.localhost_aliases.append("null")
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in ("http", "websocket") and self.drops_credentials(scope):
+            scope = dict(scope)
+            scope["headers"] = [
+                (name, value) for name, value in scope["headers"] if name != b"cookie"
+            ]
+        await self.app(scope, receive, send)
+
+    def drops_credentials(self, scope: Scope) -> bool:
+        if self.trust_all:
+            return False
+        headers = Headers(scope=scope)
+        if "cookie" not in headers or not _is_cross_origin(headers):
+            return False
+        if (
+            scope.get("method") in ("GET", "HEAD")
+            and headers.get("sec-fetch-mode") == "navigate"
+        ):
+            return False
+        return not self.is_trusted_origin(headers)
+
+    def is_trusted_origin(self, headers: Headers) -> bool:
+        # Requests for images and other subresources carry no Origin, but their
+        # Referer names the page's origin and a page cannot forge it.
+        origin = headers.get("origin")
+        if origin is None:
+            referer = urlparse(headers.get("referer", ""))
+            origin = f"{referer.scheme}://{referer.netloc}" if referer.netloc else ""
+        origin = origin.strip().lower()
+        if any(pattern.fullmatch(origin) for pattern in self.trusted_origins):
+            return True
+        # Local development: the frontend dev server and other local pages are
+        # on a different port of the same machine.
+        return (
+            get_hostname(headers.get("host", "")) in LOCALHOST_ALIASES
+            and get_hostname(origin) in self.localhost_aliases
+        )
 
 
 class CustomCORSMiddleware:
@@ -1111,8 +1215,7 @@ class CustomCORSMiddleware:
             "Access-Control-Allow-Credentials": "true",
         }
         self.simple_headers = {"Access-Control-Allow-Credentials": "true"}
-        # Any of these hosts suggests that the Gradio app is running locally.
-        self.localhost_aliases = ["localhost", "127.0.0.1", "0.0.0.0"]
+        self.localhost_aliases = list(LOCALHOST_ALIASES)
         if not strict_cors or os.getenv("GRADIO_LOCAL_DEV_MODE") is not None:  # type: ignore
             # Note: "null" is a special case that happens if a Gradio app is running
             # as an embedded web component in a local static webpage. However, it can
