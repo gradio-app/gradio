@@ -24,6 +24,7 @@ import {
 	new_webrtc_id,
 	on_webrtc_connection_state,
 	submit_over_webrtc,
+	TRACK_CHECK_MS,
 	WEBRTC_DISCONNECT_GRACE_MS,
 	WEBRTC_SLOW_CONNECT_MS
 } from "../utils/webrtc";
@@ -328,9 +329,21 @@ function fake_job() {
 }
 
 class FakeTrack {
-	stop = vi.fn();
 	readyState = "live";
+	listeners: (() => void)[] = [];
+	// As in browsers, stop() fires no "ended"
+	stop = vi.fn(() => {
+		this.readyState = "ended";
+	});
 	constructor(public kind: "audio" | "video") {}
+	addEventListener(type: string, listener: () => void): void {
+		if (type === "ended") this.listeners.push(listener);
+	}
+	// The device went away (unplugged, permission withdrawn)
+	unplug(): void {
+		this.readyState = "ended";
+		this.listeners.forEach((listener) => listener());
+	}
 }
 
 class FakeMediaStream {
@@ -465,6 +478,49 @@ describe("submit() of a stream with transport='webrtc'", () => {
 		expect(pc.channel.send).toHaveBeenLastCalledWith(
 			JSON.stringify({ type: "input", data: [3] })
 		);
+	});
+
+	it.each([
+		["is unplugged", (track: FakeTrack) => track.unplug()],
+		["is stopped by the page", (track: FakeTrack) => track.stop()]
+	])("a camera that %s ends the stream with a message", async (_, end) => {
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+		const { video, job_iter } = start();
+		job.send(turn);
+		await vi.waitFor(() => expect(client.webrtc_offer).toHaveBeenCalled());
+		end(video);
+		vi.advanceTimersByTime(2 * TRACK_CHECK_MS);
+		await vi.waitFor(() =>
+			expect(job.close_stream).toHaveBeenCalledWith({ read_to_end: true })
+		);
+		job.end();
+		const seen: any[] = [];
+		for await (const msg of job_iter) seen.push(msg);
+		expect(seen.at(-1)).toMatchObject({
+			type: "status",
+			stage: "error",
+			message: "The camera stopped."
+		});
+	});
+
+	it("a camera switch, which stops the old camera first, does not end the stream", async () => {
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+		const { video, job_iter } = start();
+		job.send(turn);
+		await vi.waitFor(() => expect(client.webrtc_offer).toHaveBeenCalled());
+		video.stop();
+		vi.advanceTimersByTime(TRACK_CHECK_MS);
+		const other = new FakeTrack("video");
+		job_iter.send_chunk({ data: [new FakeMediaStream([other]), 1] });
+		await flush();
+		vi.advanceTimersByTime(3 * TRACK_CHECK_MS);
+		// The old camera going away later is not the stream's either
+		video.unplug();
+		await flush();
+		expect(job.close_stream).not.toHaveBeenCalled();
+		// The new one is watched
+		other.unplug();
+		await vi.waitFor(() => expect(job.close_stream).toHaveBeenCalled());
 	});
 
 	it("a stream that switches cameras while it waits connects with the new one", async () => {

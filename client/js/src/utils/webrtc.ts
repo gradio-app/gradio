@@ -52,6 +52,9 @@ export const WEBRTC_DISCONNECT_GRACE_MS = 5000;
 // Wait before `slow`; a connection blocked by a VPN or strict NAT never connects
 export const WEBRTC_SLOW_CONNECT_MS = 10000;
 
+// How often a stream checks that its camera or microphone is still on
+export const TRACK_CHECK_MS = 1000;
+
 /**
  * Calls `connected` once the connection is first up, `ended` when it closes
  * (or stays "disconnected" too long), `failed` on failure, `slow` if slow to connect.
@@ -364,6 +367,42 @@ export function submit_over_webrtc(
 	};
 	set_inputs(inputs);
 
+	// A camera or microphone that stops (unplugged, permission withdrawn, or
+	// stopped by the page) leaves the connection up with nothing to send, so
+	// the server would keep the stream's turn. Only a track the connection
+	// still sends counts: a camera switch stops the old one.
+	const track_ended = (track: MediaStreamTrack): void => {
+		if (stopped || !pc?.getSenders().some((s) => s.track === track)) return;
+		fail(
+			track.kind === "audio" ? "The microphone stopped." : "The camera stopped."
+		);
+	};
+	const watch_track = (track: MediaStreamTrack): void =>
+		track.addEventListener("ended", () => track_ended(track));
+	// stop() fires no "ended", so the tracks are also checked. A track must be
+	// seen ended twice in a row: a camera switch stops the old track just
+	// before the new one replaces it.
+	const watch_senders = (connection: RTCPeerConnection): void => {
+		connection.getSenders().forEach((s) => s.track && watch_track(s.track));
+		let seen: MediaStreamTrack | null = null;
+		const timer = setInterval(() => {
+			if (stopped || pc !== connection) {
+				clearInterval(timer);
+				return;
+			}
+			const ended =
+				connection
+					.getSenders()
+					.map((s) => s.track)
+					.find((t) => t?.readyState === "ended") ?? null;
+			if (ended && ended === seen) {
+				clearInterval(timer);
+				track_ended(ended);
+			}
+			seen = ended;
+		}, TRACK_CHECK_MS);
+	};
+
 	// Another camera or microphone for a running stream: its tracks take the
 	// place of the old ones in the connection, so the stream keeps its turn.
 	// Before the stream connects, the new media is the one it connects with.
@@ -374,6 +413,7 @@ export function submit_over_webrtc(
 			const kind = sender.track?.kind;
 			const track = next.getTracks().find((t) => t.kind === kind);
 			if (!kind || !track) continue;
+			watch_track(track);
 			sender.replaceTrack(track).catch((error) =>
 				push({
 					type: "log",
@@ -536,6 +576,7 @@ export function submit_over_webrtc(
 				throw new Error(webrtc_rejection_message(response));
 			}
 		});
+		if (pc === connection) watch_senders(connection);
 	};
 
 	// Reported like any event's error, then the stream ends
