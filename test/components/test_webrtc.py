@@ -302,6 +302,18 @@ def info_when_closed(*args):
         gr.Info("Stopped")
 
 
+def info_when_closed_slowly(*args):
+    import numpy as np
+
+    try:
+        while True:
+            yield np.zeros((4, 6, 3), dtype=np.uint8)
+    finally:
+        # e.g. saving what the stream produced
+        time.sleep(1)
+        gr.Info("Stopped")
+
+
 def info_then_audio(*args):
     import numpy as np
 
@@ -1670,7 +1682,15 @@ class TestStreams:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "launched",
-        [{"mode": "receive", "modality": "video", "handler": info_when_closed}],
+        [
+            {"mode": "receive", "modality": "video", "handler": info_when_closed},
+            # The event waits for the generator's finally before it completes
+            {
+                "mode": "receive",
+                "modality": "video",
+                "handler": info_when_closed_slowly,
+            },
+        ],
         indirect=True,
     )
     async def test_gr_info_when_a_stop_closes_a_receive_video_generator(self, launched):

@@ -470,6 +470,9 @@ class Stream:
         self.channel: Any = None
         self.watcher: asyncio.Task | None = None
         self._shut_down_handlers: set[int] = set()
+        # What its end started: closing its generators, its handler's
+        # shutdown() (see `shut_down`)
+        self._shutdowns: set[asyncio.Task] = set()
 
     @property
     def event(self) -> EventHandle:
@@ -620,6 +623,14 @@ class Stream:
         if first:
             self.lease.wake()
 
+    async def shut_down(self) -> None:
+        """Waits, at most `SHUTDOWN_WAIT`, for what the stream's end started:
+        a gr.Info in a generator's `finally` or in `shutdown()` reaches the
+        page only while the event has not completed yet."""
+        pending = [task for task in self._shutdowns if not task.done()]
+        if pending:
+            await asyncio.wait(pending, timeout=SHUTDOWN_WAIT)
+
     def _in_handler_context(self, coroutine: Any) -> Any:
         """`coroutine`, run where the handler runs: a close from the page's
         request or from the watcher has no stream event in its context, and
@@ -646,10 +657,16 @@ class Stream:
             # again, which then finds nothing left to release
             track.stop()
             if isinstance(track, ServerToClientAudio | ServerToClientVideo):
-                manager._add_shutdown(self._in_handler_context(track.close_generator()))
+                self._shutdowns.add(
+                    manager._add_shutdown(
+                        self._in_handler_context(track.close_generator())
+                    )
+                )
             elif isinstance(track, VideoCallback) and track.on_close is not None:
                 # A frame function's per-stream state, e.g. its generator
-                manager._add_shutdown(self._in_handler_context(track.on_close()))
+                self._shutdowns.add(
+                    manager._add_shutdown(self._in_handler_context(track.on_close()))
+                )
         # Handler classes, once each: both tracks of an audio-video connection
         # share one handler
         for track in tracks:
@@ -663,7 +680,11 @@ class Stream:
             self._shut_down_handlers.add(id(handler))
             # A handler blocked in wait_for_args() would wait forever
             handler.args_set.set()
-            manager._add_shutdown(self._in_handler_context(manager._shut_down(handler)))
+            self._shutdowns.add(
+                manager._add_shutdown(
+                    self._in_handler_context(manager._shut_down(handler))
+                )
+            )
         # Calls still running in their threads, which closing stops not
         manager._add_shutdown(self.calls.wait(SHUTDOWN_WAIT))
 
@@ -865,10 +886,11 @@ class ConnectionManager:
         if pc.connectionState != "closed":
             self._spawn(pc.close())
 
-    def _add_shutdown(self, coroutine: Any) -> None:
+    def _add_shutdown(self, coroutine: Any) -> asyncio.Task:
         shutdown = self._spawn(coroutine)
         self.shutdowns.add(shutdown)
         shutdown.add_done_callback(self.shutdowns.discard)
+        return shutdown
 
     @staticmethod
     async def _shut_down(handler: StreamHandlerBase) -> None:
@@ -1384,6 +1406,9 @@ async def stream_run(
     try:
         yield None
         while True:
+            if stream.ended:
+                # The step after this one completes the event
+                await stream.shut_down()
             outputs = stream.take_output()
             if outputs is not None:
                 yield outputs
