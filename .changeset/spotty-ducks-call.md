@@ -1,6 +1,9 @@
 ---
 "@gradio/core": minor
 "@gradio/paramviewer": minor
+"@gradio/theme": minor
+"@gradio/workflowcanvas": minor
+"@self/app": minor
 "gradio": minor
 ---
 
