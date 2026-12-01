@@ -277,6 +277,38 @@ function merge_saved(history: HistoryCopy, saved: SavedHistory): void {
 	}
 }
 
+const is_password = (component: StoredRunComponent | null | undefined) =>
+	component?.type === "textbox" && component.props?.type === "password";
+
+/** Blanks the passwords in a run saved before they were kept out of it. */
+function blank_stored_passwords(run: StoredRun): boolean {
+	let changed = false;
+	const scrub = (target: any, key: string | number) => {
+		if (target[key] == null) return;
+		target[key] = null;
+		changed = true;
+	};
+	for (const [values, components = []] of [
+		[run.inputs, run.input_components],
+		[run.outputs, run.output_components]
+	] as const) {
+		for (const c of components) if (is_password(c)) scrub(c!.props, "value");
+		if (!Array.isArray(values)) continue;
+		const aligned =
+			values.length === components.length
+				? components
+				: components.filter((c) => c?.type !== "state");
+		values.forEach((value, index) => {
+			if (
+				is_password(aligned[index]) ||
+				(value?.__type__ === "update" && value.type === "password")
+			)
+				scrub(values, index);
+		});
+	}
+	return changed;
+}
+
 function get_history(key: string): HistoryCopy {
 	let history = histories.get(key);
 	if (history) return history;
@@ -296,6 +328,11 @@ function get_history(key: string): HistoryCopy {
 	};
 	created.loaded = read_record<SavedHistory>("apps", key).then((saved) => {
 		if (saved) merge_saved(created, saved);
+		for (const run of created.runs) {
+			if (!blank_stored_passwords(run)) continue;
+			created.touched.set(run.id, ++change_count);
+			created.dirty = true;
+		}
 		if (created.dirty) schedule_save(key, created);
 		notify_run_history_change();
 	});
@@ -592,13 +629,17 @@ function restore_run_impl(
 	);
 	if (!dependency) return false;
 
+	// What can be put back: not a streaming webcam's frame, and not a password,
+	// which is never saved, so writing its null back would wipe the current one.
 	const frameless = (ids: number[], values: unknown[]): unknown[] =>
-		values.map((value, index) =>
-			without_frame(
-				config.components.find((item) => item.id === ids[index]),
-				value
-			)
-		);
+		values.map((value, index) => {
+			const component = config.components.find(
+				(item) => item.id === ids[index]
+			);
+			if (component?.props.type === "password" && value === null)
+				return undefined;
+			return without_frame(component, value);
+		});
 	const inputs = frameless(
 		dependency.inputs,
 		Array.isArray(run.inputs)
