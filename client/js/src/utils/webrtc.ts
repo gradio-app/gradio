@@ -52,8 +52,11 @@ export const WEBRTC_DISCONNECT_GRACE_MS = 5000;
 // Wait before `slow`; a connection blocked by a VPN or strict NAT never connects
 export const WEBRTC_SLOW_CONNECT_MS = 10000;
 
-// How often a stream checks that its camera or microphone is still on
+// How often a stream checks that its camera or microphone is still on, and
+// how long one must stay ended to end the stream: a camera switch may stop the
+// old camera before the new one opens (a phone opens one at a time)
 export const TRACK_CHECK_MS = 1000;
+export const TRACK_END_GRACE_MS = 5000;
 
 /**
  * Calls `connected` once the connection is first up, `ended` when it closes
@@ -369,22 +372,15 @@ export function submit_over_webrtc(
 
 	// A camera or microphone that stops (unplugged, permission withdrawn, or
 	// stopped by the page) leaves the connection up with nothing to send, so
-	// the server would keep the stream's turn. Only a track the connection
-	// still sends counts: a camera switch stops the old one.
-	const track_ended = (track: MediaStreamTrack): void => {
-		if (stopped || !pc?.getSenders().some((s) => s.track === track)) return;
-		fail(
-			track.kind === "audio" ? "The microphone stopped." : "The camera stopped."
-		);
-	};
-	const watch_track = (track: MediaStreamTrack): void =>
-		track.addEventListener("ended", () => track_ended(track));
-	// stop() fires no "ended", so the tracks are also checked. A track must be
-	// seen ended twice in a row: a camera switch stops the old track just
-	// before the new one replaces it.
+	// the server would keep the stream's turn. The tracks are checked rather
+	// than listened to, since stop() fires no "ended". A track the connection
+	// still sends must stay ended for TRACK_END_GRACE_MS: a camera switch
+	// replaces it by then.
+	const ended_message = (track: MediaStreamTrack): string =>
+		track.kind === "audio" ? "The microphone stopped." : "The camera stopped.";
 	const watch_senders = (connection: RTCPeerConnection): void => {
-		connection.getSenders().forEach((s) => s.track && watch_track(s.track));
 		let seen: MediaStreamTrack | null = null;
+		let checks = 0;
 		const timer = setInterval(() => {
 			if (stopped || pc !== connection) {
 				clearInterval(timer);
@@ -395,11 +391,12 @@ export function submit_over_webrtc(
 					.getSenders()
 					.map((s) => s.track)
 					.find((t) => t?.readyState === "ended") ?? null;
-			if (ended && ended === seen) {
-				clearInterval(timer);
-				track_ended(ended);
-			}
+			checks = ended && ended === seen ? checks + 1 : 0;
 			seen = ended;
+			if (ended && checks * TRACK_CHECK_MS >= TRACK_END_GRACE_MS) {
+				clearInterval(timer);
+				fail(ended_message(ended));
+			}
 		}, TRACK_CHECK_MS);
 	};
 
@@ -413,7 +410,6 @@ export function submit_over_webrtc(
 			const kind = sender.track?.kind;
 			const track = next.getTracks().find((t) => t.kind === kind);
 			if (!kind || !track) continue;
-			watch_track(track);
 			sender.replaceTrack(track).catch((error) =>
 				push({
 					type: "log",
@@ -494,6 +490,10 @@ export function submit_over_webrtc(
 				`The stream takes ${transport.modality}, but its MediaStream has no ${transport.modality} track.`
 			);
 		}
+		// e.g. a camera that stopped during an earlier stream or while this
+		// one waited in line
+		const ended = tracks.find((t) => t.readyState === "ended");
+		if (ended) throw new Error(ended_message(ended));
 		const connection = new RTCPeerConnection(rtc_configuration);
 		pc = connection;
 		if (transport.media_output !== null) {
