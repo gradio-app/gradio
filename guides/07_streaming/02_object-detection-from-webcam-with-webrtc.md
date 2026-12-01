@@ -104,9 +104,13 @@ if __name__ == "__main__":
 On Spaces, the browser often cannot reach the server directly, so the media is relayed through a TURN server. Every Hugging Face account gets a free monthly TURN quota, and the simplest way to use it is to have visitors sign in and issue their credentials with their own token. Add `hf_oauth: true` to the metadata of your Space's `README.md`, add `oauth` to the extras in `requirements.txt` (`gradio[components,webrtc,oauth]`), and pass a function that returns the credentials as the `rtc_configuration` of [`gr.WebRTCOptions`](/docs/gradio/webrtcoptions):
 
 ```python
+import os
+
 import httpx2
 
 async def turn_credentials(token: gr.OAuthToken | None) -> dict:
+    if not os.environ.get("SPACE_ID"):
+        return {}  # running locally: the browser connects directly
     if token is None:
         raise gr.Error("Sign in with Hugging Face to start the stream.")
     async with httpx2.AsyncClient() as client:
@@ -129,6 +133,8 @@ with gr.Blocks() as demo:
         time_limit=10,
     )
 ```
+
+Outside a Space, the function returns an empty configuration and the browser connects directly, which works on your own machine. To try the TURN server locally, request the credentials with your own token (`huggingface_hub.get_token()`) and add `"iceTransportPolicy": "relay"` to the returned configuration so that the browser uses the relay.
 
 To avoid requiring sign-in, return the credentials of a TURN server of your own instead, for example from a [Cloudflare TURN app](https://developers.cloudflare.com/realtime/turn/).
 
