@@ -382,7 +382,7 @@ class TestProcessExamples:
             prediction = io.examples_handler.load_from_cache(0)
         assert prediction == [
             {"lines": 4, "__type__": "update", "interactive": False},
-            gr.Label.data_model(**{"label": "lion", "confidences": None}),  # type: ignore
+            gr.Label.data_model(**{"label": "lion", "confidences": None}),
         ]
 
     def test_caching_with_generators(self, patched_cache_folder, connect):
@@ -573,7 +573,7 @@ class TestProcessExamples:
                 [["John"], ["Mary"]],
                 fn=predict,
                 inputs=[t1],
-                outputs=[t2, c],  # type: ignore
+                outputs=[t2, c],
                 cache_examples=True,
             )
 
@@ -681,7 +681,7 @@ class TestProcessExamples:
         with gr.Blocks() as demo:
             inputs = [gr.Textbox()]
             if visible_columns is not None:
-                inputs += [gr.Textbox(), gr.Number()]
+                inputs += [gr.Textbox(), gr.Number()]  # ty: ignore[unsupported-operator]
             examples = gr.Examples(
                 examples=[["hello", "friendly", 20][: len(inputs)]],
                 inputs=inputs,

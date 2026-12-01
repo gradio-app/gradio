@@ -296,7 +296,7 @@ def extract_docstrings(module):
                 [s for s in main_docstring.split("\n") if not re.match(r"^\S+:", s)],
             )
 
-            docs[name]["description"] = cleaned_docstring
+            docs[name]["description"] = cleaned_docstring  # ty: ignore[invalid-assignment]
             docs[name]["members"] = {}
             docs["__meta__"] = {"additional_interfaces": {}}
             for member_name, member in inspect.getmembers(obj):

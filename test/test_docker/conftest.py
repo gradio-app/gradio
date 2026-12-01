@@ -3,10 +3,10 @@ import shutil
 import subprocess
 import time
 
-import docker  # ty: ignore[unresolved-import]
+import docker
 import pytest
 import requests
-from docker.errors import NotFound  # ty: ignore[unresolved-import]
+from docker.errors import NotFound
 from requests.exceptions import ConnectionError, RequestException
 
 
@@ -131,8 +131,8 @@ def launch_services_fn():
         nginx_port = None
 
         try:
-            app_port = app_container.ports.get("8000/tcp")[0]["HostPort"]  # type: ignore
-            nginx_port = nginx_container.ports.get("80/tcp")[0]["HostPort"]  # type: ignore
+            app_port = app_container.ports.get("8000/tcp")[0]["HostPort"]
+            nginx_port = nginx_container.ports.get("80/tcp")[0]["HostPort"]
 
             app_url = f"http://localhost:{app_port}{app_suffix}"
             nginx_url = f"http://localhost:{nginx_port}{nginx_suffix}"

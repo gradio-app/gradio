@@ -1,5 +1,5 @@
 import gradio as gr
-from gradio_pdf import PDF  # type: ignore[unresolved-import]
+from gradio_pdf import PDF  # type: ignore[unresolved-import]  # ty: ignore[import-not-found]
 import pymupdf  # type: ignore
 import os
 from pathlib import Path
@@ -32,7 +32,7 @@ def ask(query):
     context_to_highlight = "Ut velit mauris"
 
     pdf, page_number = highlight_text_in_pdf(pdf_path, context_to_highlight)
-    return result, sources + f" - Page {page_number}", PDF(pdf, label=pdf_name, starting_page=page_number, interactive=True)  # type: ignore
+    return result, sources + f" - Page {page_number}", PDF(pdf, label=pdf_name, starting_page=page_number, interactive=True)
 
 
 if __name__ == "__main__":

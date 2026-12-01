@@ -59,7 +59,7 @@ def custom_component_locations() -> dict[str, tuple[str, str]]:
         if getattr(module, "__file__", None) and isinstance(template_dir, str):
             locations[cls.get_component_class_id()] = (
                 template_dir,
-                os.path.dirname(os.path.abspath(module.__file__)),  # type: ignore[arg-type]
+                os.path.dirname(os.path.abspath(module.__file__)),  # type: ignore[arg-type]  # ty: ignore[missing-union-attribute, no-matching-overload]
             )
     return locations
 
@@ -174,7 +174,7 @@ class Worker:
         )
         self.http_token = secrets.token_hex(16)
         self.app.add_middleware(
-            GatewayFront,  # type: ignore
+            GatewayFront,
             token=self.http_token,
             worker=self,
         )
@@ -631,7 +631,7 @@ class Worker:
                     k: v for k, v in component["props"].items() if not callable(v)
                 },
             }
-            for component in config["components"]
+            for component in config["components"]  # ty: ignore[not-iterable]
         ]
         return config
 
@@ -953,7 +953,7 @@ def serve(
     blocks.share_url = share_url
     for key, value in worker.server_attributes.items():
         setattr(blocks, key, value)
-    blocks.server = AppProcessServer(worker, worker.http_port)  # type: ignore[assignment]
+    blocks.server = AppProcessServer(worker, worker.http_port)  # type: ignore[assignment]  # ty: ignore[invalid-argument-type]
     blocks.is_running = True
     return worker.app, local_url, share_url
 

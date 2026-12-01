@@ -401,7 +401,9 @@ def _download_many(target: HistoryTarget, paths: list[str]) -> list[tuple[str, b
         pairs = [(p, os.path.join(tmp, f"{i}.json")) for i, p in enumerate(paths)]
         try:
             _api(target).download_bucket_files(
-                bucket_id=target.bucket, files=pairs, token=target.token
+                bucket_id=target.bucket,
+                files=pairs,  # ty: ignore[invalid-argument-type]
+                token=target.token,
             )
         except Exception:
             logger.debug("history: bulk record download failed", exc_info=True)

@@ -2,8 +2,8 @@ def main(url_or_space_id: str, source_directory: str):
     import httpx2
     from gradio_client.utils import encode_file_path, is_http_url_like
     from huggingface_hub import space_info
-    from mcp.server.mcpserver import MCPServer  # type: ignore
-    from mcp.server.mcpserver.exceptions import ToolError  # type: ignore
+    from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError
 
     from gradio.utils import abspath, is_in_or_equal
 

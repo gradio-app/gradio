@@ -366,7 +366,7 @@ class TestAPI:
     def test_get_api_info(self):
         chatbot = gr.ChatInterface(double, api_name="chat")
         api_info = chatbot.get_api_info()
-        assert api_info
+        assert api_info  # ty: ignore[redundant-condition]
         assert len(api_info["named_endpoints"]) == 1
         assert len(api_info["unnamed_endpoints"]) == 0
         assert "/chat" in api_info["named_endpoints"]
@@ -550,14 +550,14 @@ class TestExampleMessages:
     def test_setup_example_messages_with_multimodal(self):
         chat = gr.ChatInterface(
             double,
-            examples=[  # type: ignore
+            examples=[
                 {"text": "hello", "files": ["file1.txt"]},
                 {"text": "hi", "files": ["file2.txt", "file3.txt"]},
                 {"text": "", "files": ["file4.txt"]},
             ],
         )
         assert len(chat.examples_messages) == 3
-        assert chat.examples_messages[0]["text"] == "hello"  # type: ignore
+        assert chat.examples_messages[0]["text"] == "hello"
         assert chat.examples_messages[0]["files"][0]["path"].endswith("file1.txt")  # type: ignore
 
     def test_setup_example_messages_with_lists(self):

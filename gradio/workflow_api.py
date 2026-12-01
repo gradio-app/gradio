@@ -711,44 +711,45 @@ def port_to_component(
 
     label = label or port_type
     if port_type == "image":
-        cls, kwargs = gr.Image, {"type": "filepath"}
+        cls, defaults = gr.Image, {"type": "filepath"}
     elif port_type == "audio":
-        cls, kwargs = gr.Audio, {"type": "filepath"}
+        cls, defaults = gr.Audio, {"type": "filepath"}
     elif port_type == "video":
-        cls, kwargs = gr.Video, {}
+        cls, defaults = gr.Video, {}
     elif port_type in ("model3d", "3d"):
-        cls, kwargs = gr.Model3D, {}
+        cls, defaults = gr.Model3D, {}
     elif port_type == "file":
-        cls, kwargs = gr.File, {"type": "filepath"}
+        cls, defaults = gr.File, {"type": "filepath"}
     elif port_type == "number":
-        cls, kwargs = gr.Number, {}
+        cls, defaults = gr.Number, {}
     elif port_type == "boolean":
-        cls, kwargs = gr.Checkbox, {}
+        cls, defaults = gr.Checkbox, {}
     elif port_type == "dataframe":
-        cls, kwargs = gr.Dataframe, {}
+        cls, defaults = gr.Dataframe, {}
     elif port_type == "gallery":
-        cls, kwargs = gr.Gallery, {}
+        cls, defaults = gr.Gallery, {}
     elif port_type == "json" and output:
-        cls, kwargs = gr.JSON, {}
+        cls, defaults = gr.JSON, {}
     elif port_type == "json":
         # `gr.JSON` is display-only. The canvas edits JSON as text and passes
         # that text on as-is, so do the same here.
-        cls, kwargs = gr.Code, {"language": "json", "lines": 4}
+        cls, defaults = gr.Code, {"language": "json", "lines": 4}
         if value is not None and not isinstance(value, str):
             value = json.dumps(value)
     elif port_type == "markdown" and output:
-        cls, kwargs = gr.Markdown, {"container": True}
+        cls, defaults = gr.Markdown, {"container": True}
     elif port_type == "markdown":
-        cls, kwargs = gr.Textbox, {"lines": 3}
+        cls, defaults = gr.Textbox, {"lines": 3}
     else:
-        cls, kwargs = gr.Textbox, {}
+        cls, defaults = gr.Textbox, {}
+    kwargs: dict[str, Any] = {**defaults}
     if cls is gr.Textbox and text_type != "text":
         kwargs["type"] = text_type
         if text_type == "password":
             value = None
     if value is not None:
         try:
-            return cls(label=label, value=value, render=False, **kwargs)
+            return cls(label=label, value=value, render=False, **kwargs)  # ty: ignore[invalid-argument-type]
         except Exception:
             logger.debug("Workflow: dropping default for %s", label, exc_info=True)
     return cls(label=label, render=False, **kwargs)
@@ -842,7 +843,7 @@ def _build_endpoint_fn(
             annotation=Optional[OAuthToken],
         )
     )
-    endpoint.__signature__ = inspect.Signature(params)  # type: ignore[attr-defined]
+    endpoint.__signature__ = inspect.Signature(params)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
     endpoint.__annotations__ = {
         "request": Optional[Request],
         "token": Optional[OAuthToken],

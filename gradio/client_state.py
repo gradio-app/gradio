@@ -215,7 +215,7 @@ def app_fingerprint(blocks: Blocks, refresh: bool = False) -> str:
         outputs = ",".join(str(b._id) for b in fn.outputs)
         digest.update(f"f{_id}:{inputs}>{outputs};".encode())
     fingerprint = digest.hexdigest()[:16]
-    blocks._state_fingerprint = fingerprint  # type: ignore[attr-defined]
+    blocks._state_fingerprint = fingerprint  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
     return fingerprint
 
 
@@ -416,7 +416,7 @@ class ClientState:
         """A view of the session in which this event's browser-held values
         replace the ones in the session's memory."""
         view = copy(session_state)
-        view.state_data = _StateData(self, session_state)  # type: ignore[assignment]
+        view.state_data = _StateData(self, session_state)  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
         return view
 
     def collect(
@@ -468,7 +468,7 @@ class _StateData(MutableMapping):
 
     def __contains__(self, key: object) -> bool:
         if key in self.client_state.components:
-            return self.client_state.materialize(key, self.session_state)  # type: ignore[arg-type]
+            return self.client_state.materialize(key, self.session_state)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
         return key in self.shared
 
     def __getitem__(self, key: int) -> Any:

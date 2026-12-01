@@ -135,10 +135,10 @@ class Dataset(Component):
         self.samples_per_page = samples_per_page
         self.sample_labels = sample_labels
 
-    def api_info(self) -> dict[str, str]:  # type: ignore[override]
+    def api_info(self) -> dict[str, str]:  # type: ignore[override]  # ty: ignore[incompatible-method-override]
         return {"type": "integer", "description": "index of selected example"}
 
-    def get_config(self):  # type: ignore[override]
+    def get_config(self):  # type: ignore[override]  # ty: ignore[incompatible-method-override]
         config = super().get_config()
 
         config["components"] = []

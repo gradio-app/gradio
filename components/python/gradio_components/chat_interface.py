@@ -11,7 +11,7 @@ import warnings
 from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import aclosing
 from functools import wraps
-from typing import Any, Literal, Union, cast
+from typing import Any, Literal, cast
 
 from anyio.to_thread import run_sync
 from gradio import routes, utils
@@ -360,7 +360,7 @@ class ChatInterface(Blocks):
                     self.textbox = textbox_component(
                         show_label=False,
                         label="",
-                        placeholder=I18nData("chat_interface.message_placeholder"),
+                        placeholder=I18nData("chat_interface.message_placeholder"),  # ty: ignore[invalid-argument-type]
                         scale=7,
                         autofocus=self.autofocus,
                         submit_btn=submit_btn,
@@ -457,7 +457,7 @@ class ChatInterface(Blocks):
             if message["role"] == "user":
                 for content in message["content"]:
                     if content["type"] == "text":
-                        title += content["text"]  # type: ignore
+                        title += content["text"]
                         found = True
                     else:
                         title += "📎 "
@@ -571,12 +571,8 @@ class ChatInterface(Blocks):
             "inputs": [self.saved_input, self.chatbot_state] + self.additional_inputs,
             "outputs": [self.null_component, self.chatbot] + self.additional_outputs,
             "api_visibility": "undocumented",
-            "concurrency_limit": cast(
-                Union[int, Literal["default"], None], self.concurrency_limit
-            ),
-            "show_progress": cast(
-                Literal["full", "minimal", "hidden"], self.show_progress
-            ),
+            "concurrency_limit": self.concurrency_limit,
+            "show_progress": self.show_progress,
         }
         save_fn_kwargs = {
             "fn": self._save_conversation,
@@ -623,9 +619,7 @@ class ChatInterface(Blocks):
             api_name=self.api_name,
             api_description=self.api_description,
             api_visibility=cast(Literal["public", "private"], self.api_visibility),
-            concurrency_limit=cast(
-                Union[int, Literal["default"], None], self.concurrency_limit
-            ),
+            concurrency_limit=self.concurrency_limit,
             postprocess=False,
         )
 
@@ -911,18 +905,18 @@ class ChatInterface(Blocks):
             elif (
                 isinstance(msg, dict) and "content" in msg
             ):  # in MessageDict format already
-                msg["role"] = role  # type: ignore
+                msg["role"] = role
                 message_dicts.append(msg)
             else:  # in MultimodalPostprocess format
                 multimodal_message = {"role": role, "content": []}
-                for x in msg.get("files", []):  # type: ignore
+                for x in msg.get("files", []):
                     if isinstance(x, dict):
                         x = x.get("path")
-                    multimodal_message["content"].append({"path": x})  # type: ignore
-                if msg["text"]:  # type: ignore
-                    multimodal_message["content"].append(msg["text"])  # type: ignore
+                    multimodal_message["content"].append({"path": x})
+                if msg["text"]:
+                    multimodal_message["content"].append(msg["text"])
                 message_dicts.append(multimodal_message)
-        return message_dicts
+        return message_dicts  # ty: ignore[invalid-explicit-return]
 
     async def _submit_fn(
         self,
@@ -937,7 +931,7 @@ class ChatInterface(Blocks):
         if self.is_async:
             response = await self.fn(*inputs)
         else:
-            response = await run_sync(self.fn, *inputs, limiter=self.limiter)  # type: ignore
+            response = await run_sync(self.fn, *inputs, limiter=self.limiter)
         if self.additional_outputs:
             response, *additional_outputs = response
         else:
@@ -963,7 +957,7 @@ class ChatInterface(Blocks):
         if self.is_async:
             generator = self.fn(*inputs)
         else:
-            generator = await run_sync(self.fn, *inputs, limiter=self.limiter)  # type: ignore
+            generator = await run_sync(self.fn, *inputs, limiter=self.limiter)
             generator = utils.SyncToAsyncIterator(generator, self.limiter)
 
         history = self._append_message_to_history(message, history, "user")
@@ -1081,8 +1075,8 @@ class ChatInterface(Blocks):
         if self.is_async:
             response = await self.fn(*inputs)
         else:
-            response = await run_sync(self.fn, *inputs, limiter=self.limiter)  # type: ignore
-        return self._process_example(message, response)  # type: ignore
+            response = await run_sync(self.fn, *inputs, limiter=self.limiter)
+        return self._process_example(message, response)
 
     async def _examples_stream_fn(
         self,
@@ -1098,7 +1092,7 @@ class ChatInterface(Blocks):
         if self.is_async:
             generator = self.fn(*inputs)
         else:
-            generator = await run_sync(self.fn, *inputs, limiter=self.limiter)  # type: ignore
+            generator = await run_sync(self.fn, *inputs, limiter=self.limiter)
             generator = utils.SyncToAsyncIterator(generator, self.limiter)
         async with aclosing(generator):
             async for response in generator:
@@ -1117,9 +1111,9 @@ class ChatInterface(Blocks):
             return history, "" if not self.multimodal else {"text": "", "files": []}
 
         i = len(history) - 1
-        while i >= 0 and history[i]["role"] == "assistant":  # type: ignore
+        while i >= 0 and history[i]["role"] == "assistant":
             i -= 1
-        while i >= 0 and history[i]["role"] == "user":  # type: ignore
+        while i >= 0 and history[i]["role"] == "user":
             i -= 1
         last_messages = history[i + 1 :]
         last_user_message = ""

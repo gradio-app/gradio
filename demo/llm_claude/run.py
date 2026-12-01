@@ -14,14 +14,14 @@ def predict(message, history):
     if len(history) > 20:
         history.append({"role": "user", "content": "DONE"})
     output = client.messages.create(
-        messages=history,  # type: ignore
+        messages=history,
         model="claude-3-5-sonnet-20241022",
         max_tokens=1000,
         system="You are guessing an object that the user is thinking of. You can ask 10 yes/no questions. Keep asking questions until the user says DONE"
     )
     return {
         "role": "assistant",
-        "content": output.content[0].text,  # type: ignore
+        "content": output.content[0].text,
         "options": [{"value": "Yes"}, {"value": "No"}]
     }
 

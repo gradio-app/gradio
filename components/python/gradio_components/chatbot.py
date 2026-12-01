@@ -191,7 +191,7 @@ def import_component_and_data(
             if component_name == component.__name__ and isinstance(
                 component, ComponentMeta
             ):
-                return component  # ty: ignore[invalid-return-type]
+                return component  # ty: ignore[invalid-explicit-return]
     except ModuleNotFoundError as e:
         raise ValueError(f"Error importing {component_name}: {e}") from e
     except AttributeError:
@@ -420,7 +420,7 @@ class Chatbot(Component):
             )
             component = import_component_and_data(capitalized_component)
             if component is not None:
-                instance = component()  # type: ignore
+                instance = component()
                 if not instance.data_model:
                     payload = chat_message.value
                 elif issubclass(instance.data_model, GradioModel):
@@ -464,7 +464,7 @@ class Chatbot(Component):
     @staticmethod
     def _get_alt_text(chat_message: dict | list | tuple | GradioComponent):
         if isinstance(chat_message, dict):
-            return chat_message.get("alt_text")  # type: ignore
+            return chat_message.get("alt_text")
         elif not isinstance(chat_message, GradioComponent) and len(chat_message) > 1:
             return chat_message[1]
 
@@ -503,7 +503,7 @@ class Chatbot(Component):
                 # Don't rewrite the caller's constructor args: a streaming handler
                 # yields the same history repeatedly, so this runs again next pass.
                 constructor_args = {**chat_message.constructor_args, "render": False}
-                component = chat_message.__class__(**constructor_args)
+                component = chat_message.__class__(**constructor_args)  # ty: ignore[invalid-argument-type]
                 constructor_args.pop("value", None)
                 config = component.get_config()
                 component_name = type(chat_message).__name__.lower()
@@ -544,12 +544,12 @@ class Chatbot(Component):
     def _postprocess(
         self, message: MessageDict | Message | ChatMessage | NormalizedMessageDict
     ) -> list[Message] | None:
-        role = message["role"] if isinstance(message, dict) else message.role  # type: ignore[possibly-unbound-attribute]
+        role = message["role"] if isinstance(message, dict) else message.role  # type: ignore[possibly-unbound-attribute]  # ty: ignore[missing-union-attribute]
         metadata = (
-            message.get("metadata") if isinstance(message, dict) else message.metadata  # type: ignore[possibly-unbound-attribute]
+            message.get("metadata") if isinstance(message, dict) else message.metadata  # type: ignore[possibly-unbound-attribute]  # ty: ignore[missing-union-attribute]
         )
         options = (
-            message.get("options") if isinstance(message, dict) else message.options  # type: ignore[possibly-unbound-attribute]
+            message.get("options") if isinstance(message, dict) else message.options  # type: ignore[possibly-unbound-attribute]  # ty: ignore[missing-union-attribute]
         )
         if isinstance(message, dict) and not isinstance(message["content"], list):
             content_ = self._postprocess_content(
@@ -570,11 +570,11 @@ class Chatbot(Component):
                 return None
         elif isinstance(message, ChatMessage):
             if not isinstance(message.content, list):
-                content_postprocessed = [self._postprocess_content(message.content)]  # type: ignore
+                content_postprocessed = [self._postprocess_content(message.content)]
             else:
                 content_postprocessed = []
                 for content_item in message.content:
-                    item = self._postprocess_content(content_item)  # type: ignore
+                    item = self._postprocess_content(content_item)
                     if item:
                         content_postprocessed.append(item)
             if not content_postprocessed:
@@ -596,7 +596,7 @@ class Chatbot(Component):
                 if content_item.type == "text":  # type: ignore
                     segments = self._extract_thinking_blocks(
                         content_item.text,  # type: ignore
-                        self.reasoning_tags,  # type: ignore
+                        self.reasoning_tags,
                     )
                     for text, is_thinking, status in segments:
                         if is_thinking:
@@ -686,7 +686,7 @@ class Chatbot(Component):
             if prose:
                 segments.append([prose, False, "done"])
 
-        return segments
+        return segments  # ty: ignore[invalid-explicit-return]
 
     def postprocess(
         self,

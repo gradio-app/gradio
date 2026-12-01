@@ -178,8 +178,8 @@ def run_zygote(reply_fd: int) -> None:
 
     scproxy = {}
     if sys.platform == "darwin":
-        proxies = urllib.request._get_proxies()  # type: ignore[attr-defined]
-        settings = urllib.request._get_proxy_settings()  # type: ignore[attr-defined]
+        proxies = urllib.request._get_proxies()  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
+        settings = urllib.request._get_proxy_settings()  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
         scproxy = {
             "_get_proxies": lambda: dict(proxies),
             "_get_proxy_settings": lambda: dict(settings),

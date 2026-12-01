@@ -85,7 +85,7 @@ def cols_to_rows(
             else:
                 row_data.append(col[row_index])
         data.append(row_data)
-    return headers, data
+    return headers, data  # ty: ignore[invalid-explicit-return]
 
 
 def rows_to_cols(incoming_data: dict) -> dict[str, dict[str, dict[str, list[str]]]]:
@@ -191,11 +191,11 @@ def format_ner_list(input_string: str, ner_groups: list[dict[str, str | int]]):
 
     for group in ner_groups:
         entity, start, end = group["entity_group"], group["start"], group["end"]
-        output.append((input_string[prev_end:start], None))
-        output.append((input_string[start:end], entity))
+        output.append((input_string[prev_end:start], None))  # ty: ignore[invalid-argument-type]
+        output.append((input_string[start:end], entity))  # ty: ignore[invalid-argument-type]
         prev_end = end
 
-    output.append((input_string[end:], None))
+    output.append((input_string[end:], None))  # ty: ignore[invalid-argument-type]
     return output
 
 

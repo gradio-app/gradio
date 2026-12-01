@@ -370,7 +370,7 @@ class TestLiveSchemaUpdate:
             headers={"cookie": f"gradio_workflow_write_token_7860={WRITE_TOKEN}"},
             query_params={},
         )
-        result = canvas.save_workflow([_graph_with_subjects(2)], write_req, None)
+        result = canvas.save_workflow([_graph_with_subjects(2)], write_req, None)  # ty: ignore[missing-attribute]
         assert result == "ok"
         assert _endpoint_names(wf) == {"/out0", "/out1"}
 
@@ -394,11 +394,11 @@ class TestLiveSchemaUpdate:
         edited = json.loads(_graph_with_subjects(1))
         edited["subjects"][0]["data"] = {"out": "last run"}
         payload = json.dumps(edited)
-        assert canvas.save_workflow([payload], write_req, None) == "ok"
+        assert canvas.save_workflow([payload], write_req, None) == "ok"  # ty: ignore[missing-attribute]
 
         served = next(c for c in wf.config["components"] if c["id"] == canvas._id)
         assert served["props"]["value"] == payload
-        assert canvas.value == payload
+        assert canvas.value == payload  # ty: ignore[missing-attribute]
 
     def test_default_change_bumps_app_version_but_keeps_ids(self, tmp_path):
         import gradio as gr
@@ -413,14 +413,14 @@ class TestLiveSchemaUpdate:
         )
         manager = wf._api_endpoints
         assert manager is not None
-        before = canvas.get_app_version()
+        before = canvas.get_app_version()  # ty: ignore[missing-attribute]
         fn_ids = list(manager._fn_ids)
 
         graph["references"][0]["data"] = {"out": "new"}
         path.write_text(json.dumps(graph))
         manager.sync()
 
-        after = canvas.get_app_version()
+        after = canvas.get_app_version()  # ty: ignore[missing-attribute]
         # An open app view is stale (it shows "old"), but its Run event still
         # exists, so only the defaults part moves.
         assert after != before
@@ -462,7 +462,7 @@ class TestLiveSchemaUpdate:
             query_params={},
         )
         bad = json.dumps({"schema_version": "2", "subjects": [{"label": "Out"}]})
-        result = canvas.save_workflow([bad], write_req, None)
+        result = canvas.save_workflow([bad], write_req, None)  # ty: ignore[missing-attribute]
 
         assert json.loads(result)["error"].startswith("Invalid workflow schema")
         assert path.read_text() == original

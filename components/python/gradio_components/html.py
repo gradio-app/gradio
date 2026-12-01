@@ -73,7 +73,7 @@ class HTML(BlockContext, Component):
     Guides: custom-HTML-components, custom-CSS-and-JS
     """
 
-    EVENTS = all_events
+    EVENTS = all_events  # ty: ignore[invalid-assignment]
 
     def __init__(
         self,
@@ -215,7 +215,7 @@ class HTML(BlockContext, Component):
     def skip_api(self):
         return False
 
-    def get_config(self) -> dict[str, Any]:  # type: ignore[override]
+    def get_config(self) -> dict[str, Any]:  # type: ignore[override]  # ty: ignore[incompatible-method-override]
         if type(self) is not HTML:
             config = {
                 **super().get_config(),

@@ -42,7 +42,7 @@ from gradio.i18n import I18nData
 try:
     from pydantic import JsonValue
 except ImportError:
-    JsonValue = Any  # type: ignore
+    JsonValue = Any
 
 DeveloperPath = NewType("DeveloperPath", str)
 UserProvidedPath = NewType("UserProvidedPath", str)
@@ -183,7 +183,7 @@ class GradioBaseModel(ABC):
 
         # TODO: Making sure path is unique should be done in caller
         def unique_copy(obj: dict):
-            data = FileData(**obj)  # type: ignore
+            data = FileData(**obj)
             return data._copy_to_dir(
                 str(pathlib.Path(dir) / secrets.token_hex(10))
             ).model_dump()
@@ -259,7 +259,7 @@ class FileData(GradioModel):
     orig_name: str | None = None  # original filename
     mime_type: str | None = None
     is_stream: bool = False
-    meta: FileDataMeta = Field(default_factory=lambda: {"_type": "gradio.FileData"})
+    meta: FileDataMeta = Field(default_factory=lambda: {"_type": "gradio.FileData"})  # ty: ignore[invalid-assignment]
 
     @model_validator(mode="before")
     @classmethod
@@ -341,7 +341,7 @@ class FileData(GradioModel):
         """
         if isinstance(obj, dict):
             try:
-                return not FileData(**obj).is_none  # type: ignore
+                return not FileData(**obj).is_none
             except (TypeError, ValidationError):
                 return False
         return False
@@ -353,7 +353,7 @@ class ListFiles(GradioRootModel):
     def __getitem__(self, index):
         return self.root[index]
 
-    def __iter__(self) -> Iterator[FileData]:  # type: ignore[override]
+    def __iter__(self) -> Iterator[FileData]:  # type: ignore[override]  # ty: ignore[incompatible-method-override]
         return iter(self.root)
 
 

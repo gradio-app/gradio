@@ -68,7 +68,7 @@ def _is_injected_param(hint: object) -> bool:
     if hint in _INJECTED_TYPES:
         return True
     if getattr(hint, "__origin__", None) is Union:
-        args = hint.__args__  # type: ignore[union-attr]
+        args = hint.__args__  # type: ignore[union-attr]  # ty: ignore[missing-attribute]
         non_none = [a for a in args if a is not type(None)]
         return len(non_none) == 1 and non_none[0] in _INJECTED_TYPES
     if isinstance(hint, types.UnionType):
@@ -2164,7 +2164,7 @@ class Workflow(Blocks):
         with self:
             self._canvas = WorkflowCanvas(
                 value=_load_initial,
-                server_functions=server_functions,
+                server_functions=server_functions,  # ty: ignore[invalid-argument-type]
                 app_view=_APP_ELEM_ID,
             )
             # The "app view": a regular Gradio app built from the same
@@ -2251,7 +2251,10 @@ class Workflow(Blocks):
         # /call. The manager re-syncs on every save_workflow, so adding,
         # removing, renaming, or retyping an output updates the live API.
         self._api_endpoints = register_workflow_endpoints(
-            self, _current_graph, callers, app_root=app_root
+            self,
+            _current_graph,
+            callers,  # ty: ignore[invalid-argument-type]
+            app_root=app_root,
         )
 
     def launch(self, *args, **kwargs):  # type: ignore[override]

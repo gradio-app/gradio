@@ -110,7 +110,7 @@ class TestTempFileManagement:
         temp_set = {str(touched)}
         blocks = SimpleNamespace(blocks={}, temp_file_sets=[temp_set])
 
-        delete_files_created_by_app(blocks, age=60)  # type: ignore[arg-type]
+        delete_files_created_by_app(blocks, age=60)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
         assert touched.exists()
         assert temp_set == {str(touched)}
@@ -215,7 +215,7 @@ class TestTempFileManagement:
                 browser_result, proxy_component, postprocess=False
             )
             monkeypatch.setenv("GRADIO_TEMP_DIR", str(tmp_path / "loader-cache"))
-            processing_utils.check_all_files_in_cache(round_trip)  # type: ignore[arg-type]
+            processing_utils.check_all_files_in_cache(round_trip)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
             endpoint = Endpoint.__new__(Endpoint)
             endpoint.dependency = {"inputs": [1]}
@@ -422,7 +422,7 @@ class TestImagePreprocessing:
         new_img = processing_utils.resize_and_crop(img, (20, 20))
         assert new_img.size == (20, 20)
         with pytest.raises(ValueError):
-            processing_utils.resize_and_crop(  # type: ignore
+            processing_utils.resize_and_crop(
                 **{"img": img, "size": (20, 20), "crop_type": "test"}
             )
 
@@ -693,10 +693,10 @@ class TestOutputPreprocessing:
         x = np.array([-1, 1])
         # Test all combinations of dtypes conversions
         dtype_combin = np.array(
-            np.meshgrid(  # type: ignore
+            np.meshgrid(
                 TestOutputPreprocessing.float_dtype_list,  # type: ignore
                 TestOutputPreprocessing.float_dtype_list,  # type: ignore
-            )  # type: ignore
+            )
         ).T.reshape(-1, 2)
 
         for dtype_in, dtype_out in dtype_combin:

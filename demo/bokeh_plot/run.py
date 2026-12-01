@@ -15,7 +15,7 @@ def get_plot(plot_type):
             x_axis_type="mercator",
             y_axis_type="mercator",
         )
-        plot.add_tile(xyz.OpenStreetMap.Mapnik)  # type: ignore
+        plot.add_tile(xyz.OpenStreetMap.Mapnik)
         return plot
     elif plot_type == "whisker":
         classes = sorted(df["class"].unique())

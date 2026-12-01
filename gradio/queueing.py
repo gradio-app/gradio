@@ -563,7 +563,7 @@ class Queue:
         if own_messages is not None and resumable is not None:
             kept = {id(message) for message in resumable.history}
             # asyncio.Queue keeps its items in _queue, which has no public view
-            for message in list(own_messages._queue):  # type: ignore[attr-defined]
+            for message in list(own_messages._queue):  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
                 if message.msg == ServerMessage.log and id(message) not in kept:
                     self.pending_messages_per_session[session_hash].put_nowait(message)
         event = self.event_ids_to_events.get(event_id)
@@ -1245,7 +1245,7 @@ class Queue:
                 time_of_first_completion = min(expected_end_times)
                 time_till_available_worker = max(
                     time_of_first_completion - time.time(), 0
-                )
+                )  # ty: ignore[invalid-assignment]
 
         for rank, event in enumerate(event_queue.queue):
             process_time_for_fn = self.estimate_process_time(event.fn, event)
@@ -1720,8 +1720,8 @@ class Queue:
                             success=success,
                             stream_ended=self._stream_ended(fn, event, success),
                             used_cache=used_cache,
-                            cache_duration=cache_source.get("duration"),  # type: ignore[arg-type]
-                            avg_time=cache_source.get("average_duration"),  # type: ignore[arg-type]
+                            cache_duration=cache_source.get("duration"),  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+                            avg_time=cache_source.get("average_duration"),  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
                         ),
                     )
 

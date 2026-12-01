@@ -1384,7 +1384,7 @@ def transport_event(
         run_stream.__annotations__["token"] = (
             OAuthToken if token_kind == "required" else OAuthToken | None
         )
-        run_stream.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
+        run_stream.__signature__ = inspect.Signature(  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
             [
                 inspect.Parameter(name, inspect.Parameter.POSITIONAL_OR_KEYWORD)
                 for name in ("evt", "request", "token")

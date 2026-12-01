@@ -21,7 +21,7 @@ class TestHighlightedText:
             {"token": "Berlin", "class_or_confidence": "LOC"},
             {"token": "", "class_or_confidence": None},
         ]
-        assert (result_ := component.postprocess(value))
+        assert (result_ := component.postprocess(value))  # ty: ignore[invalid-argument-type]
         result_ = result_.model_dump()
         assert result == result_
 

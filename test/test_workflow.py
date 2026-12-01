@@ -463,7 +463,7 @@ class TestSaveWorkflowGating:
         canvas = next(
             b for b in wf.blocks.values() if b.get_block_name() == "workflowcanvas"
         )
-        return canvas.save_workflow
+        return canvas.save_workflow  # ty: ignore[missing-attribute]
 
     def test_save_rejected_without_write_access(self, tmp_path):
         save = self._save_fn(tmp_path)
@@ -853,7 +853,7 @@ class TestCallModelValidation:
         fake_inference.return_value.text_generation.return_value = "hello"
 
         fake_hf = types.ModuleType("huggingface_hub")
-        fake_hf.InferenceClient = fake_inference  # type: ignore[attr-defined]
+        fake_hf.InferenceClient = fake_inference  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
         monkeypatch.setitem(sys.modules, "huggingface_hub", fake_hf)
 
         result = json.loads(call_model(["owner/model"]))
@@ -1194,7 +1194,7 @@ def test_call_space_forwards_zerogpu_ip_token():
 )
 def test_classify_zerogpu_errors(title, message, expected):
     e = Exception(message)
-    e.title = title  # type: ignore[attr-defined]
+    e.title = title  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
     assert _classify_error(e)["error_type"] == expected
 
 

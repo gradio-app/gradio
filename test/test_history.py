@@ -1061,7 +1061,7 @@ def test_a_rejected_token_is_not_kept():
     from gradio.routes import App
 
     error = RuntimeError("unauthorized")
-    error.response = MagicMock(status_code=401)  # type: ignore[attr-defined]
+    error.response = MagicMock(status_code=401)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
     hub = FakeHub()
     hub.create_bucket = MagicMock(side_effect=error)  # type: ignore[method-assign]
     history_mod._ensured.clear()
@@ -1166,7 +1166,7 @@ def test_a_read_only_token_is_not_kept():
     """create_bucket(exist_ok=True) succeeds for an existing bucket even when the
     token can only read it, so connect has to try a write."""
     error = RuntimeError("forbidden")
-    error.response = MagicMock(status_code=403)  # type: ignore[attr-defined]
+    error.response = MagicMock(status_code=403)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
     hub = FakeHub()
     hub.batch_bucket_files = MagicMock(side_effect=error)  # type: ignore[method-assign]
     history_mod._ensured.clear()

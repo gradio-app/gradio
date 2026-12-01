@@ -287,7 +287,7 @@ class Block:
             if hasattr(self, parameter.name):
                 value = getattr(self, parameter.name)
                 if dataclasses.is_dataclass(value):
-                    value = dataclasses.asdict(value)  # type: ignore
+                    value = dataclasses.asdict(value)
                 elif isinstance(value, Block):
                     block_instance = value
                     value = block_instance.get_config()
@@ -1128,8 +1128,8 @@ class BlocksConfig:
 
         block_fn = BlockFunction(
             fn,
-            inputs,  # type: ignore
-            outputs,  # type: ignore
+            inputs,
+            outputs,
             preprocess,
             postprocess,
             _id=fn_id,
@@ -1238,7 +1238,7 @@ class BlocksConfig:
         for page_tuple in self.root_block.pages:
             page = page_tuple[0]
             if page not in config["page"]:
-                config["page"][page] = {  # type: ignore
+                config["page"][page] = {
                     "layout": {"id": self.root_block._id, "children": []},
                     "components": [],
                     "dependencies": [],
@@ -1266,7 +1266,7 @@ class BlocksConfig:
         for root_child in layout.get("children", []):
             if isinstance(root_child, dict) and root_child["id"] in self.blocks:
                 block = self.blocks[root_child["id"]]
-                config["page"][block.page]["layout"]["children"].append(root_child)  # type: ignore
+                config["page"][block.page]["layout"]["children"].append(root_child)
 
         blocks_items = list(
             self.blocks.items()
@@ -1275,15 +1275,15 @@ class BlocksConfig:
             block_config = self.config_for_block(_id, rendered_ids, block, renderable)
             if not block_config:
                 continue
-            config["components"].append(block_config)  # type: ignore
-            config["page"][block.page]["components"].append(block._id)  # type: ignore
+            config["components"].append(block_config)
+            config["page"][block.page]["components"].append(block._id)
 
         dependencies = []
         for fn in self.fns.values():
             if renderable is None or fn.rendered_in == renderable:
                 dependency_config = fn.get_config()
                 dependencies.append(dependency_config)
-                config["page"][fn.page]["dependencies"].append(dependency_config["id"])  # type: ignore
+                config["page"][fn.page]["dependencies"].append(dependency_config["id"])
 
         config["dependencies"] = dependencies
         return config
@@ -1476,7 +1476,7 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
         self.predict = None
         self.input_components = None
         self.output_components = None
-        self.__name__ = None  # type: ignore
+        self.__name__ = None
         self.api_mode = None
 
         self.progress_tracking = None
@@ -1696,13 +1696,13 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
                     targets = [
                         EventListenerMethod(
                             t.__self__ if t.has_trigger else None,
-                            t.event_name,  # type: ignore
+                            t.event_name,
                         )
                         for t in Blocks.get_event_targets(
                             original_mapping, _targets, trigger
                         )
                     ]
-                dependency = root_block.default_config.set_event_trigger(  # type: ignore
+                dependency = root_block.default_config.set_event_trigger(
                     targets=targets, fn=fn, **dependency
                 )[0]
                 if first_dependency is None:
@@ -1947,7 +1947,7 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
             blocks=self,
             event_id=event_id,
             in_event_listener=in_event_listener,
-            request=request,  # type: ignore
+            request=request,
             state=state,
         )
 
@@ -1987,8 +1987,8 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
             processed_input, progress_index, _, _ = special_args(
                 fn_to_analyze,
                 processed_input,
-                request,  # type: ignore
-                event_data,  # type: ignore
+                request,
+                event_data,
                 component_props=component_props,
                 token=oauth_token,
             )
@@ -2006,7 +2006,7 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
             if inspect.iscoroutinefunction(fn):
                 prediction = await fn(*processed_input)
             else:
-                prediction = await anyio.to_thread.run_sync(  # type: ignore
+                prediction = await anyio.to_thread.run_sync(
                     fn, *processed_input, limiter=self.limiter
                 )
         else:
@@ -2395,7 +2395,7 @@ Received inputs:
                 predictions,
             ]
 
-        self.validate_outputs(block_fn, predictions)  # type: ignore
+        self.validate_outputs(block_fn, predictions)
 
         if block_fn.is_validator_function:
             return list(predictions[: len(block_fn.outputs)])
@@ -2813,7 +2813,7 @@ Received inputs:
                 for o in zip(*preds, strict=False)
             ]
             if root_path is not None:
-                data = processing_utils.add_root_url(data, root_path, None)  # type: ignore
+                data = processing_utils.add_root_url(data, root_path, None)
             data = list(zip(*data, strict=False))
             is_generating, iterator = None, None
         else:
@@ -2957,7 +2957,7 @@ Received inputs:
             else CapacityLimiter(total_tokens=self.max_threads)
         )
 
-    def get_config(self):  # type: ignore[override]
+    def get_config(self):  # type: ignore[override]  # ty: ignore[incompatible-method-override]
         return {"type": "column"}
 
     def get_config_file(self) -> BlocksConfigDict:
@@ -3017,7 +3017,7 @@ Received inputs:
                 else None
             ),
         }
-        config.update(self.default_config.get_config())  # type: ignore
+        config.update(self.default_config.get_config())
         config["connect_heartbeat"] = utils.connect_heartbeat(
             config, self.blocks.values(), self.fns.values()
         )
@@ -3341,11 +3341,11 @@ Received inputs:
             self.auth = auth
 
         if self.auth and not callable(self.auth):
-            if any(not authenticable[0] for authenticable in self.auth):  # type: ignore
+            if any(not authenticable[0] for authenticable in self.auth):
                 warnings.warn(
                     "You have provided an empty username in `auth`. Please provide a valid username."
                 )
-            if any(not authenticable[1] for authenticable in self.auth):  # type: ignore
+            if any(not authenticable[1] for authenticable in self.auth):
                 warnings.warn(
                     "You have provided an empty password in `auth`. Please provide a valid password."
                 )
@@ -3475,7 +3475,7 @@ Received inputs:
             self._after_launch(
                 inline, inbrowser, debug, prevent_thread_lock, head_paths
             )
-            return TupleNoPrint((self.server_app, self.local_url, self.share_url))  # type: ignore
+            return TupleNoPrint((self.server_app, self.local_url, self.share_url))
 
         self.ssr_mode = self._resolve_ssr_mode(ssr_mode, disable_when_multi_page=False)
 
@@ -3861,7 +3861,7 @@ Received inputs:
             webbrowser.open(link)
 
         self._after_launch(inline, inbrowser, debug, prevent_thread_lock, head_paths)
-        return TupleNoPrint((self.server_app, self.local_url, self.share_url))  # type: ignore
+        return TupleNoPrint((self.server_app, self.local_url, self.share_url))
 
     def _after_launch(
         self,
@@ -3878,7 +3878,7 @@ Received inputs:
             inline = utils.ipython_check()
         if inline:
             try:
-                from IPython.display import HTML, Javascript, display  # type: ignore
+                from IPython.display import HTML, Javascript, display
 
                 if self.share and self.share_url:
                     while not networking.url_ok(self.share_url):
@@ -4007,9 +4007,9 @@ Received inputs:
             )
             analytics_integration = "WandB"
             if self.share_url is not None:
-                wandb.log(  # type: ignore
+                wandb.log(
                     {
-                        "Gradio panel": wandb.Html(  # type: ignore
+                        "Gradio panel": wandb.Html(
                             '<iframe src="'
                             + self.share_url
                             + '" width="'
@@ -4030,9 +4030,9 @@ Received inputs:
             )
             analytics_integration = "MLFlow"
             if self.share_url is not None:
-                mlflow.log_param("Gradio Interface Share Link", self.share_url)  # type: ignore
+                mlflow.log_param("Gradio Interface Share Link", self.share_url)
             else:
-                mlflow.log_param("Gradio Interface Local Link", self.local_url)  # type: ignore
+                mlflow.log_param("Gradio Interface Local Link", self.local_url)
         if self.analytics_enabled and analytics_integration:
             data = {"integration": analytics_integration}
             analytics.integration_analytics(data)

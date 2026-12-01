@@ -1,7 +1,7 @@
 from math import log2, pow
 
 import numpy as np
-from scipy.fftpack import fft  # ty: ignore[unresolved-import]
+from scipy.fftpack import fft
 
 import gradio as gr
 from gradio.media import get_audio

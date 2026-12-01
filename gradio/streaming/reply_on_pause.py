@@ -54,7 +54,7 @@ class VoiceActivityDetector(Protocol):
 
 @lru_cache(maxsize=1)
 def _silero_session() -> Any:
-    import onnxruntime  # ty: ignore[unresolved-import] # in the `vad` extra
+    import onnxruntime  # ty: ignore[import-not-found] # in the `vad` extra
     from huggingface_hub import hf_hub_download
 
     path = hf_hub_download(

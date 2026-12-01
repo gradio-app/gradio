@@ -306,7 +306,7 @@ class DeletedFileData(EventData):
 
     def __init__(self, target: Block | None, data: FileDataDict):
         super().__init__(target, data)
-        self.file: FileData = FileData(**data)  # type: ignore
+        self.file: FileData = FileData(**data)
         """
         The file that was deleted, as a FileData object.
         """
@@ -474,7 +474,7 @@ class DownloadData(EventData):
 
     def __init__(self, target: Block | None, data: FileDataDict):
         super().__init__(target, data)
-        self.file: FileData = FileData(**data)  # type: ignore
+        self.file: FileData = FileData(**data)
         """
         The file that was downloaded, as a FileData object.
         """
@@ -614,13 +614,13 @@ class EventListener(str):
             self.event_name,
             self.has_trigger,
             self.config_data,
-            self.show_progress,  # type: ignore
+            self.show_progress,
             self.callback,
             self.trigger_after,
             self.trigger_only_on_success,
             self.trigger_only_on_failure,
             self.doc,
-            self.connection,  # type: ignore
+            self.connection,
             self.event_specific_args,
         )
 
@@ -803,7 +803,7 @@ class EventListener(str):
             from gradio.components.base import StreamingInput
 
             if isinstance(block, StreamingInput) and "stream" in block.events:
-                block.check_streamable()  # type: ignore
+                block.check_streamable()
             if isinstance(show_progress, bool):
                 show_progress = "full" if show_progress else "hidden"
 
@@ -1191,7 +1191,7 @@ def on(
 
     reject_dict_inputs(inputs)
     if triggers is None:
-        trigger_inputs = list(inputs or [])  # type: ignore[arg-type]
+        trigger_inputs = list(inputs or [])  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
         trigger_inputs.extend((inputs_kwargs or {}).values())
         methods = (
             [EventListenerMethod(input, "change") for input in trigger_inputs]
@@ -1339,7 +1339,7 @@ def _on_with_transport(
     # e.g. .stream() puts its component in streaming mode, except gr.Video
     # (as with an event listener's transport=)
     for trigger in triggers:
-        block = trigger.__self__ if trigger.has_trigger else None  # type: ignore[attr-defined]
+        block = trigger.__self__ if trigger.has_trigger else None  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
         if trigger.callback and not _is_video_stream(block, trigger.event_name):  # type: ignore[attr-defined]
             trigger.callback(block)  # type: ignore[attr-defined]
     return Dependency(None, dep.get_config(), dep_index, fn)
