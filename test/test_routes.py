@@ -3905,7 +3905,7 @@ def test_origins_the_apps_own_cors_allows_credentials_for_are_trusted():
 
     server = gr.Server()
     server.add_middleware(
-        CORSMiddleware,
+        CORSMiddleware,  # type: ignore
         allow_origins=["https://frontend.example"],
         allow_credentials=True,
     )
