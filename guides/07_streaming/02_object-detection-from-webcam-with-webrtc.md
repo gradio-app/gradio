@@ -28,7 +28,7 @@ We'll use OpenCV for image manipulation.
 
 We'll download the YOLOv10 model from the Hugging Face hub and instantiate a custom inference class to use this model. 
 
-The implementation of the inference class isn't covered in this guide, but you can find the source code [here](https://huggingface.co/spaces/freddyaboulton/webrtc-yolov10n/blob/main/inference.py#L9) if you're interested. This implementation borrows heavily from this [github repository](https://github.com/ibaiGorordo/ONNX-YOLOv8-Object-Detection).
+The inference class isn't covered in this guide. You can find it in `inference.py` of the [complete demo](https://github.com/gradio-app/gradio/tree/main/demo/webrtc_object_detection), next to the app's code.
 
 We're using the `yolov10-n` variant because it has the lowest latency. See the [Performance](https://github.com/THU-MIG/yolov10?tab=readme-ov-file#performance) section of the README in the YOLOv10 GitHub repository.
 
@@ -45,15 +45,12 @@ model = YOLOv10(model_file)
 
 def detection(image, conf_threshold=0.3):
     image = cv2.resize(image, (model.input_width, model.input_height))
-    # This model's code expects OpenCV's BGR layout
-    image = cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
-    new_image = model.detect_objects(image, conf_threshold)
-    return cv2.cvtColor(new_image, cv2.COLOR_BGR2RGB)
+    return model.detect_objects(image, conf_threshold)
 ```
 
 Our inference function, `detection`, accepts a numpy array from the webcam and a desired confidence threshold. Object detection models like YOLO identify many objects and assign a confidence score to each. The lower the confidence, the higher the chance of a false positive. We'll let users adjust the confidence threshold.
 
-The function returns a numpy array corresponding to the same input image with all detected objects in bounding boxes. Frames arrive as RGB arrays, like the numpy value of `gr.Image`, so the function converts them to BGR for the model and back.
+The function returns a numpy array corresponding to the same input image with all detected objects in bounding boxes. Frames arrive as RGB arrays, like the numpy value of `gr.Image`.
 
 ## The Gradio Demo
 
@@ -137,4 +134,4 @@ To avoid requiring sign-in, return the credentials of a TURN server of your own 
 
 ## Conclusion
 
-You can use this app as a starting point to build real-time image applications with Gradio.
+The complete code of this app is in the [demo folder](https://github.com/gradio-app/gradio/tree/main/demo/webrtc_object_detection). You can use this app as a starting point to build real-time image applications with Gradio.
