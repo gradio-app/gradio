@@ -18,7 +18,7 @@ import inspect
 import queue
 import threading
 import warnings
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator
 from contextlib import aclosing
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -852,6 +852,20 @@ def transport_event(
     sends_to_generator = (
         not is_handler_class and mode != "receive" and utils.is_generator_function(fn)
     )
+    # A receive generator that takes no inputs as arguments is sent them each step
+    sends_to_receiver = (
+        mode == "receive"
+        and not is_handler_class
+        and inspect.isgeneratorfunction(fn)
+        and len(inputs) > 0
+        and not utils.get_positional_input_parameters(fn)
+        and not any(
+            p.kind is p.VAR_POSITIONAL
+            for p in inspect.signature(fn).parameters.values()
+        )
+    )
+    if sends_to_receiver:
+        utils.check_stream_generator(fn)
     if (
         not options.skip_frames
         and stream_every
@@ -884,15 +898,15 @@ def transport_event(
     # returns (or yields) is kept by the stream, so that each call (or value
     # sent to a generator) gets what the previous one returned for it, as each
     # chunk of an HTTP stream does. A handler class keeps its own state, and a
-    # receive-mode generator gets its inputs once. Each entry: the position
-    # among the event's inputs, among the extra inputs, and among the outputs
-    # (None if not kept).
+    # receive-mode generator that takes its inputs as arguments gets them
+    # once. Each entry: the position among the event's inputs, among the
+    # extra inputs, and among the outputs (None if not kept).
     from gradio.components import State
 
     def position(blocks: list, block: Any) -> int | None:
         return next((i for i, b in enumerate(blocks) if b is block), None)
 
-    keeps_state = not is_handler_class and mode != "receive"
+    keeps_state = not is_handler_class and (mode != "receive" or sends_to_receiver)
     carried_states: list[tuple[int, int, int | None]] = []
     for j, block in enumerate(preprocessed_inputs or []):
         k = position(inputs, block)
@@ -1104,9 +1118,59 @@ def transport_event(
 
         return step, generator.aclose
 
+    def receiver_steps(args: tuple | list) -> Generator[Any, Any, None]:
+        """What a receive-mode generator that is sent its inputs yields, step
+        by step. `args` are its special arguments (gr.Request and the like),
+        then the inputs; each value sent in replaces the inputs (None keeps
+        them), and they go to the generator before its next step."""
+        values = list(args[len(fixed) :])
+        # A call without the page gets the gr.State values themselves; kept
+        # here as a stream keeps them, each step gets what the last yielded
+        for _, j, out in carried_states:
+            if (
+                out is not None
+                and j < len(values)
+                and not isinstance(values[j], _Carried)
+            ):
+                values[j] = _Carried(values[j], out)
+        generator = fn(*args[: len(fixed)])
+        try:
+            # Its first item is shown like the others: a bare first `yield`,
+            # where it waits for the inputs, gives None, which shows nothing
+            item = next(generator)
+            while True:
+                write_back(values, item)
+                sent = yield item
+                if sent is not None:
+                    values = sent
+                item = generator.send(_packed(_unboxed(values), pack_sent))
+        except StopIteration:
+            return
+        finally:
+            generator.close()
+
     handler: Any
     if is_handler_class:
         handler = fn
+    elif sends_to_receiver:
+
+        def generate(*args: Any) -> Any:
+            steps = receiver_steps(args)
+            try:
+                item = next(steps)
+                while True:
+                    if item is not None:
+                        # Not the bare `yield` it waits for its inputs at: the
+                        # time limit counts from its first output (it may have
+                        # waited for a GPU before that)
+                        first_step_done()
+                    item = steps.send((yield to_stream_output(item)))
+            except StopIteration:
+                return
+            finally:
+                steps.close()
+
+        handler = generate
     elif mode == "receive":
 
         def generate(*args: Any) -> Any:
@@ -1150,7 +1214,11 @@ def transport_event(
         wrapper = cast(Any, handler)
         wrapper.__signature__ = inspect.Signature(
             [p.replace(kind=p.POSITIONAL_ONLY, default=p.empty) for p in fixed]
-            + var_args
+            + (
+                [inspect.Parameter("inputs", inspect.Parameter.VAR_POSITIONAL)]
+                if sends_to_receiver
+                else var_args
+            )
         )
         wrapper.__annotations__ = utils.get_type_hints(fn)
         if modality == "video":
@@ -1251,7 +1319,10 @@ def transport_event(
             items: Any = (
                 fn(*args)
                 if inspect.isasyncgenfunction(fn)
-                else utils.SyncToAsyncIterator(fn(*args), limiter=launched().limiter)
+                else utils.SyncToAsyncIterator(
+                    receiver_steps(args) if sends_to_receiver else fn(*args),
+                    limiter=launched().limiter,
+                )
             )
             # Audio comes chunk by chunk; the last output is all of it, as
             # the page would have played it
