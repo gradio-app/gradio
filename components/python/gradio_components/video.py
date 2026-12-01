@@ -397,7 +397,7 @@ class Video(StreamingOutput, Component):
             if output_filepath.exists():
                 return str(output_filepath.resolve())
 
-            ff = FFmpeg(  # type: ignore
+            ff = FFmpeg(
                 inputs={str(file_name): None},
                 outputs={output_file_name: output_options},
             )
@@ -408,7 +408,7 @@ class Video(StreamingOutput, Component):
             if Path(output_file_name).exists():
                 return output_file_name
 
-            ff = FFmpeg(  # type: ignore
+            ff = FFmpeg(
                 inputs={str(file_name): None},
                 outputs={output_file_name: ["-an"]},
             )
@@ -522,7 +522,7 @@ class Video(StreamingOutput, Component):
                         Path(output_dir)
                         / f"{output_stem}.{self.format or returned_format}"
                     )
-                    ff = FFmpeg(  # type: ignore
+                    ff = FFmpeg(
                         inputs=inputs_dict,
                         outputs={output_file_name: None},
                         global_options=global_option_list,
@@ -812,8 +812,8 @@ class Video(StreamingOutput, Component):
         ]
         process = await asyncio.create_subprocess_exec(
             *command,
-            stdout=asyncio.subprocess.PIPE,  # type: ignore
-            stderr=asyncio.subprocess.PIPE,  # type: ignore
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
         )
 
         _, stderr = await process.communicate()

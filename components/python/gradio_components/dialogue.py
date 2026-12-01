@@ -132,7 +132,7 @@ class Dialogue(Component):
         if not interactive:
             self.info = None
 
-    def preprocess(self, payload: DialogueModel) -> str | list[dict[str, str]]:  # type: ignore
+    def preprocess(self, payload: DialogueModel) -> str | list[dict[str, str]]:
         """
         Parameters:
             payload: Expects a `DialogueModel` object or string.
@@ -182,7 +182,7 @@ class Dialogue(Component):
     @server
     async def format(self, value: list[dict] | str):
         """Format the dialogue in the frontend into a string that's copied to the clipboard."""
-        data = DialogueModel(root=value)  # type: ignore
+        data = DialogueModel(root=value)
         return self._format(data)
 
     @server
@@ -214,7 +214,7 @@ class Dialogue(Component):
 
         return dialogue_lines
 
-    def postprocess(  # type: ignore
+    def postprocess(
         self, value: list[dict[str, str]] | str | None
     ) -> DialogueModel | None:
         """

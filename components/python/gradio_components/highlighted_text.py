@@ -142,7 +142,7 @@ class HighlightedText(Component):
         """
         if payload is None:
             return None
-        return payload.model_dump()  # type: ignore
+        return payload.model_dump()
 
     def postprocess(
         self, value: list[tuple[str, str | float | None]] | dict | None

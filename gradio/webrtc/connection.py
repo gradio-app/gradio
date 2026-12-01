@@ -946,7 +946,7 @@ class ConnectionManager:
         # issue TURN credentials with the visitor's gr.OAuthToken
         args, *_ = special_args(config, [], request)
         if is_async(config):
-            result = await config(*args)
+            result = await cast(Callable[..., Awaitable[Any]], config)(*args)
         else:
             result = await anyio.to_thread.run_sync(config, *args)
         if not isinstance(result, dict):
@@ -1136,7 +1136,7 @@ class ConnectionManager:
                     relay.subscribe(track),
                     event_handler=cast(Callable, callback),
                     set_additional_outputs=set_outputs,
-                    mode=cast(Literal["send", "send-receive"], self.mode),
+                    mode=self.mode,
                     context=context,
                     inputs=inputs,
                     mirror=mirror,

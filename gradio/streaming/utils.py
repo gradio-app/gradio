@@ -220,7 +220,7 @@ def audio_to_int16(
         # Values just past full scale would otherwise wrap around to the
         # opposite sign, and NaN has no int16 value
         clipped = np.clip(np.nan_to_num(audio.astype(np.float32)), -1.0, 1.0)
-        return (clipped * 32767.0).astype(np.int16)
+        return np.multiply(clipped, 32767.0).astype(np.int16)
     if audio.dtype in _SCALED_INTEGER_TYPES:
         return _scaled_integer_to_int16(audio)
     raise TypeError(f"Unsupported audio data type: {audio.dtype}")

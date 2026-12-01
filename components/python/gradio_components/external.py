@@ -10,7 +10,7 @@ import tempfile
 import warnings
 from collections.abc import Callable, Generator
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import gradio as gr
 import httpx2
@@ -91,15 +91,15 @@ def load(
         token = os.environ.get("HF_TOKEN")
 
     if isinstance(src, Callable):
-        return src(name, token, **kwargs)  # type: ignore
+        return src(name, token, **kwargs)
 
     if not accept_token:
         return load_blocks_from_huggingface(
             name=name,
-            src=src,  # type: ignore
+            src=src,
             token=token,
             provider=provider,
-            **kwargs,  # type: ignore
+            **kwargs,
         )
     elif isinstance(accept_token, gr.LoginButton):
         with gr.Blocks(fill_height=True) as demo:
@@ -111,7 +111,7 @@ def load(
                 token_value = None if oauth_token is None else oauth_token.token
                 return load_blocks_from_huggingface(
                     name=name,
-                    src=src,  # type: ignore
+                    src=src,
                     token=token_value,
                     provider=provider,
                     **kwargs,
@@ -159,7 +159,7 @@ def load(
             def create(token_value):
                 return load_blocks_from_huggingface(
                     name=name,
-                    src=src,  # type: ignore
+                    src=src,
                     token=token_value,
                     provider=provider,
                     **kwargs,
@@ -496,14 +496,14 @@ def from_model(
         "cache_examples": False,
     }
 
-    kwargs = dict(interface_info, **kwargs)
+    interface_kwargs: dict[str, Any] = {**interface_info, **kwargs}
 
-    interface_fn = kwargs.pop("fn", None)
-    inputs = kwargs.pop("inputs", None)
-    outputs = kwargs.pop("outputs", None)
+    interface_fn = interface_kwargs.pop("fn", None)
+    inputs = interface_kwargs.pop("inputs", None)
+    outputs = interface_kwargs.pop("outputs", None)
 
     interface = gr.Interface(
-        interface_fn, inputs, outputs, **kwargs, api_name="predict"
+        interface_fn, inputs, outputs, **interface_kwargs, api_name="predict"
     )
     return interface
 
@@ -781,7 +781,7 @@ def format_conversation(
                     f"Invalid message format: {message['content']}. Each element must have a type key."
                 )
             elif content["type"] == "file":
-                path = content["file"]["path"]  # type: ignore
+                path = content["file"]["path"]
                 if _is_text_encoded_file(path):
                     # Appended to the prompt as text, the same as when the message was
                     # first sent. Base64-encoding a text file as `image_url` (which is
@@ -903,9 +903,9 @@ def load_chat(
         conversation = format_conversation(history, message)  # type: ignore
         stream = client.chat.completions.create(
             model=model,
-            messages=conversation,  # type: ignore
+            messages=conversation,
             stream=True,
-        )
+        )  # ty: ignore[no-matching-overload]
         response = ""
         for chunk in stream:
             if chunk.choices and chunk.choices[0].delta.content is not None:

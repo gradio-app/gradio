@@ -119,7 +119,7 @@ class State(Component):
     def skip_api(self):
         return True
 
-    def get_config(self):  # type: ignore[override]
+    def get_config(self):  # ty: ignore[incompatible-method-override]
         config = super().get_config()
         del config["value"]
         return config

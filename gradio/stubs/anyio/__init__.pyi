@@ -4,6 +4,8 @@ from collections.abc import Callable, Coroutine
 from types import TracebackType
 from typing import Any, Optional, TypeVar, Union, overload
 
+from . import to_thread as to_thread
+
 T = TypeVar("T")
 T_Retval = TypeVar("T_Retval")
 
@@ -23,6 +25,13 @@ class CapacityLimiter:
         exc_val: Optional[BaseException],
         exc_tb: Optional[TracebackType],
     ) -> None: ...
+    async def __aenter__(self) -> None: ...
+    async def __aexit__(
+        self,
+        exc_type: Optional[type],
+        exc_val: Optional[BaseException],
+        exc_tb: Optional[TracebackType],
+    ) -> None: ...
 
 class CancelScope:
     def __init__(self, *, deadline: float = ..., shield: bool = False) -> None: ...
@@ -36,16 +45,6 @@ class CancelScope:
         exc_val: Optional[BaseException],
         exc_tb: Optional[TracebackType],
     ) -> Optional[bool]: ...
-
-class to_thread:
-    @staticmethod
-    def run_sync(
-        func: Callable[..., T],
-        *args: Any,
-        cancellable: bool = False,
-        limiter: Optional[CapacityLimiter] = None,
-        **kwargs: Any,
-    ) -> Coroutine[Any, Any, T]: ...
 
 @overload
 def run(
