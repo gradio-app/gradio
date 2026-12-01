@@ -3873,6 +3873,8 @@ def test_requests_from_other_sites_are_logged_out():
         # with X-Forwarded-Host when a proxy replaced Host.
         assert user(Origin="https://app.example") == "admin"
         assert user(**other) is None
+        # The app's plain-HTTP origin is not the app.
+        assert user(Origin="http://app.example") is None
         proxied = {"Host": "127.0.0.1:7860", "X-Forwarded-Host": "app.example"}
         assert user(Origin="https://app.example", **proxied) == "admin"
         assert user(**other, **proxied) is None
@@ -3926,3 +3928,45 @@ def test_origins_the_apps_own_cors_allows_credentials_for_are_trusted():
         )
     assert allowed.json() == "alice"
     assert other.json() is None
+
+
+def test_a_parent_apps_session_is_not_used_for_requests_from_other_sites():
+    """Mounted in an app with its own SessionMiddleware, the session is read
+    before Gradio sees the request, so dropping the cookie is not enough. Nor
+    may a parent CORS policy that lets any origin send X-Forwarded-Host be a
+    way to pass for the app's own pages."""
+    from starlette.middleware.cors import CORSMiddleware
+    from starlette.middleware.sessions import SessionMiddleware
+
+    parent = FastAPI()
+    parent.add_middleware(SessionMiddleware, secret_key="test")  # type: ignore
+    parent.add_middleware(
+        CORSMiddleware,  # type: ignore
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_headers=["*"],
+    )
+
+    @parent.get("/login")
+    def login(request: Request):
+        request.session["user"] = "alice"
+
+    app = gr.mount_gradio_app(
+        parent,
+        gr.Interface(lambda x: x, "text", "text"),
+        path="/gradio",
+        auth_dependency=lambda request: request.session.get("user"),
+    )
+    with TestClient(app, base_url="http://app.example") as client:
+        client.get("/login")
+
+        def user(**headers):
+            r = client.get("/gradio/gradio_api/user", headers=headers)
+            return r.json() if r.status_code == 200 else r.status_code
+
+        assert user(Origin="http://app.example") == "alice"
+        assert user(Origin="http://evil.example") != "alice"
+        spoofed = {"X-Forwarded-Host": "evil.example"}
+        assert user(Origin="http://evil.example", **spoofed) != "alice"
+        # The parent's own session cookie is left alone.
+        assert user(Origin="http://app.example") == "alice"

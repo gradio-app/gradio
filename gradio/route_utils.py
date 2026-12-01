@@ -1084,7 +1084,7 @@ def is_cross_origin_browser_request(request: fastapi.Request) -> bool:
     Requests with neither header come from non-browser clients, which carry no
     visitor cookies.
     """
-    return _is_cross_origin(request.headers)
+    return _is_cross_origin(request.headers, scheme=request.url.scheme)
 
 
 # Headers a proxy sets to describe the original request. Pages on other origins
@@ -1092,22 +1092,59 @@ def is_cross_origin_browser_request(request: fastapi.Request) -> bool:
 FORWARDED_HEADERS = ("forwarded", "x-forwarded-host", "x-forwarded-proto")
 
 
-def _is_cross_origin(headers: Headers) -> bool:
+def _is_cross_origin(
+    headers: Headers, scheme: str | None = None, trust_forwarded: bool = True
+) -> bool:
+    """`scheme` is the scheme the request arrived with, if known. Pass
+    `trust_forwarded=False` when the forwarded headers may not be a proxy's own."""
     fetch_site = headers.get("sec-fetch-site")
     if fetch_site is not None:
         return fetch_site.strip().lower() not in ("same-origin", "none")
     origin = headers.get("origin")
     if origin is None:
         return False
+
+    def forwarded(name: str) -> str | None:
+        value = headers.get(name) if trust_forwarded else None
+        return value.split(",")[0].strip().lower() if value else None
+
     parsed = urlparse(origin.strip().lower())
     # Some proxies append the default port to Host; browsers leave it out of Origin.
     default_port = {"http": ":80", "https": ":443"}.get(parsed.scheme, ":")
     hosts = [
-        host.split(",")[0].strip().lower().removesuffix(default_port)
-        for host in (headers.get("host"), headers.get("x-forwarded-host"))
+        host.strip().lower().removesuffix(default_port)
+        for host in (headers.get("host"), forwarded("x-forwarded-host"))
         if host
     ]
-    return parsed.netloc.removesuffix(default_port) not in hosts
+    if parsed.netloc.removesuffix(default_port) not in hosts:
+        return True
+    # The plain-HTTP origin of an HTTPS app is another origin, and one that a
+    # network attacker can serve pages from. Only this direction is checked: a
+    # proxy that terminates TLS without saying so makes HTTPS requests look
+    # like HTTP ones.
+    request_scheme = forwarded("x-forwarded-proto") or (scheme or "").lower()
+    return parsed.scheme == "http" and request_scheme in ("https", "wss")
+
+
+def forwarded_headers_can_be_forged(*apps: Any) -> bool:
+    """Whether a Starlette CORSMiddleware on one of `apps` answers preflights
+    in a way that lets pages on other origins send `X-Forwarded-Host`. Gradio's
+    own CORS middleware refuses that header, but it steps aside when the
+    developer configures CORS themselves."""
+    from starlette.middleware.cors import CORSMiddleware
+
+    for app in apps:
+        for middleware in getattr(app, "user_middleware", []):
+            if middleware.cls is CORSMiddleware:
+                allowed = [
+                    header.lower()
+                    for header in (getattr(middleware, "kwargs", None) or {}).get(
+                        "allow_headers", ()
+                    )
+                ]
+                if "*" in allowed or any(h in allowed for h in FORWARDED_HEADERS):
+                    return True
+    return False
 
 
 def resolve_trusted_origins(
@@ -1181,6 +1218,7 @@ class CrossOriginCredentialsMiddleware:
         self._trusted_origins_arg = trusted_origins
         self._apps = (gradio_app, parent_app)
         self._trusted_origins: list[re.Pattern] | None = None
+        self._trust_forwarded: bool | None = None
         self.reported_origins: set[str] = set()
         self.localhost_aliases = list(LOCALHOST_ALIASES)
         if not strict_cors or os.getenv("GRADIO_LOCAL_DEV_MODE") is not None:
@@ -1196,17 +1234,39 @@ class CrossOriginCredentialsMiddleware:
             )
         return self._trusted_origins
 
+    @property
+    def trust_forwarded(self) -> bool:
+        if self._trust_forwarded is None:
+            self._trust_forwarded = not forwarded_headers_can_be_forged(*self._apps)
+        return self._trust_forwarded
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] in ("http", "websocket") and self.drops_credentials(scope):
             scope = dict(scope)
             scope["headers"] = [
                 (name, value) for name, value in scope["headers"] if name != b"cookie"
             ]
+            # When Gradio is mounted in another app, that app's middleware has
+            # already turned the cookies into a session or a user. Those are
+            # the visitor's login too, so this request does not get them. The
+            # parent keeps its own scope, so its session cookie is unaffected.
+            if "session" in scope:
+                scope["session"] = {}
+            if "user" in scope or "auth" in scope:
+                from starlette.authentication import (
+                    AuthCredentials,
+                    UnauthenticatedUser,
+                )
+
+                scope["user"] = UnauthenticatedUser()
+                scope["auth"] = AuthCredentials()
         await self.app(scope, receive, send)
 
     def drops_credentials(self, scope: Scope) -> bool:
         headers = Headers(scope=scope)
-        if "cookie" not in headers or not _is_cross_origin(headers):
+        if "cookie" not in headers or not _is_cross_origin(
+            headers, scheme=scope.get("scheme"), trust_forwarded=self.trust_forwarded
+        ):
             return False
         if (
             scope.get("method") in ("GET", "HEAD")
