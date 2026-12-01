@@ -4380,7 +4380,11 @@ Received inputs:
             oauth_token_kind = utils.oauth_token_requirement(fn.fn)
             if oauth_token_kind is not None:
                 dependency_info["oauth_token"] = oauth_token_kind
-            fn_info = fn.api_params or utils.get_function_params(fn.fn)
+            fn_info = (
+                fn.api_params
+                if fn.api_params is not None
+                else utils.get_function_params(fn.fn)
+            )
             if fn.api_description is False:
                 dependency_info["description"] = ""
             elif fn.api_description is None:
