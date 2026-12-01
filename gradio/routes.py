@@ -2719,6 +2719,7 @@ Existing code:
             CrossOriginCredentialsMiddleware,  # type: ignore
             trusted_origins=trusted_origins,
             strict_cors=strict_cors,
+            gradio_app=app,
             parent_app=parent_app,
         )
         return app

@@ -19,6 +19,7 @@ import threading
 import traceback
 import unicodedata
 import uuid
+import warnings
 from collections import defaultdict, deque
 from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
@@ -1110,30 +1111,42 @@ def _is_cross_origin(headers: Headers) -> bool:
 
 
 def resolve_trusted_origins(
-    trusted_origins: Sequence[str] | str | None, parent_app: Any | None = None
-) -> list[str]:
-    """The origins whose pages may use a visitor's login, from the
+    trusted_origins: Sequence[str] | str | None, *apps: Any
+) -> list[re.Pattern]:
+    """The origins whose pages may use a visitor's login, as patterns: from the
     `trusted_origins` argument, else the GRADIO_TRUSTED_ORIGINS environment
-    variable (comma-separated). When the app is mounted in a FastAPI app whose
-    own CORSMiddleware allows credentials for specific origins, those are
-    trusted too, since the developer has already opted them in."""
+    variable (comma-separated). A `*` in an origin stands for any run of
+    characters within the host.
+
+    Origins that a Starlette CORSMiddleware on one of `apps` (the Gradio app
+    itself, e.g. a `gr.Server`, or the FastAPI app it is mounted in) allows
+    credentials for are trusted too, since the developer has already opted
+    them in.
+    """
     if trusted_origins is None:
         trusted_origins = os.getenv("GRADIO_TRUSTED_ORIGINS", "")
     if isinstance(trusted_origins, str):
         trusted_origins = trusted_origins.split(",")
-    origins = [o.strip().rstrip("/").lower() for o in trusted_origins if o.strip()]
+    origins = [o.strip() for o in trusted_origins if o.strip()]
+    patterns: list[re.Pattern] = []
     from starlette.middleware.cors import CORSMiddleware
 
-    for middleware in getattr(parent_app, "user_middleware", []):
-        if middleware.cls is CORSMiddleware:
+    for app in apps:
+        for middleware in getattr(app, "user_middleware", []):
             options = getattr(middleware, "kwargs", None) or {}
-            if options.get("allow_credentials"):
-                origins += [
-                    o.rstrip("/").lower()
-                    for o in options.get("allow_origins", ())
-                    if o != "*"
-                ]
-    return origins
+            if middleware.cls is CORSMiddleware and options.get("allow_credentials"):
+                origins += [o for o in options.get("allow_origins", ()) if o != "*"]
+                if options.get("allow_origin_regex"):
+                    patterns.append(
+                        re.compile(options["allow_origin_regex"], re.IGNORECASE)
+                    )
+    for origin in origins:
+        if origin == "*":
+            patterns.append(re.compile(".*"))
+            continue
+        parts = origin.rstrip("/").lower().split("*")
+        patterns.append(re.compile(r"[^/]*".join(re.escape(part) for part in parts)))
+    return patterns
 
 
 class CrossOriginCredentialsMiddleware:
@@ -1152,23 +1165,36 @@ class CrossOriginCredentialsMiddleware:
     other site cannot read. Clients that are not browsers are unaffected.
     """
 
+    # Origins are reported once each; the cap keeps a hostile site from
+    # flooding the logs with made-up ones.
+    MAX_REPORTED_ORIGINS = 20
+
     def __init__(
         self,
         app: ASGIApp,
         trusted_origins: Sequence[str] | str | None = None,
         strict_cors: bool = True,
+        gradio_app: Any | None = None,
         parent_app: Any | None = None,
     ) -> None:
         self.app = app
-        origins = resolve_trusted_origins(trusted_origins, parent_app)
-        self.trust_all = "*" in origins
-        self.trusted_origins = [
-            re.compile(r"[^/]*".join(re.escape(part) for part in origin.split("*")))
-            for origin in origins
-        ]
+        self._trusted_origins_arg = trusted_origins
+        self._apps = (gradio_app, parent_app)
+        self._trusted_origins: list[re.Pattern] | None = None
+        self.reported_origins: set[str] = set()
         self.localhost_aliases = list(LOCALHOST_ALIASES)
         if not strict_cors or os.getenv("GRADIO_LOCAL_DEV_MODE") is not None:
             self.localhost_aliases.append("null")
+
+    @property
+    def trusted_origins(self) -> list[re.Pattern]:
+        # Resolved on first use rather than at construction, so that it sees
+        # middleware the developer adds to their app after this one.
+        if self._trusted_origins is None:
+            self._trusted_origins = resolve_trusted_origins(
+                self._trusted_origins_arg, *self._apps
+            )
+        return self._trusted_origins
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] in ("http", "websocket") and self.drops_credentials(scope):
@@ -1179,8 +1205,6 @@ class CrossOriginCredentialsMiddleware:
         await self.app(scope, receive, send)
 
     def drops_credentials(self, scope: Scope) -> bool:
-        if self.trust_all:
-            return False
         headers = Headers(scope=scope)
         if "cookie" not in headers or not _is_cross_origin(headers):
             return False
@@ -1189,16 +1213,23 @@ class CrossOriginCredentialsMiddleware:
             and headers.get("sec-fetch-mode") == "navigate"
         ):
             return False
-        return not self.is_trusted_origin(headers)
+        origin = self.request_origin(headers)
+        if self.is_trusted_origin(origin, headers):
+            return False
+        self.report(origin)
+        return True
 
-    def is_trusted_origin(self, headers: Headers) -> bool:
+    @staticmethod
+    def request_origin(headers: Headers) -> str:
         # Requests for images and other subresources carry no Origin, but their
         # Referer names the page's origin and a page cannot forge it.
         origin = headers.get("origin")
         if origin is None:
             referer = urlparse(headers.get("referer", ""))
             origin = f"{referer.scheme}://{referer.netloc}" if referer.netloc else ""
-        origin = origin.strip().lower()
+        return origin.strip().lower()
+
+    def is_trusted_origin(self, origin: str, headers: Headers) -> bool:
         if any(pattern.fullmatch(origin) for pattern in self.trusted_origins):
             return True
         # Local development: the frontend dev server and other local pages are
@@ -1206,6 +1237,23 @@ class CrossOriginCredentialsMiddleware:
         return (
             get_hostname(headers.get("host", "")) in LOCALHOST_ALIASES
             and get_hostname(origin) in self.localhost_aliases
+        )
+
+    def report(self, origin: str) -> None:
+        if (
+            not origin
+            or origin in self.reported_origins
+            or len(self.reported_origins) >= self.MAX_REPORTED_ORIGINS
+        ):
+            return
+        self.reported_origins.add(origin)
+        warnings.warn(
+            f"A page on {origin!r} sent a request with a visitor's cookies. It was "
+            "handled as a logged-out visitor, because other websites may not use a "
+            "visitor's login in this app. If this is your own site and it should, "
+            "add its origin to `trusted_origins` in `launch()` or to the "
+            "GRADIO_TRUSTED_ORIGINS environment variable.",
+            stacklevel=1,
         )
 
 

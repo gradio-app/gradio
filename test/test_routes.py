@@ -3896,3 +3896,33 @@ def test_requests_from_other_sites_are_logged_out():
             )
             == "admin"
         )
+
+
+def test_origins_the_apps_own_cors_allows_credentials_for_are_trusted():
+    """A gr.Server (or the app Gradio is mounted in) that already allow-lists a
+    frontend on another origin with CORSMiddleware keeps working."""
+    from starlette.middleware.cors import CORSMiddleware
+
+    server = gr.Server()
+    server.add_middleware(
+        CORSMiddleware,
+        allow_origins=["https://frontend.example"],
+        allow_credentials=True,
+    )
+
+    @server.get("/me")
+    def me(request: Request):
+        return request.cookies.get("who")
+
+    app = routes.App.create_app(gr.Blocks(), app=server)
+    with TestClient(app, base_url="https://api.example") as client:
+        client.cookies.set("who", "alice")
+        cross_site = {"Sec-Fetch-Site": "cross-site"}
+        allowed = client.get(
+            "/me", headers={**cross_site, "Origin": "https://frontend.example"}
+        )
+        other = client.get(
+            "/me", headers={**cross_site, "Origin": "https://evil.example"}
+        )
+    assert allowed.json() == "alice"
+    assert other.json() is None
