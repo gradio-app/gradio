@@ -1,5 +1,11 @@
 # @gradio/browserstate
 
+## 0.5.2-dev.0
+
+### Dependency updates
+
+- @gradio/utils@0.16.0-dev.0
+
 ## 0.5.1
 
 ### Dependency updates

@@ -1,5 +1,13 @@
 # @gradio/highlightedtext
 
+## 0.13.2-dev.0
+
+### Dependency updates
+
+- @gradio/statustracker@0.17.0-dev.0
+- @gradio/utils@0.16.0-dev.0
+- @gradio/atoms@0.27.0-dev.0
+
 ## 0.13.1
 
 ### Dependency updates

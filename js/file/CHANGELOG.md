@@ -1,5 +1,15 @@
 # @gradio/file
 
+## 0.16.4-dev.1
+
+### Dependency updates
+
+- @gradio/client@2.8.0-dev.1
+- @gradio/statustracker@0.17.0-dev.0
+- @gradio/utils@0.16.0-dev.0
+- @gradio/atoms@0.27.0-dev.0
+- @gradio/upload@0.20.0-dev.1
+
 ## 0.16.4-dev.0
 
 ### Dependency updates
