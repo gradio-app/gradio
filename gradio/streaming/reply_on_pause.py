@@ -188,6 +188,11 @@ class ReplyOnPause(StreamHandler):
         self._replying = False
         self._outputs: queue.Queue = queue.Queue()
         self._lock = threading.Lock()
+        # Speech that goes on past max_speech_seconds belongs to the utterance
+        # the cap cut, so it does not interrupt that utterance's reply. Its
+        # own reply replaces that one. A pause ends this.
+        self._after_cap = False
+        self._continuation = False
         self._listen()
         # Resolved here: this module's annotations are strings, and the
         # stream passes gr.Request to start_up() by its annotation
@@ -243,24 +248,32 @@ class ReplyOnPause(StreamHandler):
             self._silence = 0.0
             if not self._started and self._speech >= self.min_speech_seconds:
                 self._started = True
+                if self._after_cap:
+                    self._after_cap = False
+                    self._continuation = True
                 # Also when fn has finished: its audio may still be playing
-                if self.can_interrupt:
+                elif self.can_interrupt:
                     self._interrupt()
         else:
             self._silence += seconds
             if self._silence >= self.pause_seconds and not self._started:
                 # A noise, not an utterance: keep only what may lead into one
                 self._speech = 0.0
+                self._after_cap = False
                 self._keep_last(self.pause_seconds, rate)
-        if self._started and (
-            self._silence >= self.pause_seconds
-            or (
-                self.max_speech_seconds is not None
-                and sum(len(a) for a in self._utterance) / rate
-                >= self.max_speech_seconds
-            )
-        ):
+        if not self._started:
+            return False
+        capped = (
+            self.max_speech_seconds is not None
+            and sum(len(a) for a in self._utterance) / rate >= self.max_speech_seconds
+        )
+        if self._silence >= self.pause_seconds or capped:
             utterance = np.concatenate(self._utterance)
+            if self._continuation and self.can_interrupt:
+                # Its reply replaces the one to the part before the cap
+                self._interrupt()
+            self._continuation = False
+            self._after_cap = capped and self.can_interrupt
             self._listen()
             self._start_reply((rate, utterance))
             return True

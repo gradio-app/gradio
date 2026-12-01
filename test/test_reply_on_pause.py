@@ -127,6 +127,65 @@ def test_talking_over_a_reply(can_interrupt):
         assert closed == [1]
 
 
+def test_speech_that_goes_on_past_the_cap_does_not_stop_its_reply():
+    calls = []
+    closed = []
+    cleared = []
+
+    def reply(audio, name):
+        calls.append(len(audio[1]) / audio[0])
+        call = len(calls)
+        try:
+            for i in range(300):
+                yield f"{call}:{i}"
+                time.sleep(0.01)
+        finally:
+            closed.append(call)
+
+    handler = start(reply, max_speech_seconds=1.0)
+    handler._clear_queue = lambda: cleared.append(True)
+    say(handler, 1.5)  # the cap replies at 1 s; the user goes on talking
+    assert outputs(handler, 1) == ["1:0"]
+    time.sleep(0.1)
+    assert closed == [] and len(cleared) == 1  # only when the user started
+    say(handler, 0.7, loud=False)
+    # The rest of what was said gets its own reply, which replaces the first
+    assert outputs(handler, 1)[0].startswith("2:")
+    # The first reply stops at its next yield
+    deadline = time.monotonic() + 1.0
+    while not closed and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert len(cleared) == 2 and closed == [1]
+    assert calls[0] == pytest.approx(1.0, abs=0.05) and calls[1] < 1.5
+
+
+def test_after_a_pause_speech_interrupts_a_capped_reply_again():
+    calls = []
+    closed = []
+
+    def reply(audio, name):
+        calls.append(audio)
+        call = len(calls)
+        try:
+            for i in range(300):
+                yield f"{call}:{i}"
+                time.sleep(0.01)
+        finally:
+            closed.append(call)
+
+    handler = start(reply, max_speech_seconds=1.0)
+    handler._clear_queue = lambda: None
+    say(handler, 1.0)  # stops right at the cap
+    say(handler, 0.7, loud=False)
+    assert outputs(handler, 1) == ["1:0"]
+    assert len(calls) == 1  # no reply to the silence after the cap
+    say(handler, 0.5)  # talks over the reply
+    deadline = time.monotonic() + 1.0
+    while not closed and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert closed == [1]
+
+
 def test_a_subclass_serves_each_stream():
     # Each stream gets a copy(), which must keep the subclass's overrides:
     # here, the pause comes from the stream's other input
