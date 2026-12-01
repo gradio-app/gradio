@@ -3526,7 +3526,9 @@ class TestGatewayPlacements:
         finished = []
         pool.finished = lambda link, event_id, success: finished.append(event_id)
         app = SimpleNamespace(
-            state_holder={"s": SimpleNamespace(blocks_config=SimpleNamespace(fns={}))},
+            state_holder={
+                "s": SimpleNamespace(blocks_config=SimpleNamespace(fns={}, blocks={}))
+            },
             iterators={},
             iterators_to_reset=set(),
         )
@@ -3587,7 +3589,9 @@ class TestGatewayPlacements:
         pool.for_session = lambda session_hash: link
         pool.finished = lambda *args, **kwargs: None
         app = SimpleNamespace(
-            state_holder={"s": SimpleNamespace(blocks_config=SimpleNamespace(fns={}))},
+            state_holder={
+                "s": SimpleNamespace(blocks_config=SimpleNamespace(fns={}, blocks={}))
+            },
             iterators={},
             iterators_to_reset=set(),
         )
