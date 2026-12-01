@@ -1,4 +1,3 @@
-import cv2  # type: ignore
 from huggingface_hub import hf_hub_download
 from inference import YOLOv10
 
@@ -12,7 +11,6 @@ model = YOLOv10(model_file)
 
 
 def detection(image, conf_threshold=0.3):
-    image = cv2.resize(image, (model.input_width, model.input_height))
     return model.detect_objects(image, conf_threshold)
 
 

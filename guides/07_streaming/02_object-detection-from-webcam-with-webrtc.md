@@ -33,7 +33,6 @@ The inference class isn't covered in this guide. You can find it in `inference.p
 We're using the `yolov10-n` variant because it has the lowest latency. See the [Performance](https://github.com/THU-MIG/yolov10?tab=readme-ov-file#performance) section of the README in the YOLOv10 GitHub repository.
 
 ```python
-import cv2
 from huggingface_hub import hf_hub_download
 from inference import YOLOv10
 
@@ -44,7 +43,6 @@ model_file = hf_hub_download(
 model = YOLOv10(model_file)
 
 def detection(image, conf_threshold=0.3):
-    image = cv2.resize(image, (model.input_width, model.input_height))
     return model.detect_objects(image, conf_threshold)
 ```
 

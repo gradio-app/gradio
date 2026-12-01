@@ -28,9 +28,11 @@ COLORS = [
 
 class YOLOv10:
     def __init__(self, path: str):
-        # The GPU when onnxruntime-gpu is installed, otherwise the CPU
+        # The GPU when onnxruntime-gpu can use it, otherwise the CPU
+        available = onnxruntime.get_available_providers()
+        providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
         self.session = onnxruntime.InferenceSession(
-            path, providers=onnxruntime.get_available_providers()
+            path, providers=[p for p in providers if p in available]
         )
         model_input = self.session.get_inputs()[0]
         self.input_name = model_input.name
@@ -41,17 +43,27 @@ class YOLOv10:
     ) -> np.ndarray:
         """Returns a copy of an RGB image with the objects found drawn on it."""
         height, width = image.shape[:2]
-        resized = cv2.resize(image, (self.input_width, self.input_height))
-        pixels = (resized.astype(np.float32) / 255.0).transpose(2, 0, 1)
+        # Letterbox: scaled to fit the model's input with its aspect ratio
+        # kept, centered on gray padding
+        scale = min(self.input_width / width, self.input_height / height)
+        new_width, new_height = round(width * scale), round(height * scale)
+        pad_x = (self.input_width - new_width) // 2
+        pad_y = (self.input_height - new_height) // 2
+        padded = np.full((self.input_height, self.input_width, 3), 114, np.uint8)
+        padded[pad_y : pad_y + new_height, pad_x : pad_x + new_width] = cv2.resize(
+            image, (new_width, new_height)
+        )
+        pixels = (padded.astype(np.float32) / 255.0).transpose(2, 0, 1)
         # One row per detection, best first: the box corners in the model's
         # input pixels (x1, y1, x2, y2), the score and the class id
         (detections,) = self.session.run(None, {self.input_name: pixels[None]})
-        scale = np.array([width / self.input_width, height / self.input_height] * 2)
         output = image.copy()
         for *box, score, class_id in detections[0]:
             if score < conf_threshold:
                 break
-            x1, y1, x2, y2 = (np.array(box) * scale).astype(int)
+            # Back to the image's pixels
+            box = (np.array(box) - [pad_x, pad_y, pad_x, pad_y]) / scale
+            x1, y1, x2, y2 = box.round().astype(int)
             color = COLORS[int(class_id)]
             label = f"{CLASS_NAMES[int(class_id)]} {score:.0%}"
             cv2.rectangle(output, (x1, y1), (x2, y2), color, 2)
