@@ -7,7 +7,8 @@ export async function post_data(
 	url: string,
 	body: unknown,
 	additional_headers?: any,
-	keepalive = false
+	keepalive = false,
+	signal?: AbortSignal
 ): Promise<[PostResponse, number]> {
 	const headers: {
 		Authorization?: string;
@@ -22,7 +23,8 @@ export async function post_data(
 			body: JSON.stringify(body),
 			headers: { ...headers, ...additional_headers },
 			credentials: this.options.credentials ?? "same-origin",
-			keepalive
+			keepalive,
+			signal
 		});
 	} catch (e) {
 		return [{ error: BROKEN_CONNECTION_MSG }, 500];

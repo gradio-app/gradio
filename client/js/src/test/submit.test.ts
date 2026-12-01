@@ -10,7 +10,7 @@ import {
 import { HttpResponse, http } from "msw";
 
 import { Client } from "../client";
-import { RATE_LIMITED_MSG } from "../constants";
+import { FRAME_POST_TIMEOUT_MS, RATE_LIMITED_MSG } from "../constants";
 import {
 	clear_run_history,
 	load_run_history,
@@ -346,6 +346,70 @@ describe("submit iterator", () => {
 		await vi.waitFor(() => expect(sent.length).toBe(expected.length));
 		await new Promise((r) => setTimeout(r, 50));
 		expect([...sent].sort()).toEqual(expected);
+		await iterator.return();
+	});
+
+	test("a camera frame whose POST hangs is given up on, waiting longer each time until one arrives", async () => {
+		const app = await Client.connect("hmb/hello_world");
+		app.stream_status.open = true;
+		const dependency = app.config!.dependencies[0];
+		const input = app.config!.components.find(
+			(c) => c.id === dependency.inputs[0]
+		)!;
+		input.type = "image";
+		input.props.streaming = true;
+		dependency.connection = "stream";
+		dependency.targets = [[input.id, "stream"]];
+		const sent: string[] = [];
+		server.use(
+			http.post(`${direct_space_url}/queue/join`, () =>
+				HttpResponse.json({ event_id: "frames" })
+			),
+			http.post(`${direct_space_url}/stream/frames`, async ({ request }) => {
+				const { data } = (await request.json()) as { data: string[] };
+				sent.push(data[0]);
+				// Every POST hangs except f3's
+				if (data[0] !== "f3") await new Promise(() => {});
+				return HttpResponse.json({ msg: "success" });
+			})
+		);
+		const real_timeout = globalThis.setTimeout;
+		const settle = (): Promise<void> =>
+			new Promise((r) => real_timeout(r, 100));
+
+		const iterator = app.submit("/predict", ["hi"]);
+		await iterator.wait_for_id();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		try {
+			iterator.send_chunk({ data: ["f1"] });
+			iterator.send_chunk({ data: ["f2"] });
+			await settle();
+			await vi.advanceTimersByTimeAsync(FRAME_POST_TIMEOUT_MS - 1);
+			await settle();
+			expect(sent).toEqual(["f1"]);
+			await vi.advanceTimersByTimeAsync(1);
+			await settle();
+			expect(sent).toEqual(["f1", "f2"]);
+
+			// f2 hangs too: the next wait is twice as long
+			iterator.send_chunk({ data: ["f3"] });
+			await vi.advanceTimersByTimeAsync(FRAME_POST_TIMEOUT_MS);
+			await settle();
+			expect(sent).toEqual(["f1", "f2"]);
+			await vi.advanceTimersByTimeAsync(FRAME_POST_TIMEOUT_MS);
+			await settle();
+			expect(sent).toEqual(["f1", "f2", "f3"]);
+
+			// f3 arrived: back to the first wait
+			iterator.send_chunk({ data: ["f4"] });
+			await settle();
+			iterator.send_chunk({ data: ["f5"] });
+			await vi.advanceTimersByTimeAsync(FRAME_POST_TIMEOUT_MS);
+			await settle();
+			expect(sent).toEqual(["f1", "f2", "f3", "f4", "f5"]);
+		} finally {
+			vi.useRealTimers();
+		}
 		await iterator.return();
 	});
 

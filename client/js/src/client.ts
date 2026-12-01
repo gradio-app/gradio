@@ -217,7 +217,8 @@ export class Client {
 		url: string,
 		body: unknown,
 		additional_headers?: any,
-		keepalive?: boolean
+		keepalive?: boolean,
+		signal?: AbortSignal
 	) => Promise<unknown[]>;
 	submit: (
 		endpoint: string | number,

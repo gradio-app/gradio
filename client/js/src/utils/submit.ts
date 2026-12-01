@@ -19,6 +19,8 @@ import {
 } from "../helpers/api_info";
 import {
 	BROKEN_CONNECTION_MSG,
+	FRAME_POST_MAX_TIMEOUT_MS,
+	FRAME_POST_TIMEOUT_MS,
 	NO_API_INFO_MSG,
 	QUEUE_FULL_MSG,
 	RATE_LIMITED_MSG,
@@ -1212,24 +1214,34 @@ export function submit(
 		}
 
 		let rate_limited = false;
-		// The event id is only known once queue/join has responded.
+		// The event id is only known once queue/join has responded. With
+		// timeout_ms, a POST still going after that long is aborted; the
+		// promise then resolves to true.
 		const post_to_event = (
 			suffix: string,
 			body: unknown,
-			keepalive = false
-		): Promise<void> =>
+			keepalive = false,
+			timeout_ms?: number
+		): Promise<boolean> =>
 			job.then(
 				async () => {
-					if (!event_id_final || (!suffix && rate_limited)) return;
+					if (!event_id_final || (!suffix && rate_limited)) return false;
+					const controller = timeout_ms ? new AbortController() : null;
+					const timer = controller
+						? setTimeout(() => controller.abort(), timeout_ms)
+						: null;
 					const [, status] = await this.post_data(
 						`${config.root}${api_prefix}/stream/${event_id_final}${suffix}`,
 						body,
 						undefined,
-						keepalive
+						keepalive,
+						controller?.signal
 					);
+					if (timer !== null) clearTimeout(timer);
+					if (controller?.signal.aborted) return true;
 					// A rate limiter in front of the app (e.g. on Spaces) drops chunks
 					// before the server sees them, so the stream would only go quiet
-					if (suffix || status !== 429 || rate_limited) return;
+					if (suffix || status !== 429 || rate_limited) return false;
 					rate_limited = true;
 					fire_event({
 						type: "status",
@@ -1243,8 +1255,9 @@ export function submit(
 						visible: true
 					});
 					close();
+					return false;
 				},
-				() => {}
+				() => false
 			);
 
 		// The server reads only a stream's newest chunk, so for camera frames,
@@ -1258,13 +1271,21 @@ export function submit(
 			);
 		let frame_in_flight = false;
 		let waiting_frame: unknown = null;
+		// A frame whose POST hangs (a stalled connection) is given up on, so
+		// that it does not hold back the ones after it. Each frame given up on
+		// doubles the wait for the next, so that a link too slow for the first
+		// wait still gets frames through; one that arrives resets it.
+		let frame_timeout = FRAME_POST_TIMEOUT_MS;
 		const send_frame = (body: unknown): void => {
 			if (frame_in_flight) {
 				waiting_frame = body;
 				return;
 			}
 			frame_in_flight = true;
-			post_to_event("", body).finally(() => {
+			post_to_event("", body, false, frame_timeout).then((timed_out) => {
+				frame_timeout = timed_out
+					? Math.min(frame_timeout * 2, FRAME_POST_MAX_TIMEOUT_MS)
+					: FRAME_POST_TIMEOUT_MS;
 				frame_in_flight = false;
 				const next = waiting_frame;
 				waiting_frame = null;
