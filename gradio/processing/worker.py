@@ -59,7 +59,7 @@ def custom_component_locations() -> dict[str, tuple[str, str]]:
         if getattr(module, "__file__", None) and isinstance(template_dir, str):
             locations[cls.get_component_class_id()] = (
                 template_dir,
-                os.path.dirname(os.path.abspath(module.__file__)),  # type: ignore[arg-type]  # ty: ignore[missing-union-attribute, no-matching-overload]
+                os.path.dirname(os.path.abspath(module.__file__)),  # ty: ignore[missing-union-attribute, no-matching-overload]
             )
     return locations
 
@@ -623,7 +623,7 @@ class Worker:
     def portable_config(self) -> dict:
         """The config without callables (e.g. a State's delete_callback),
         which the gateway never calls."""
-        config = dict(self.blocks.config)
+        config: dict[str, Any] = dict(self.blocks.config)
         config["components"] = [
             {
                 **component,
@@ -631,7 +631,7 @@ class Worker:
                     k: v for k, v in component["props"].items() if not callable(v)
                 },
             }
-            for component in config["components"]  # ty: ignore[not-iterable]
+            for component in config["components"]
         ]
         return config
 
@@ -953,7 +953,7 @@ def serve(
     blocks.share_url = share_url
     for key, value in worker.server_attributes.items():
         setattr(blocks, key, value)
-    blocks.server = AppProcessServer(worker, worker.http_port)  # type: ignore[assignment]  # ty: ignore[invalid-argument-type]
+    blocks.server = AppProcessServer(worker, worker.http_port)  # ty: ignore[invalid-argument-type]
     blocks.is_running = True
     return worker.app, local_url, share_url
 

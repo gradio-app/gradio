@@ -10,7 +10,7 @@ import tempfile
 import warnings
 from collections.abc import Callable, Generator
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import gradio as gr
 import httpx2
@@ -496,18 +496,14 @@ def from_model(
         "cache_examples": False,
     }
 
-    kwargs = dict(interface_info, **kwargs)
+    interface_kwargs: dict[str, Any] = {**interface_info, **kwargs}
 
-    interface_fn = kwargs.pop("fn", None)
-    inputs = kwargs.pop("inputs", None)
-    outputs = kwargs.pop("outputs", None)
+    interface_fn = interface_kwargs.pop("fn", None)
+    inputs = interface_kwargs.pop("inputs", None)
+    outputs = interface_kwargs.pop("outputs", None)
 
     interface = gr.Interface(
-        interface_fn,  # ty: ignore[invalid-argument-type]
-        inputs,  # ty: ignore[invalid-argument-type]
-        outputs,  # ty: ignore[invalid-argument-type]
-        **kwargs,  # ty: ignore[invalid-argument-type]
-        api_name="predict",
+        interface_fn, inputs, outputs, **interface_kwargs, api_name="predict"
     )
     return interface
 

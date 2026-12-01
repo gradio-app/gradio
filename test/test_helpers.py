@@ -679,9 +679,9 @@ class TestProcessExamples:
         self, patched_cache_folder, visible_columns, new_samples, expected
     ):
         with gr.Blocks() as demo:
-            inputs = [gr.Textbox()]
+            inputs: list[gr.Component] = [gr.Textbox()]
             if visible_columns is not None:
-                inputs += [gr.Textbox(), gr.Number()]  # ty: ignore[unsupported-operator]
+                inputs += [gr.Textbox(), gr.Number()]
             examples = gr.Examples(
                 examples=[["hello", "friendly", 20][: len(inputs)]],
                 inputs=inputs,

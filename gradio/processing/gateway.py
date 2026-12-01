@@ -402,7 +402,7 @@ class Pool:
             render, fn_settings, blocks_config.blocks, self.close_stream
         )
         for fn_id, fn in table.items():
-            fn.rendered_in_id = render_id  # type: ignore[attr-defined]
+            fn.rendered_in_id = render_id
             limit = fn.concurrency_limit
             limit = queue.default_concurrency_limit if limit == "default" else limit
             if limit is not None:
@@ -691,7 +691,7 @@ class Pool:
             for session in app.state_holder.session_data.values():
                 session.blocks_config = copy.copy(self.blocks.default_config)
         self.blocks.app.reload_error_message = error
-        self.blocks.app.change_type = change_type  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
+        self.blocks.app.change_type = change_type  # ty: ignore[invalid-assignment]
         self.blocks.app.change_count += 1
 
     def deliver(self, message: tuple) -> None:
@@ -830,7 +830,7 @@ async def forward_event(
         output = await link.call(
             "event",
             {
-                "fn_index": fn.fn._fn_id,  # type: ignore[union-attr]  # ty: ignore[missing-attribute]
+                "fn_index": fn.fn._fn_id,  # ty: ignore[missing-attribute]
                 "validator": fn.is_validator_function,
                 "body": sent_body,
                 "client_state": protocol.portable_client_state(client_state),
@@ -890,7 +890,7 @@ async def forward_event(
         pool.finished(link, counted_id, success=True)
         pool.check_drained(link)
     if body.event_id is not None and run.keeps:
-        app.iterators[body.event_id] = (  # type: ignore[assignment]
+        app.iterators[body.event_id] = (
             RemoteIterator(link, body.event_id) if has_iterator else None  # ty: ignore[invalid-assignment]
         )
     if client_state is not None and output.get("state"):
@@ -954,9 +954,9 @@ def make_stub(fn_id: int, generator: bool = False, cached: bool = False):
         def stub(*_args):
             pass
 
-    stub._fn_id = fn_id  # type: ignore[attr-defined]  # ty: ignore[invalid-assignment]
+    stub._fn_id = fn_id  # ty: ignore[invalid-assignment]
     if cached:
-        stub.cache = None  # type: ignore[attr-defined]  # ty: ignore[invalid-assignment]
+        stub.cache = None  # ty: ignore[invalid-assignment]
     return stub
 
 
@@ -1064,7 +1064,7 @@ def app_block(component: dict) -> Any:
         render=False,
     )
     state._id = component["id"]
-    state.app_config = component  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
+    state.app_config = component  # ty: ignore[missing-attribute]
     return state
 
 
@@ -1081,12 +1081,12 @@ def configure(blocks: Blocks, description: dict) -> None:
         description["fn_settings"],
         app_blocks,
         # Looked up when called: the pool is created after the first configure
-        lambda event_id: blocks._process_pool.close_stream(event_id),  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
+        lambda event_id: blocks._process_pool.close_stream(event_id),  # ty: ignore[missing-attribute]
     )
     blocks.default_config.fn_id = max(blocks.fns, default=-1) + 1
     blocks.app_id = config["app_id"]
-    blocks._state_fingerprint = description["fingerprint"]  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
-    blocks._custom_component_locations = description["custom_components"]  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
+    blocks._state_fingerprint = description["fingerprint"]  # ty: ignore[missing-attribute]
+    blocks._custom_component_locations = description["custom_components"]  # ty: ignore[missing-attribute]
     if config.get("mode"):
         blocks.mode = config["mode"]
     if config.get("pages"):
@@ -1106,8 +1106,8 @@ def configure(blocks: Blocks, description: dict) -> None:
             or api_info[(None, bool(all_endpoints))]
         )
 
-    blocks.get_config_file = get_config_file  # type: ignore[method-assign]  # ty: ignore[invalid-assignment]
-    blocks.get_api_info = get_api_info  # type: ignore[method-assign]
+    blocks.get_config_file = get_config_file  # ty: ignore[invalid-assignment]
+    blocks.get_api_info = get_api_info
     serve_as_is(blocks, description)
 
 
@@ -1117,7 +1117,7 @@ def serve_as_is(blocks: Blocks, description: dict) -> None:
     blocks.config = blocks.get_config_file()
     blocks.theme_css = description["theme_css"]
     if blocks.config.get("i18n_translations"):
-        blocks.i18n_instance = SimpleNamespace(  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
+        blocks.i18n_instance = SimpleNamespace(  # ty: ignore[invalid-assignment]
             translations_dict=blocks.config["i18n_translations"]
         )
 
@@ -1140,10 +1140,10 @@ def build(bootstrap: dict) -> Blocks:
     configure(blocks, bootstrap)
     blocks.delete_cache = bootstrap["delete_cache"]
     blocks.proxy_urls = set(bootstrap["proxy_urls"])
-    blocks._expects_oauth = bootstrap["expects_oauth"]  # type: ignore[attr-defined]
+    blocks._expects_oauth = bootstrap["expects_oauth"]
     pool = Pool(blocks, bootstrap["fingerprint"], bootstrap["session_capacity"])
     pool.expected = bootstrap["replicas"]
-    blocks._process_pool = pool  # type: ignore[attr-defined]
+    blocks._process_pool = pool
     return blocks
 
 
@@ -1174,7 +1174,7 @@ def process_alive(pid: int) -> bool:
         # os.kill(pid, 0) sends Ctrl+C on Windows rather than checking
         import ctypes
 
-        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        kernel32 = ctypes.windll.kernel32
         handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
         if not handle:
             return False
@@ -1377,17 +1377,17 @@ def adopt_environment(env: dict[str, str], cwd: str) -> None:
     for name in ("route_utils", "mcp", "screen_recording_utils"):
         module = sys.modules.get(f"gradio.{name}")
         if module is not None:
-            module.DEFAULT_TEMP_DIR = temp_dir  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
+            module.DEFAULT_TEMP_DIR = temp_dir  # ty: ignore[missing-attribute]
     port = int(os.getenv("GRADIO_SERVER_PORT", "7860"))
     server_name = os.getenv("GRADIO_SERVER_NAME", "127.0.0.1")
     if (module := sys.modules.get("gradio.http_server")) is not None:
-        module.INITIAL_PORT_VALUE = port  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
-        module.TRY_NUM_PORTS = int(os.getenv("GRADIO_NUM_PORTS", "100"))  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
-        module.LOCALHOST_NAME = server_name  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
+        module.INITIAL_PORT_VALUE = port  # ty: ignore[missing-attribute]
+        module.TRY_NUM_PORTS = int(os.getenv("GRADIO_NUM_PORTS", "100"))  # ty: ignore[missing-attribute]
+        module.LOCALHOST_NAME = server_name  # ty: ignore[missing-attribute]
     if (module := sys.modules.get("gradio.node_server")) is not None:
-        module.INITIAL_PORT_VALUE = port  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
-        module.TRY_NUM_PORTS = int(os.getenv("GRADIO_NODE_NUM_PORTS", "100"))  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
-        module.LOCALHOST_NAME = os.getenv("GRADIO_NODE_SERVER_NAME", server_name)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
+        module.INITIAL_PORT_VALUE = port  # ty: ignore[missing-attribute]
+        module.TRY_NUM_PORTS = int(os.getenv("GRADIO_NODE_NUM_PORTS", "100"))  # ty: ignore[missing-attribute]
+        module.LOCALHOST_NAME = os.getenv("GRADIO_NODE_SERVER_NAME", server_name)  # ty: ignore[missing-attribute]
 
 
 def main(path: str) -> None:
@@ -1411,11 +1411,11 @@ def main(path: str) -> None:
         daemon=True,
     ).start()
     blocks.queue(**bootstrap["queue_kwargs"])
-    blocks._queue.can_start = blocks._process_pool.can_start  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
-    blocks._queue.could_start = blocks._process_pool.could_start  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
-    blocks._queue.frees_slot_for = blocks._process_pool.frees_slot_for  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
-    blocks._queue.end_event = blocks._process_pool.end_event  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
-    pool: Pool = blocks._process_pool  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
+    blocks._queue.can_start = blocks._process_pool.can_start  # ty: ignore[missing-attribute]
+    blocks._queue.could_start = blocks._process_pool.could_start  # ty: ignore[missing-attribute]
+    blocks._queue.frees_slot_for = blocks._process_pool.frees_slot_for  # ty: ignore[missing-attribute]
+    blocks._queue.end_event = blocks._process_pool.end_event  # ty: ignore[missing-attribute]
+    pool: Pool = blocks._process_pool  # ty: ignore[missing-attribute]
     pool.add(
         Link(
             {

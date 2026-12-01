@@ -8,6 +8,7 @@ import json
 import math
 import re
 import warnings
+from typing import Any
 
 import httpx2
 from gradio import components
@@ -72,7 +73,7 @@ def get_tabular_examples(model_name: str) -> dict[str, list[float]]:
 
 def cols_to_rows(
     example_data: dict[str, list[float | str] | None],
-) -> tuple[list[str], list[list[float]]]:
+) -> tuple[list[str], list[list[float | str]]]:
     headers = list(example_data.keys())
     n_rows = max(len(example_data[header] or []) for header in headers)
     data = []
@@ -85,7 +86,7 @@ def cols_to_rows(
             else:
                 row_data.append(col[row_index])
         data.append(row_data)
-    return headers, data  # ty: ignore[invalid-explicit-return]
+    return headers, data
 
 
 def rows_to_cols(incoming_data: dict) -> dict[str, dict[str, dict[str, list[str]]]]:
@@ -181,7 +182,7 @@ def encode_to_base64(r: httpx2.Response) -> str:
         return new_base64
 
 
-def format_ner_list(input_string: str, ner_groups: list[dict[str, str | int]]):
+def format_ner_list(input_string: str, ner_groups: list[dict[str, Any]]):
     if len(ner_groups) == 0:
         return [(input_string, None)]
 
@@ -191,11 +192,11 @@ def format_ner_list(input_string: str, ner_groups: list[dict[str, str | int]]):
 
     for group in ner_groups:
         entity, start, end = group["entity_group"], group["start"], group["end"]
-        output.append((input_string[prev_end:start], None))  # ty: ignore[invalid-argument-type]
-        output.append((input_string[start:end], entity))  # ty: ignore[invalid-argument-type]
+        output.append((input_string[prev_end:start], None))
+        output.append((input_string[start:end], entity))
         prev_end = end
 
-    output.append((input_string[end:], None))  # ty: ignore[invalid-argument-type]
+    output.append((input_string[end:], None))
     return output
 
 

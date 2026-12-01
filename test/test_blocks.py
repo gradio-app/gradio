@@ -1617,14 +1617,14 @@ class TestCallFunction:
             with pytest.raises(ValueError, match="use `inputs_kwargs` instead"):
                 gr.Button().click(
                     lambda last_name: last_name,
-                    inputs={"last_name": tb},  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+                    inputs={"last_name": tb},  # ty: ignore[invalid-argument-type]
                 )
             # gr.on() infers its triggers from `inputs` before set_event_trigger runs,
             # so it needs the same guard.
             with pytest.raises(ValueError, match="use `inputs_kwargs` instead"):
                 gr.on(
                     fn=lambda last_name: last_name,
-                    inputs={"last_name": tb},  # type: ignore[arg-type]
+                    inputs={"last_name": tb},
                 )
 
     def test_invalid_keyword_input_configurations_raise_at_definition_time(self):
@@ -1657,7 +1657,7 @@ class TestCallFunction:
                 button.click(
                     named,
                     inputs=[first],
-                    inputs_kwargs={"second": "not a component"},  # type: ignore[dict-item]  # ty: ignore[invalid-argument-type]
+                    inputs_kwargs={"second": "not a component"},  # ty: ignore[invalid-argument-type]
                 )
 
             with pytest.raises(ValueError, match="Unexpected keyword arguments"):
@@ -3042,7 +3042,7 @@ def test_render_apply_does_not_raise_keyerror_when_fns_are_popped():
         _id = max(blocks_config.fns.keys(), default=-1) + 1_000
 
     stub = _StubBlockFn()
-    blocks_config.fns[stub._id] = stub  # type: ignore[assignment]
+    blocks_config.fns[stub._id] = stub
 
     token = LocalContext.blocks_config.set(blocks_config)
     try:

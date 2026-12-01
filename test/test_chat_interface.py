@@ -366,7 +366,6 @@ class TestAPI:
     def test_get_api_info(self):
         chatbot = gr.ChatInterface(double, api_name="chat")
         api_info = chatbot.get_api_info()
-        assert api_info  # ty: ignore[redundant-condition]
         assert len(api_info["named_endpoints"]) == 1
         assert len(api_info["unnamed_endpoints"]) == 0
         assert "/chat" in api_info["named_endpoints"]

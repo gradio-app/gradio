@@ -165,7 +165,6 @@ class TestInterface:
     def test_get_api_info(self):
         io = Interface(lambda x: x, Image(type="filepath"), "textbox")
         api_info = io.get_api_info()
-        assert api_info  # ty: ignore[redundant-condition]
         assert len(api_info["named_endpoints"]) == 1
         assert len(api_info["unnamed_endpoints"]) == 0
 

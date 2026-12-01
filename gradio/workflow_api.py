@@ -843,7 +843,7 @@ def _build_endpoint_fn(
             annotation=Optional[OAuthToken],
         )
     )
-    endpoint.__signature__ = inspect.Signature(params)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
+    endpoint.__signature__ = inspect.Signature(params)  # ty: ignore[missing-attribute]
     endpoint.__annotations__ = {
         "request": Optional[Request],
         "token": Optional[OAuthToken],

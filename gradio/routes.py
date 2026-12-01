@@ -2359,7 +2359,7 @@ class App(FastAPI):
             if isinstance(content_type, str) and content_type.startswith(
                 "multipart/form-data"
             ):
-                files = []
+                files: list[tuple[str, bytes]] = []
                 data = {}
                 max_file_size = (
                     blocks.max_file_size
@@ -2382,7 +2382,7 @@ class App(FastAPI):
                     for key, value in form.multi_items():
                         if isinstance(value, StarletteUploadFile):
                             contents = await value.read()
-                            files.append((value.filename, contents))
+                            files.append((value.filename or "", contents))
                         else:
                             data[key] = value
                 finally:
@@ -2393,7 +2393,7 @@ class App(FastAPI):
                                 os.unlink(value.file.name)
 
                 return ComponentServerBlobBody(
-                    data=DataWithFiles(data=data, files=files),  # ty: ignore[invalid-argument-type]
+                    data=DataWithFiles(data=data, files=files),
                     component_id=data["component_id"],
                     session_hash=data["session_hash"],
                     fn_name=data["fn_name"],
@@ -2622,11 +2622,9 @@ class App(FastAPI):
                 bg_tasks.add_task(
                     move_uploaded_files_to_cache, files_to_copy, locations
                 )
-            if PROFILING_ENABLED:
+            if start is not None:
                 bg_tasks.add_task(
-                    set_upload_trace,
-                    request.headers.get("session_hash", ""),
-                    start,  # ty: ignore[invalid-argument-type]
+                    set_upload_trace, request.headers.get("session_hash", ""), start
                 )
             blocks.upload_file_set.update(output_files)
 

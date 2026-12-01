@@ -259,7 +259,9 @@ class FileData(GradioModel):
     orig_name: str | None = None  # original filename
     mime_type: str | None = None
     is_stream: bool = False
-    meta: FileDataMeta = Field(default_factory=lambda: {"_type": "gradio.FileData"})  # ty: ignore[invalid-assignment]
+    meta: FileDataMeta = Field(
+        default_factory=lambda: FileDataMeta(_type="gradio.FileData")
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -353,7 +355,7 @@ class ListFiles(GradioRootModel):
     def __getitem__(self, index):
         return self.root[index]
 
-    def __iter__(self) -> Iterator[FileData]:  # type: ignore[override]  # ty: ignore[incompatible-method-override]
+    def __iter__(self) -> Iterator[FileData]:  # ty: ignore[incompatible-method-override]
         return iter(self.root)
 
 

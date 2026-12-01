@@ -946,7 +946,7 @@ class ConnectionManager:
         # issue TURN credentials with the visitor's gr.OAuthToken
         args, *_ = special_args(config, [], request)
         if is_async(config):
-            result = await config(*args)  # ty: ignore[invalid-await]
+            result = await cast(Callable[..., Awaitable[Any]], config)(*args)
         else:
             result = await anyio.to_thread.run_sync(config, *args)
         if not isinstance(result, dict):

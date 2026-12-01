@@ -2957,7 +2957,7 @@ Received inputs:
             else CapacityLimiter(total_tokens=self.max_threads)
         )
 
-    def get_config(self):  # type: ignore[override]  # ty: ignore[incompatible-method-override]
+    def get_config(self):  # ty: ignore[incompatible-method-override]
         return {"type": "column"}
 
     def get_config_file(self) -> BlocksConfigDict:

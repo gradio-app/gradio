@@ -1043,7 +1043,7 @@ def test_server_middleware_points_to_the_gateway_module():
 
     server = gr.App()
     server.add_middleware(
-        BaseHTTPMiddleware,  # type: ignore[arg-type]
+        BaseHTTPMiddleware,
         dispatch=lambda r, call_next: call_next(r),
     )
 
@@ -1430,7 +1430,7 @@ def test_mcp_server_knows_its_local_url():
         executor="process", prevent_thread_lock=True, mcp_server=True
     )
     try:
-        assert demo.mcp_server_obj._local_url == local_url  # type: ignore[union-attr]  # ty: ignore[missing-union-attribute]
+        assert demo.mcp_server_obj._local_url == local_url  # ty: ignore[missing-union-attribute]
     finally:
         demo.close()
 

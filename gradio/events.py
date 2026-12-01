@@ -1191,7 +1191,7 @@ def on(
 
     reject_dict_inputs(inputs)
     if triggers is None:
-        trigger_inputs = list(inputs or [])  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+        trigger_inputs = list(inputs or [])  # ty: ignore[invalid-argument-type]
         trigger_inputs.extend((inputs_kwargs or {}).values())
         methods = (
             [EventListenerMethod(input, "change") for input in trigger_inputs]
@@ -1339,9 +1339,9 @@ def _on_with_transport(
     # e.g. .stream() puts its component in streaming mode, except gr.Video
     # (as with an event listener's transport=)
     for trigger in triggers:
-        block = trigger.__self__ if trigger.has_trigger else None  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
-        if trigger.callback and not _is_video_stream(block, trigger.event_name):  # type: ignore[attr-defined]
-            trigger.callback(block)  # type: ignore[attr-defined]
+        block = trigger.__self__ if trigger.has_trigger else None  # ty: ignore[missing-attribute]
+        if trigger.callback and not _is_video_stream(block, trigger.event_name):
+            trigger.callback(block)
     return Dependency(None, dep.get_config(), dep_index, fn)
 
 

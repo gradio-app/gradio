@@ -360,7 +360,7 @@ class ChatInterface(Blocks):
                     self.textbox = textbox_component(
                         show_label=False,
                         label="",
-                        placeholder=I18nData("chat_interface.message_placeholder"),  # ty: ignore[invalid-argument-type]
+                        placeholder=I18nData("chat_interface.message_placeholder"),
                         scale=7,
                         autofocus=self.autofocus,
                         submit_btn=submit_btn,
@@ -890,7 +890,7 @@ class ChatInterface(Blocks):
         Converts a user message, example message, or response from the chat function to a
         list of MessageDict objects that can be appended to the chat history.
         """
-        message_dicts = []
+        message_dicts: list[Any] = []
         if not isinstance(message, list):
             message = [message]
         for msg in message:
@@ -916,7 +916,7 @@ class ChatInterface(Blocks):
                 if msg["text"]:
                     multimodal_message["content"].append(msg["text"])
                 message_dicts.append(multimodal_message)
-        return message_dicts  # ty: ignore[invalid-explicit-return]
+        return message_dicts
 
     async def _submit_fn(
         self,

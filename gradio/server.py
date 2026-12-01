@@ -410,7 +410,7 @@ class Server(App):
                     concurrency_id=kwargs["concurrency_id"],
                 )
         if any(map(_takes_oauth, self._oauth_candidates())):
-            blocks._expects_oauth = True  # type: ignore[attr-defined]
+            blocks._expects_oauth = True
 
         os.environ["GRADIO_SERVER_MODE_ENABLED"] = "1"
 

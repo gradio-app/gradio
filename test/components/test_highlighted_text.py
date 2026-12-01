@@ -7,7 +7,7 @@ class TestHighlightedText:
         postprocess
         """
         component = gr.HighlightedText()
-        value = [
+        value: list[tuple[str, str | float | None]] = [
             ("", None),
             ("Wolfgang", "PER"),
             (" lives in ", None),
@@ -21,7 +21,7 @@ class TestHighlightedText:
             {"token": "Berlin", "class_or_confidence": "LOC"},
             {"token": "", "class_or_confidence": None},
         ]
-        assert (result_ := component.postprocess(value))  # ty: ignore[invalid-argument-type]
+        assert (result_ := component.postprocess(value))
         result_ = result_.model_dump()
         assert result == result_
 

@@ -423,8 +423,7 @@ class Dataframe(Component):
             return df.to_dict(orient="split")["data"]
         elif _is_polars_available() and isinstance(value, _import_polars().DataFrame):
             df_dict = value.to_dict()
-            data = list(zip(*df_dict.values()))
-            return data  # ty: ignore[invalid-explicit-return]
+            return [list(row) for row in zip(*df_dict.values())]
         elif isinstance(value, (np.ndarray, list)):
             if isinstance(value, np.ndarray):
                 value = value.tolist()

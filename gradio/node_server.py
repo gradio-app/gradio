@@ -111,7 +111,7 @@ def node_proxy_forwarded_allow_ips(python_host: str) -> list[str]:
         # Node connects to python_host, so from that address when it isn't
         # loopback (a server_name of one of this machine's LAN addresses).
         try:
-            trusted += [info[4][0] for info in socket.getaddrinfo(host, None)]  # ty: ignore[unsupported-operator]
+            trusted += [str(info[4][0]) for info in socket.getaddrinfo(host, None)]
         except OSError:
             pass
     configured = [

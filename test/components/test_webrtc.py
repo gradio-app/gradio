@@ -693,7 +693,7 @@ class TestWebRTC:
             with pytest.raises(TypeError, match="list"):
                 camera.stream(
                     flip,
-                    inputs={camera, slider},  # type: ignore[arg-type]
+                    inputs={camera, slider},
                     outputs=[camera],
                     transport="webrtc",
                 )
@@ -702,7 +702,7 @@ class TestWebRTC:
                     flip,
                     inputs=[camera],
                     outputs=[camera],
-                    transport="http",  # type: ignore[arg-type]
+                    transport="http",
                 )
             # A generator is sent the frames, so it takes no parameter for them
 
@@ -834,14 +834,14 @@ class TestWebRTC:
 
         base = AsyncRecordingVideo if modality == "video" else AsyncStreamHandler
 
-        class Handler(base):  # type: ignore[valid-type, misc]  # ty: ignore[unsupported-base]
+        class Handler(base):  # ty: ignore[unsupported-base]
             async def receive(self, frame):
                 pass
 
             async def emit(self):
                 pass
 
-            def start_up(self):  # type: ignore[override]
+            def start_up(self):
                 pass
 
         with gr.Blocks():
@@ -1179,10 +1179,10 @@ async def make_offer(audio=False, video=False, receive=None, direction="sendrecv
     `direction`."""
     pc = RTCPeerConnection()
     channel = pc.createDataChannel("text")
-    pc.channel = channel  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
+    pc.channel = channel  # ty: ignore[missing-attribute]
     # What the server says over the data channel, decoded
-    pc.messages = []  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
-    channel.on("message", lambda m: pc.messages.append(json.loads(m)))  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
+    pc.messages = []  # ty: ignore[missing-attribute]
+    channel.on("message", lambda m: pc.messages.append(json.loads(m)))  # ty: ignore[missing-attribute]
     for _ in range(int(audio)):
         pc.addTransceiver(AudioStreamTrack(), direction=direction)
     for _ in range(int(video)):
@@ -6122,13 +6122,21 @@ def test_a_server_webrtc_endpoint_marks_its_media_with_a_type_hint():
         gr.Server().api(echo, name="echo", on_time_limit="stop")
 
     class Both(AsyncAudioVideoStreamHandler):
-        async def receive(self, frame: gr.AudioChunk) -> None:  # type: ignore[override]  # the hint marks the media  # ty: ignore[incompatible-method-override]
+        async def receive(
+            self, frame: gr.AudioChunk
+        ) -> (
+            None  # ty: ignore[incompatible-method-override]
+        ):  # the hint marks the media
             pass
 
         async def emit(self) -> tuple[gr.AudioChunk, str] | None:
             return None
 
-        async def video_receive(self, frame: gr.VideoFrame) -> None:  # type: ignore[override]  # the hint marks the media  # ty: ignore[incompatible-method-override]
+        async def video_receive(
+            self, frame: gr.VideoFrame
+        ) -> (
+            None  # ty: ignore[incompatible-method-override]
+        ):  # the hint marks the media
             pass
 
         async def video_emit(self) -> gr.VideoFrame | None:
@@ -6243,7 +6251,7 @@ def test_a_handler_class_gets_the_inputs_its_receive_declares():
             super().__init__()
             self.seen: list = []
 
-        def video_receive(  # type: ignore[override]  # extra inputs after the frame
+        def video_receive(  # extra inputs after the frame
             self, frame: gr.VideoFrame, model: str = "small", taps: list | None = None
         ) -> None:  # ty: ignore[incompatible-method-override]
             self.seen.append((model, taps))
@@ -6255,7 +6263,7 @@ def test_a_handler_class_gets_the_inputs_its_receive_declares():
             return Tap()
 
     class NoDefault(Tap):
-        def video_receive(self, frame: gr.VideoFrame, model: str) -> None:  # type: ignore[override]  # ty: ignore[incompatible-method-override]
+        def video_receive(self, frame: gr.VideoFrame, model: str) -> None:  # ty: ignore[incompatible-method-override]
             pass
 
     kwargs: dict[str, Any] = {
@@ -6849,7 +6857,11 @@ def test_a_server_stream_called_once_with_a_file(tmp_path):
             yield cast(Any, chunk), text
 
     class Mirror(VideoStreamHandler):
-        def video_receive(self, frame: gr.VideoFrame) -> None:  # type: ignore[override]  # the hint marks the media  # ty: ignore[incompatible-method-override]
+        def video_receive(
+            self, frame: gr.VideoFrame
+        ) -> (
+            None  # ty: ignore[incompatible-method-override]
+        ):  # the hint marks the media
             self.frame = frame
 
         def video_emit(self) -> gr.VideoFrame | None:

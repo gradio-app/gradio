@@ -1447,9 +1447,6 @@ class GradioMCPServer:
         Returns:
             A JSONResponse containing a dictionary mapping tool names to their input schemas.
         """
-        if not self.api_info:  # ty: ignore[redundant-condition]
-            return JSONResponse({})
-
         query_params = dict(getattr(request, "query_params", {}))
         selected_tools = None
         if "tools" in query_params:

@@ -502,8 +502,11 @@ class Chatbot(Component):
             if component:
                 # Don't rewrite the caller's constructor args: a streaming handler
                 # yields the same history repeatedly, so this runs again next pass.
-                constructor_args = {**chat_message.constructor_args, "render": False}
-                component = chat_message.__class__(**constructor_args)  # ty: ignore[invalid-argument-type]
+                constructor_args: dict[str, Any] = {
+                    **chat_message.constructor_args,
+                    "render": False,
+                }
+                component = chat_message.__class__(**constructor_args)
                 constructor_args.pop("value", None)
                 config = component.get_config()
                 component_name = type(chat_message).__name__.lower()
@@ -544,12 +547,12 @@ class Chatbot(Component):
     def _postprocess(
         self, message: MessageDict | Message | ChatMessage | NormalizedMessageDict
     ) -> list[Message] | None:
-        role = message["role"] if isinstance(message, dict) else message.role  # type: ignore[possibly-unbound-attribute]  # ty: ignore[missing-union-attribute]
+        role = message["role"] if isinstance(message, dict) else message.role  # ty: ignore[missing-union-attribute]
         metadata = (
-            message.get("metadata") if isinstance(message, dict) else message.metadata  # type: ignore[possibly-unbound-attribute]  # ty: ignore[missing-union-attribute]
+            message.get("metadata") if isinstance(message, dict) else message.metadata  # ty: ignore[missing-union-attribute]
         )
         options = (
-            message.get("options") if isinstance(message, dict) else message.options  # type: ignore[possibly-unbound-attribute]  # ty: ignore[missing-union-attribute]
+            message.get("options") if isinstance(message, dict) else message.options  # ty: ignore[missing-union-attribute]
         )
         if isinstance(message, dict) and not isinstance(message["content"], list):
             content_ = self._postprocess_content(
@@ -661,13 +664,13 @@ class Chatbot(Component):
 
         combined_pattern = "|".join(patterns)
 
-        segments = []
+        segments: list[tuple[str, bool, str]] = []
         last_end = 0
         for match in re.finditer(combined_pattern, content, re.DOTALL):
             if match.start() > last_end:
                 prose = content[last_end : match.start()].strip()
                 if prose:
-                    segments.append([prose, False, "done"])
+                    segments.append((prose, False, "done"))
 
             thinking = None
             for i in range(1, len(match.groups()), 2):
@@ -677,16 +680,16 @@ class Chatbot(Component):
 
             if thinking:
                 pending = not any(match.group(0).endswith(tag[1]) for tag in tags)
-                segments.append([thinking, True, "done" if not pending else "pending"])
+                segments.append((thinking, True, "done" if not pending else "pending"))
 
             last_end = match.end()
 
         if last_end < len(content):
             prose = content[last_end:].strip()
             if prose:
-                segments.append([prose, False, "done"])
+                segments.append((prose, False, "done"))
 
-        return segments  # ty: ignore[invalid-explicit-return]
+        return segments
 
     def postprocess(
         self,

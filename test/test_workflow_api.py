@@ -1,6 +1,7 @@
 import json
 import os
 from inspect import signature as inspect_signature
+from typing import Any
 
 import pytest
 
@@ -363,14 +364,14 @@ class TestLiveSchemaUpdate:
         path = tmp_path / "wf.json"
         path.write_text(_graph_with_subjects(1))
         wf = gr.Workflow(graph=str(path))
-        canvas = next(
+        canvas: Any = next(
             b for b in wf.blocks.values() if b.get_block_name() == "workflowcanvas"
         )
         write_req = Request(
             headers={"cookie": f"gradio_workflow_write_token_7860={WRITE_TOKEN}"},
             query_params={},
         )
-        result = canvas.save_workflow([_graph_with_subjects(2)], write_req, None)  # ty: ignore[missing-attribute]
+        result = canvas.save_workflow([_graph_with_subjects(2)], write_req, None)
         assert result == "ok"
         assert _endpoint_names(wf) == {"/out0", "/out1"}
 
@@ -382,7 +383,7 @@ class TestLiveSchemaUpdate:
         path = tmp_path / "wf.json"
         path.write_text(_graph_with_subjects(1))
         wf = gr.Workflow(graph=str(path))
-        canvas = next(
+        canvas: Any = next(
             b for b in wf.blocks.values() if b.get_block_name() == "workflowcanvas"
         )
         write_req = Request(
@@ -394,11 +395,11 @@ class TestLiveSchemaUpdate:
         edited = json.loads(_graph_with_subjects(1))
         edited["subjects"][0]["data"] = {"out": "last run"}
         payload = json.dumps(edited)
-        assert canvas.save_workflow([payload], write_req, None) == "ok"  # ty: ignore[missing-attribute]
+        assert canvas.save_workflow([payload], write_req, None) == "ok"
 
         served = next(c for c in wf.config["components"] if c["id"] == canvas._id)
         assert served["props"]["value"] == payload
-        assert canvas.value == payload  # ty: ignore[missing-attribute]
+        assert canvas.value == payload
 
     def test_default_change_bumps_app_version_but_keeps_ids(self, tmp_path):
         import gradio as gr
@@ -408,19 +409,19 @@ class TestLiveSchemaUpdate:
         path = tmp_path / "wf.json"
         path.write_text(json.dumps(graph))
         wf = gr.Workflow(graph=str(path))
-        canvas = next(
+        canvas: Any = next(
             b for b in wf.blocks.values() if b.get_block_name() == "workflowcanvas"
         )
         manager = wf._api_endpoints
         assert manager is not None
-        before = canvas.get_app_version()  # ty: ignore[missing-attribute]
+        before = canvas.get_app_version()
         fn_ids = list(manager._fn_ids)
 
         graph["references"][0]["data"] = {"out": "new"}
         path.write_text(json.dumps(graph))
         manager.sync()
 
-        after = canvas.get_app_version()  # ty: ignore[missing-attribute]
+        after = canvas.get_app_version()
         # An open app view is stale (it shows "old"), but its Run event still
         # exists, so only the defaults part moves.
         assert after != before
@@ -454,7 +455,7 @@ class TestLiveSchemaUpdate:
         original = _graph_with_subjects(1)
         path.write_text(original)
         wf = gr.Workflow(graph=str(path))
-        canvas = next(
+        canvas: Any = next(
             b for b in wf.blocks.values() if b.get_block_name() == "workflowcanvas"
         )
         write_req = Request(
@@ -462,7 +463,7 @@ class TestLiveSchemaUpdate:
             query_params={},
         )
         bad = json.dumps({"schema_version": "2", "subjects": [{"label": "Out"}]})
-        result = canvas.save_workflow([bad], write_req, None)  # ty: ignore[missing-attribute]
+        result = canvas.save_workflow([bad], write_req, None)
 
         assert json.loads(result)["error"].startswith("Invalid workflow schema")
         assert path.read_text() == original

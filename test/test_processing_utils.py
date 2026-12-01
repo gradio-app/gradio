@@ -110,7 +110,7 @@ class TestTempFileManagement:
         temp_set = {str(touched)}
         blocks = SimpleNamespace(blocks={}, temp_file_sets=[temp_set])
 
-        delete_files_created_by_app(blocks, age=60)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+        delete_files_created_by_app(blocks, age=60)  # ty: ignore[invalid-argument-type]
 
         assert touched.exists()
         assert temp_set == {str(touched)}
@@ -215,7 +215,7 @@ class TestTempFileManagement:
                 browser_result, proxy_component, postprocess=False
             )
             monkeypatch.setenv("GRADIO_TEMP_DIR", str(tmp_path / "loader-cache"))
-            processing_utils.check_all_files_in_cache(round_trip)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+            processing_utils.check_all_files_in_cache(round_trip)  # ty: ignore[invalid-argument-type]
 
             endpoint = Endpoint.__new__(Endpoint)
             endpoint.dependency = {"inputs": [1]}

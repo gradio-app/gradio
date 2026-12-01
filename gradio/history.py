@@ -402,7 +402,7 @@ def _download_many(target: HistoryTarget, paths: list[str]) -> list[tuple[str, b
         try:
             _api(target).download_bucket_files(
                 bucket_id=target.bucket,
-                files=pairs,  # ty: ignore[invalid-argument-type]
+                files=[*pairs],
                 token=target.token,
             )
         except Exception:

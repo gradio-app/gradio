@@ -1070,7 +1070,7 @@ class GradioMultiPartParser:
             tempfile = NamedTemporaryFile(delete=False, dir=self.upload_dir)
             self._files_to_close_on_error.append(tempfile)
             self._current_part.file = GradioUploadFile(
-                file=tempfile,  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+                file=tempfile,  # ty: ignore[invalid-argument-type]
                 size=0,
                 filename=filename,
                 headers=Headers(raw=self._current_part.item_headers),
