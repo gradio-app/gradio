@@ -226,7 +226,7 @@ Note that this approach also allows you run your Gradio apps on custom paths (`h
 
 A visitor's login only counts for requests made by your app's own pages. If a page on another website calls your app from the visitor's browser, Gradio ignores the visitor's cookies and handles the request as if they were logged out, so that no website can act in your app as someone who is signed in to it (whether through `auth`, OAuth, or your own `auth_dependency` cookie). Your app keeps working when loaded in an iframe or opened from a link on another site.
 
-If you embed your app on another site with the `<gradio-app>` web component and need visitors to stay signed in there, list that site in `trusted_origins` (or in the comma-separated `GRADIO_TRUSTED_ORIGINS` environment variable):
+If a site of your own on another origin needs to call your app as the signed-in visitor (for example a separate frontend that uses `@gradio/client` with `credentials: "include"`), list that site in `trusted_origins` (or in the comma-separated `GRADIO_TRUSTED_ORIGINS` environment variable). Origins that your own FastAPI `CORSMiddleware` already allows credentials for are trusted automatically.
 
 ```python
 demo.launch(auth=("admin", "pass1234"), trusted_origins=["https://example.com", "https://*.example.org"])
