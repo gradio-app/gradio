@@ -4994,6 +4994,41 @@ class TestAudioArrays:
         return [f for f in frames if isinstance(f, av.AudioFrame)]
 
     @pytest.mark.asyncio
+    async def test_a_plain_audio_function_keeps_its_high_frequencies(self):
+        import numpy as np
+
+        from gradio.webrtc.transport import _chunked_audio_handler
+        from gradio.webrtc.utils import GENERATOR_DONE, player_worker_decode
+
+        handler = _chunked_audio_handler(lambda chunk: chunk, 0, 0.5)()
+        rate = 48000
+        tone = np.sin(2 * np.pi * 15000 * np.arange(rate) / rate)
+        items = [(rate, (tone * 10000).astype(np.int16)), GENERATOR_DONE]
+
+        async def next_frame():
+            return items.pop(0)
+
+        queue: asyncio.Queue = asyncio.Queue()
+        await player_worker_decode(
+            next_frame,
+            queue,
+            asyncio.Event(),
+            None,
+            handler.output_sample_rate,
+            handler.output_frame_size,
+        )
+        frames = []
+        while not queue.empty():
+            frame = queue.get_nowait()
+            if frame is not None:
+                frames.append(frame)
+        sent = np.concatenate([f.to_ndarray().reshape(-1, 2)[:, 0] for f in frames])
+        spectrum = np.abs(np.fft.rfft(sent.astype(np.float64)))
+        peak = np.argmax(spectrum) * frames[0].sample_rate / len(sent)
+        # A 15 kHz tone is above what a 24 kHz stream can carry
+        assert peak == pytest.approx(15000, abs=50)
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "shapes, dtype",
         [

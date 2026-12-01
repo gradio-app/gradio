@@ -684,7 +684,9 @@ def _chunked_audio_handler(
 
     class ChunkedAudio(StreamHandler):
         def __init__(self) -> None:
-            super().__init__(input_sample_rate=48000, output_sample_rate=24000)
+            # 48 kHz both ways, as the connection carries it: a lower output
+            # rate would cut what a 48 kHz function returns
+            super().__init__(input_sample_rate=48000, output_sample_rate=48000)
             self.buffer: list[np.ndarray] = []
             self.samples = 0
             self.busy = False
