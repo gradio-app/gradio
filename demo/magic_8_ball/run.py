@@ -9,7 +9,7 @@ import gradio as gr
 import torch
 
 from parler_tts import ParlerTTSForConditionalGeneration  # type: ignore
-from pydub import AudioSegment  # type: ignore
+from pydub import AudioSegment
 from transformers import AutoTokenizer, AutoFeatureExtractor, set_seed
 from huggingface_hub import InferenceClient
 from streamer import ParlerTTSStreamer

@@ -107,6 +107,8 @@ include = [
 
 [tool.ty]
 environment.extra-paths = ["gradio/stubs"]
+environment.python-platform = "all"
+analysis.allowed-unresolved-imports = ["pydub"]
 
 [tool.ty.src]
 include = [
