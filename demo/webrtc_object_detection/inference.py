@@ -1,8 +1,8 @@
 """YOLOv10 object detection with ONNX Runtime."""
 
-import cv2
+import cv2  # type: ignore
 import numpy as np
-import onnxruntime
+import onnxruntime  # type: ignore
 
 # The 80 COCO classes the model detects, in the order of its class ids
 CLASS_NAMES = [

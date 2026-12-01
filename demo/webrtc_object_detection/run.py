@@ -1,4 +1,4 @@
-import cv2
+import cv2  # type: ignore
 from huggingface_hub import hf_hub_download
 from inference import YOLOv10
 
