@@ -1748,7 +1748,7 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
         )
 
     def unload(self, fn: Callable[..., Any]) -> None:
-        """This listener is triggered when the user closes the tab, ending the user session. A refreshed tab keeps its session, so this only runs if the page does not reconnect within a few seconds.
+        """This listener is triggered when the user closes the tab, ending the user session. A refreshed tab keeps its session, so this only runs if the page does not reconnect within a few seconds. A page that loses its connection for longer than that and then comes back resumes its session, and this runs again when it closes, so `fn` should be safe to run more than once.
         It is useful for cleaning up resources when the app is closed.
         Parameters:
             fn: Callable function to run to clear resources. The function should not take any arguments and the output is not used.
