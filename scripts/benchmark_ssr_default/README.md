@@ -2,12 +2,20 @@
 
 Results are in [RESULTS.md](RESULTS.md). This folder holds the harness that produced them.
 
-![A new visitor opens an image-enhancer app while 50 users run CPU-heavy model calls: FastAPI becomes interactive in 2.01 s, Gradio 7.0-dev + SSR in 0.15 s](results/videos/upscale/fastapi-vs-gradio7-ssr-upscale.gif)
+The raw JSON and the videos live in the [`gradio/7.0-dev-benchmarks`](https://huggingface.co/buckets/gradio/7.0-dev-benchmarks)
+bucket, not in git. `results/` (gitignored) mirrors the bucket, and the commands below read and write there:
+
+```bash
+hf buckets sync hf://buckets/gradio/7.0-dev-benchmarks results            # download
+hf buckets sync results hf://buckets/gradio/7.0-dev-benchmarks            # upload new runs
+```
+
+![A new visitor opens an image-enhancer app while 50 users run CPU-heavy model calls: FastAPI becomes interactive in 2.01 s, Gradio 7.0-dev + SSR in 0.15 s](https://huggingface.co/buckets/gradio/7.0-dev-benchmarks/resolve/page-load-under-model-calls/videos/upscale/fastapi-vs-gradio7-ssr-upscale.gif)
 
 A new visitor opens an image-enhancer app (`apps/upscale_*.py`: an input image, a
 before/after `gr.ImageSlider` and a button) while 50 users run CPU-heavy model calls:
-FastAPI vs Gradio 7.0-dev + SSR. [Full-resolution MP4](results/videos/upscale/fastapi-vs-gradio7-ssr-upscale.mp4);
-the same comparison with the plain `simple` app: [MP4](results/videos/hero/fastapi-vs-gradio7-ssr.mp4).
+FastAPI vs Gradio 7.0-dev + SSR. [Full-resolution MP4](https://huggingface.co/buckets/gradio/7.0-dev-benchmarks/resolve/page-load-under-model-calls/videos/upscale/fastapi-vs-gradio7-ssr-upscale.mp4);
+the same comparison with the plain `simple` app: [MP4](https://huggingface.co/buckets/gradio/7.0-dev-benchmarks/resolve/page-load-under-model-calls/videos/hero/fastapi-vs-gradio7-ssr.mp4).
 How it's made: [Server full of model calls](#server-full-of-model-calls-bench_queuepy).
 
 ## Arms
@@ -53,38 +61,38 @@ uv venv --python 3.12 .venvs/pr && VIRTUAL_ENV=.venvs/pr uv pip install -c const
 uv venv --python 3.12 .venvs/tools && VIRTUAL_ENV=.venvs/tools uv pip install playwright aiohttp psutil requests huggingface_hub
 
 # local: all suites, all arms (~1 hour)
-.venvs/tools/bin/python bench.py --out results/local.json
+.venvs/tools/bin/python bench.py --out results/ssr-default/local.json
 
 # Spaces: one private Docker Space per arm on cpu-basic, each with Node 24.22.1
 .venvs/tools/bin/python spaces/deploy.py deploy --owner <you>
 .venvs/tools/bin/python spaces/deploy.py wait --owner <you>
 # The Hugging Face edge rate-limits each Space (HTTP 429) after a few thousand
 # quick requests, so the Spaces runs use low concurrency and pauses.
-.venvs/tools/bin/python spaces/deploy.py startup --owner <you> --app simple --out results/spaces-simple.json
+.venvs/tools/bin/python spaces/deploy.py startup --owner <you> --app simple --out results/ssr-default/spaces-simple.json
 .venvs/tools/bin/python bench.py --hf-auth --suites pageload --page-reps 10 --throttled-reps 3 \
-  --out results/spaces-simple.json $(.venvs/tools/bin/python spaces/deploy.py urls --owner <you> --app simple)
+  --out results/ssr-default/spaces-simple.json $(.venvs/tools/bin/python spaces/deploy.py urls --owner <you> --app simple)
 .venvs/tools/bin/python bench.py --hf-auth --suites http,tabs --http-scenarios page,api --http-levels 1,10 \
   --http-count 100 --http-duration 5 --http-pause 60 --tab-counts 1,10,25 --tab-pause 45 \
-  --out results/spaces-simple.json $(.venvs/tools/bin/python spaces/deploy.py urls --owner <you> --app simple)
+  --out results/ssr-default/spaces-simple.json $(.venvs/tools/bin/python spaces/deploy.py urls --owner <you> --app simple)
 
 .venvs/tools/bin/python spaces/deploy.py set-app --owner <you> --app many_tabs
-.venvs/tools/bin/python spaces/deploy.py startup --owner <you> --app many_tabs --reps 2 --out results/spaces-many_tabs.json
+.venvs/tools/bin/python spaces/deploy.py startup --owner <you> --app many_tabs --reps 2 --out results/ssr-default/spaces-many_tabs.json
 .venvs/tools/bin/python bench.py --hf-auth --suites pageload,tabs --page-reps 5 --throttled-reps 2 \
-  --tab-counts 1,10,25 --tab-pause 45 --out results/spaces-many_tabs.json \
+  --tab-counts 1,10,25 --tab-pause 45 --out results/ssr-default/spaces-many_tabs.json \
   $(.venvs/tools/bin/python spaces/deploy.py urls --owner <you> --app many_tabs)
 
-.venvs/tools/bin/python merge.py results/spaces.json results/spaces-simple.json results/spaces-many_tabs.json
-.venvs/tools/bin/python report.py --local results/local.json --spaces results/spaces.json  # tables in RESULTS.md
+.venvs/tools/bin/python merge.py results/ssr-default/spaces.json results/ssr-default/spaces-simple.json results/ssr-default/spaces-many_tabs.json
+.venvs/tools/bin/python report.py --local results/ssr-default/local.json --spaces results/ssr-default/spaces.json  # tables in RESULTS.md
 
 # main, measured later with 7.0-dev and #14016 rerun alongside as controls
 uv venv --python 3.12 .venvs/main && VIRTUAL_ENV=.venvs/main uv pip install -c constraints_main.txt \
   "gradio-client @ git+https://github.com/gradio-app/gradio@ebccfcf3194dd3cd132491a6bc35968f1321611a#subdirectory=client/python" \
   https://huggingface.co/buckets/gradio/pypi-previews/resolve/ebccfcf3194dd3cd132491a6bc35968f1321611a/gradio-6.31.0-py3-none-any.whl
 .venvs/tools/bin/python bench.py --arms main,base-csr,pr-default --apps simple --http-levels 1,100 \
-  --http-scenarios page,api --tab-counts 50 --tab-modes isolated --out results/local-main.json
+  --http-scenarios page,api --tab-counts 50 --tab-modes isolated --out results/ssr-default/local-main.json
 .venvs/tools/bin/python spaces/deploy.py deploy --owner <you> --arms main
-.venvs/tools/bin/python spaces/deploy.py startup --owner <you> --app simple --reps 3 --arms main,base-csr,pr-default --out results/spaces-main.json
-.venvs/tools/bin/python bench.py --hf-auth --suites pageload --page-reps 10 --throttled-reps 3 --out results/spaces-main.json \
+.venvs/tools/bin/python spaces/deploy.py startup --owner <you> --app simple --reps 3 --arms main,base-csr,pr-default --out results/ssr-default/spaces-main.json
+.venvs/tools/bin/python bench.py --hf-auth --suites pageload --page-reps 10 --throttled-reps 3 --out results/ssr-default/spaces-main.json \
   $(.venvs/tools/bin/python spaces/deploy.py urls --owner <you> --app simple --arms main,base-csr,pr-default)
 ```
 
@@ -105,14 +113,14 @@ One extra load per cell is recorded, and `--compose` puts the arms side by side,
 each clip starting at the frame where navigation starts.
 
 ```bash
-.venvs/tools/bin/python bench_queue.py --out results/queue.json --video-dir results/videos/queue
-.venvs/tools/bin/python bench_queue.py --compose results/queue.json --video-dir results/videos/queue
+.venvs/tools/bin/python bench_queue.py --out results/page-load-under-model-calls/data/queue.json --video-dir results/page-load-under-model-calls/videos/queue
+.venvs/tools/bin/python bench_queue.py --compose results/page-load-under-model-calls/data/queue.json --video-dir results/page-load-under-model-calls/videos/queue
 
 # cold loads of existing servers (here, the Spaces): keeps the median of --reps takes
-.venvs/tools/bin/python bench_queue.py --hf-auth --reps 7 --out results/recorded.json --video-dir results/videos/spaces \
+.venvs/tools/bin/python bench_queue.py --hf-auth --reps 7 --out results/page-load-under-model-calls/data/recorded.json --video-dir results/page-load-under-model-calls/videos/spaces \
   --record spaces-cold/base-csr/simple=https://<you>-bench-14016-base-csr.hf.space \
   --record spaces-cold/pr-default/simple=https://<you>-bench-14016-pr-default.hf.space
-.venvs/tools/bin/python bench_queue.py --compose results/recorded.json --video-dir results/videos/spaces --arms base-csr,pr-default
+.venvs/tools/bin/python bench_queue.py --compose results/page-load-under-model-calls/data/recorded.json --video-dir results/page-load-under-model-calls/videos/spaces --arms base-csr,pr-default
 ```
 
 The video at the top of this file is made with `make_video.py`, which lays the
@@ -120,15 +128,15 @@ two recordings into a styled frame (`video_frame.html`):
 
 ```bash
 .venvs/tools/bin/python bench_queue.py --app upscale --arms fastapi,pr-default --work cpu --levels 50 \
-  --video-takes 7 --video-size 860x538 --out results/queue-upscale.json --video-dir results/videos/upscale
-.venvs/tools/bin/python make_video.py results/queue-upscale.json results/videos/upscale --k 50 --hold 2.8 \
+  --video-takes 7 --video-size 860x538 --out results/page-load-under-model-calls/data/queue-upscale.json --video-dir results/page-load-under-model-calls/videos/upscale
+.venvs/tools/bin/python make_video.py results/page-load-under-model-calls/data/queue-upscale.json results/page-load-under-model-calls/videos/upscale --k 50 --hold 2.8 \
   --wait-color "#0b0f19" --title "A new visitor opens an image enhancer while {k} users run model calls" \
   --subtitle "Same app on the same machine. Each model call is about 1&nbsp;s of CPU&#8209;heavy Python compute that holds the GIL." \
-  --out results/videos/upscale/fastapi-vs-gradio7-ssr-upscale
+  --out results/page-load-under-model-calls/videos/upscale/fastapi-vs-gradio7-ssr-upscale
 
 # the plain simple-app version
 .venvs/tools/bin/python bench_queue.py --arms fastapi,pr-default --work cpu --levels 50 \
-  --video-takes 7 --video-size 860x538 --out results/queue-hero.json --video-dir results/videos/hero
-.venvs/tools/bin/python make_video.py results/queue-hero.json results/videos/hero --k 50 \
-  --out results/videos/hero/fastapi-vs-gradio7-ssr
+  --video-takes 7 --video-size 860x538 --out results/page-load-under-model-calls/data/queue-hero.json --video-dir results/page-load-under-model-calls/videos/hero
+.venvs/tools/bin/python make_video.py results/page-load-under-model-calls/data/queue-hero.json results/page-load-under-model-calls/videos/hero --k 50 \
+  --out results/page-load-under-model-calls/videos/hero/fastapi-vs-gradio7-ssr
 ```

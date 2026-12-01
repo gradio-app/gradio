@@ -90,7 +90,7 @@ Single-user latency for API events is the same in every Gradio arm: 3.6–3.8 ms
 
 ## Tables
 
-All numbers are medians unless noted. Raw data: [`results/local.json`](results/local.json), [`results/spaces.json`](results/spaces.json).
+All numbers are medians unless noted. Raw data: [`ssr-default/local.json`](https://huggingface.co/buckets/gradio/7.0-dev-benchmarks/resolve/ssr-default/local.json), [`ssr-default/spaces.json`](https://huggingface.co/buckets/gradio/7.0-dev-benchmarks/resolve/ssr-default/spaces.json) in the [`gradio/7.0-dev-benchmarks`](https://huggingface.co/buckets/gradio/7.0-dev-benchmarks) bucket.
 
 #### Local: summary (simple app)
 

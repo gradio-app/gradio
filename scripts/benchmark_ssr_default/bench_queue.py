@@ -11,8 +11,8 @@ Two kinds of work (see apps/ml_work.py):
 - cpu: pure-Python compute that holds the GIL
 - gpu: a wait that releases the GIL, like a GPU kernel or a remote model
 
-    python bench_queue.py --out results/queue.json --video-dir results/videos/queue
-    python bench_queue.py --compose results/queue.json --video-dir results/videos/queue
+    python bench_queue.py --out results/page-load-under-model-calls/data/queue.json --video-dir results/page-load-under-model-calls/videos/queue
+    python bench_queue.py --compose results/page-load-under-model-calls/data/queue.json --video-dir results/page-load-under-model-calls/videos/queue
 """
 
 import argparse

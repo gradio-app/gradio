@@ -5,8 +5,8 @@ Playwright, so they get real typography; ffmpeg lays the recordings and a
 running clock over them. Each clip starts at the frame where the visitor
 navigates (see bench_queue.nav_start).
 
-    python make_video.py results/queue-hero.json results/videos/hero \\
-        --left fastapi --right pr-default --out results/videos/hero/fastapi-vs-ssr
+    python make_video.py results/page-load-under-model-calls/data/queue-hero.json results/page-load-under-model-calls/videos/hero \\
+        --left fastapi --right pr-default --out results/page-load-under-model-calls/videos/hero/fastapi-vs-ssr
 """
 
 import argparse

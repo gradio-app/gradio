@@ -1,6 +1,6 @@
 """Turns bench.py / spaces/deploy.py JSON into the Markdown tables in RESULTS.md.
 
-python report.py --local results/local.json --spaces results/spaces.json > RESULTS.md
+python report.py --local results/ssr-default/local.json --spaces results/ssr-default/spaces.json > RESULTS.md
 """
 
 from __future__ import annotations

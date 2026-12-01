@@ -1,6 +1,6 @@
 """Merges result files from separate runs (e.g. the simple and many_tabs Spaces runs).
 
-python merge.py results/spaces.json results/spaces-simple.json results/spaces-many_tabs.json
+python merge.py results/ssr-default/spaces.json results/ssr-default/spaces-simple.json results/ssr-default/spaces-many_tabs.json
 """
 
 import json

@@ -2,7 +2,7 @@
 
 python spaces/deploy.py deploy --owner dawood
 python spaces/deploy.py set-app --owner dawood --app many_tabs
-python spaces/deploy.py startup --owner dawood --reps 3 --out results/spaces.json
+python spaces/deploy.py startup --owner dawood --reps 3 --out results/ssr-default/spaces.json
 python spaces/deploy.py urls --owner dawood --app simple   # --remote flags for bench.py
 """
 
