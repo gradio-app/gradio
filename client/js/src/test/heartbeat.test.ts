@@ -129,6 +129,26 @@ describe("heartbeat", () => {
 		app.close();
 	});
 
+	test("keeps the first retries under the server's 5 s grace period", async () => {
+		serve_config(false);
+		const app = await Client.connect("hmb/hello_world");
+		const set_timeout = vi.spyOn(globalThis, "setTimeout");
+		const delays: number[] = [];
+		const drop = (lived_ms: number): void => {
+			const controller = new AbortController();
+			app.heartbeat_controller = controller;
+			app.heartbeat_closed(controller, Date.now() - lived_ms, undefined);
+			delays.push(set_timeout.mock.lastCall![1] as number);
+			clearTimeout(app.heartbeat_retry_timer!);
+			app.heartbeat_retry_timer = null;
+		};
+		for (let i = 0; i < 5; i++) drop(0);
+		drop(5_000);
+		set_timeout.mockRestore();
+		expect(delays).toEqual([1000, 1000, 1000, 2000, 4000, 1000]);
+		app.close();
+	});
+
 	test("does not retry a heartbeat the server rejects", async () => {
 		serve_config(true);
 		server.use(

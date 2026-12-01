@@ -479,7 +479,8 @@ export class Client {
 		);
 	}
 
-	// Same backoff as the Python client's heartbeat (#13928).
+	// Backoff as in the Python client's heartbeat (#13928), but the first
+	// retries stay under the server's 5 s grace period, after which it unloads.
 	heartbeat_closed(
 		controller: AbortController,
 		opened_at: number,
@@ -504,10 +505,13 @@ export class Client {
 		this.heartbeat_event = null;
 		this.heartbeat_controller = null;
 		// Back off on streams that end right away (e.g. cut by a proxy).
-		if (Date.now() - opened_at >= 30_000) {
+		if (Date.now() - opened_at >= 5_000) {
 			this.heartbeat_attempts = 0;
 		}
-		const delay = Math.min(1000 * 2 ** this.heartbeat_attempts, 60_000);
+		const delay = Math.min(
+			1000 * 2 ** Math.max(0, this.heartbeat_attempts - 2),
+			60_000
+		);
 		this.heartbeat_attempts += 1;
 		this.heartbeat_retry_timer = setTimeout(() => {
 			this.heartbeat_retry_timer = null;
