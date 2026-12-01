@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from gradio_components.interface import close_all
 
 import gradio as gr
 import gradio.history as history_mod
@@ -31,7 +32,6 @@ from gradio.history import (
     new_record_id,
     validate_bucket_id,
 )
-from gradio.interface import close_all
 from gradio.route_utils import _split_batched_run
 
 
@@ -463,6 +463,55 @@ class TestServerSideRecording:
         )
         assert r.status_code == 200
         assert r.json()["data"] == ["hello world"]
+
+    def test_a_password_textbox_is_recorded_empty(self, monkeypatch):
+        monkeypatch.delenv("GRADIO_HISTORY_BUCKET", raising=False)
+        hub = FakeHub()
+        io = gr.Interface(
+            lambda prompt, key: (prompt, key, gr.Textbox(type="password", value=key)),
+            ["text", gr.Textbox(type="password")],
+            ["text", gr.Textbox(type="password"), "text"],
+            api_name="ask",
+        )
+        app, _, _ = io.launch(prevent_thread_lock=True, executor="thread")
+        try:
+            with (
+                patch("gradio.history.resolve_token", return_value="tok"),
+                patch("gradio.history.HfApi", return_value=hub),
+                TestClient(app) as client,
+            ):
+                r = client.post(
+                    "/gradio_api/run/ask",
+                    json={"data": ["hi", "sk-secret"]},
+                    headers={"X-Gradio-History-Bucket": "alice/hist"},
+                )
+                assert r.status_code == 200, r.text
+                assert _wait_for(lambda: len(hub.files) == 1)
+                (record,) = [json.loads(v) for v in hub.files.values()]
+                assert record["inputs"] == ["hi", None]
+                assert record["outputs"] == ["hi", None, None]
+                assert "sk-secret" not in json.dumps(record)
+        finally:
+            io.close()
+            close_all()
+
+    def test_a_password_is_blanked_in_the_gateway_too(self):
+        """The gateway holds a stand-in for each component, whose `type` is the
+        component's name, so the textbox's own type is read from its config."""
+        from gradio.processing.gateway import app_block
+        from gradio.route_utils import _blank_passwords
+
+        text, password = (
+            app_block({"id": i, "type": "textbox", "props": {"type": type}})
+            for i, type in enumerate(["text", "password"])
+        )
+        blocks = {0: text, 1: password}
+        assert _blank_passwords([text, password], blocks, ["hi", "sk-secret"]) == [
+            "hi",
+            None,
+        ]
+        update = {"__type__": "update", "type": "password", "value": "sk-secret"}
+        assert _blank_passwords([text, text], blocks, ["hi", update]) == ["hi", None]
 
     def test_an_input_stream_is_recorded_once_without_its_chunk(self, monkeypatch):
         monkeypatch.delenv("GRADIO_HISTORY_BUCKET", raising=False)

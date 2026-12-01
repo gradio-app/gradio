@@ -355,6 +355,58 @@ def test_validator_runs_in_the_app_process():
             client.predict("bad", api_name="/echo")
 
 
+def test_eta_hints_reach_the_gateway():
+    pids = []
+
+    def eta(steps):
+        pids.append(os.getpid())
+        return steps * 10
+
+    with gr.Blocks() as demo:
+        n = gr.Number()
+        gr.Button().click(lambda x: x, n, n, api_name="hinted", eta=eta)
+        gr.Button().click(lambda x: x, n, n, api_name="fixed", eta=42)
+
+    def process_starts_eta(client, api_name, data):
+        """The ETA the queue sends when the event starts, before any run of it
+        has finished (so there is no average of past runs yet)."""
+        config = httpx2.get(f"{client.src}config").json()
+        fn_index = next(
+            d["id"] for d in config["dependencies"] if d["api_name"] == api_name
+        )
+        session_hash = f"eta-{api_name}"
+        httpx2.post(
+            f"{client.src}gradio_api/queue/join",
+            json={
+                "data": data,
+                "fn_index": fn_index,
+                "session_hash": session_hash,
+                "event_data": None,
+                "trigger_id": None,
+            },
+        )
+        eta = None
+        with httpx2.stream(
+            "GET",
+            f"{client.src}gradio_api/queue/data",
+            params={"session_hash": session_hash},
+            timeout=30,
+        ) as response:
+            for line in response.iter_lines():
+                if not line.startswith("data:"):
+                    continue
+                message = json.loads(line[5:])
+                if message["msg"] == "process_starts":
+                    eta = message["eta"]
+                if message["msg"] == "process_completed":
+                    return eta
+
+    with launched(demo) as client:
+        assert process_starts_eta(client, "hinted", [3]) == 30
+        assert process_starts_eta(client, "fixed", [3]) == 42
+    assert pids == [os.getpid()]
+
+
 def test_static_paths_are_served_by_the_gateway(tmp_path, monkeypatch):
     from gradio.data_classes import _StaticFiles
 
@@ -1076,8 +1128,10 @@ def _queue_messages(base_url: str, body: dict, on_message=None) -> list[dict]:
 
 
 def test_streamed_input_to_a_generator_answers_every_chunk():
-    def on_chunk(chunk):
-        yield "got a chunk"
+    def on_chunk():
+        yield
+        while True:
+            yield "got a chunk"
 
     with gr.Blocks() as demo:
         mic = gr.Audio(sources=["microphone"], streaming=True)
@@ -1156,41 +1210,6 @@ def test_an_ended_stream_lets_the_next_one_run(end):
         second.join(timeout=30)
         assert not second.is_alive()
         assert results["b"][-1]["success"]
-
-
-def test_a_chunk_does_not_continue_the_last_chunks_generator():
-    def on_chunk(chunk):
-        yield f"{chunk}-1"
-        yield f"{chunk}-2"
-
-    with gr.Blocks() as demo:
-        mic = gr.Audio(sources=["microphone"], streaming=True)
-        chunk = gr.Textbox()
-        out = gr.Textbox()
-        mic.stream(on_chunk, chunk, out)
-
-    with launched(demo) as client:
-        outputs = []
-        chunks = ["b"]
-
-        def send_next(http, event_id, message):
-            if message["msg"] != "process_streaming":
-                return
-            outputs.append(message["output"]["data"][0])
-            if chunks:
-                body = {
-                    "data": [chunks.pop(0)],
-                    "fn_index": 0,
-                    "session_hash": "s",
-                    "event_id": event_id,
-                }
-                http.post(f"gradio_api/stream/{event_id}", json=body)
-            else:
-                http.post(f"gradio_api/stream/{event_id}/close")
-
-        body = {"data": ["a"], "fn_index": 0, "session_hash": "s"}
-        _queue_messages(client.src, body, send_next)
-    assert outputs[:2] == ["a-1", "b-1"]
 
 
 def test_app_process_exits_when_the_gateway_dies(tmp_path):

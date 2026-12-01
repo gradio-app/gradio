@@ -22,14 +22,16 @@ component.event_name(
     postprocess: bool = True,
     cancels: dict[str, Any] | list[dict[str, Any]] | None = None,
     trigger_mode: Literal["once", "multiple", "always_last"] | None = None,
-    js: str | Literal[True] | None = None,
+    js: str | None = None,
     concurrency_limit: int | None | Literal["default"] = "default",
     concurrency_id: str | None = None,
     api_visibility: Literal["public", "private", "undocumented"] = "public",
     time_limit: int | None = None,
-    stream_every: float = 0.5,
+    on_time_limit: Literal["rejoin", "stop"] = "rejoin",
+    stream_every: float | None = None,
     key: int | str | tuple[int | str, ...] | None = None,
     validator: Callable | None = None,
+    transport: Literal["webrtc"] | WebRTCOptions | None = None,
 ) -> Dependency
 ```
 
@@ -127,6 +129,6 @@ component.event_name(
 
 - **UploadButton**: change, click, upload
 
-- **Video**: change, clear, start_recording, stop_recording, stop, play, pause, end, upload, input
+- **Video**: change, clear, start_recording, stop_recording, stop, play, pause, end, upload, input, stream
 
 - **WorkflowCanvas**: change

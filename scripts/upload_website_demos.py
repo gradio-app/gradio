@@ -28,6 +28,9 @@ DEMOS_TO_SKIP = {
     "custom_path",
     "kitchen_sink_random",
     "blocks_kitchen_sink",
+    # Need a TURN server on Spaces (rtc_configuration)
+    "webrtc_video_flip",
+    "webrtc_object_detection",
 }
 
 api = huggingface_hub.HfApi()

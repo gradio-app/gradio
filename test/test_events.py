@@ -250,9 +250,11 @@ class TestEventErrors:
 
 def test_event_pyi_file_matches_source_code():
     """Test that the template used to create pyi files (search INTERFACE_TEMPLATE in component_meta) matches the source code of EventListener._setup."""
+    import gradio_components.button
+
     code = (
-        Path(__file__).parent / ".." / "gradio" / "components" / "button.pyi"
-    ).read_text()
+        Path(inspect.getfile(gradio_components.button)).with_suffix(".pyi").read_text()
+    )
     mod = ast.parse(code)
     segment = None
     for node in ast.walk(mod):
@@ -263,13 +265,21 @@ def test_event_pyi_file_matches_source_code():
     assert segment
     sig = inspect.signature(gr.Button.click)
     for param in sig.parameters.values():
-        if param.name in ["block", "time_limit", "stream_every", "like_user_message"]:
+        if param.name in [
+            "block",
+            "time_limit",
+            "on_time_limit",
+            "stream_every",
+            "like_user_message",
+        ]:
             continue
         assert param.name in segment
 
+    import gradio_components.image
+
     code = (
-        Path(__file__).parent / ".." / "gradio" / "components" / "image.pyi"
-    ).read_text()
+        Path(inspect.getfile(gradio_components.image)).with_suffix(".pyi").read_text()
+    )
     mod = ast.parse(code)
     segment = None
     for node in ast.walk(mod):
@@ -279,5 +289,5 @@ def test_event_pyi_file_matches_source_code():
     # This would fail if Image no longer has a stream method
     assert segment
     sig = inspect.signature(gr.Image.stream)
-    for param in ["time_limit", "stream_every"]:
+    for param in ["time_limit", "on_time_limit", "stream_every"]:
         assert param in segment

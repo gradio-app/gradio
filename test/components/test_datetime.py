@@ -1,6 +1,8 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import cast
+from zoneinfo import ZoneInfo
 
+import gradio_components.datetime
 import pytest
 
 import gradio as gr
@@ -96,6 +98,39 @@ class TestDateTimePreprocess:
         now = datetime.now().timestamp()
         assert within_range(dt.preprocess("now - 12d"), now - 12 * 24 * 60 * 60)
 
+    def test_preprocess_now_uses_timezone_for_datetime_type(self):
+        dt = gr.DateTime(type="datetime", timezone="Asia/Tokyo")
+        explicit = cast(datetime, dt.preprocess("2020-02-01 08:10:25"))
+        relative = cast(datetime, dt.preprocess("now - 3h"))
+        assert relative.utcoffset() == explicit.utcoffset()
+        expected = datetime.now(UTC) - timedelta(hours=3)
+        assert abs((relative - expected).total_seconds()) < 5
+
+    def test_preprocess_now_uses_timezone_for_string_type(self):
+        # Two zones, so the test fails on any host if the server's local time is used
+        for tz in ("Asia/Tokyo", "Asia/Kolkata"):
+            dt = gr.DateTime(type="string", timezone=tz)
+            result = datetime.strptime(
+                cast(str, dt.preprocess("now - 3h")), dt.time_format
+            )
+            expected = datetime.now(ZoneInfo(tz)) - timedelta(hours=3)
+            assert abs((result - expected.replace(tzinfo=None)).total_seconds()) < 5
+
+    def test_preprocess_now_keeps_utc_offset_across_dst(self, monkeypatch):
+        class FixedDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                # 2026-11-01 04:00 PST, a few hours after the US fall-back
+                now = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
+                # naive without tz, like the real datetime.now()
+                return now.astimezone(tz) if tz else now.replace(tzinfo=None)
+
+        monkeypatch.setattr(gradio_components.datetime, "datetime", FixedDatetime)
+        dt = gr.DateTime(type="datetime", timezone="US/Pacific")
+        result = cast(datetime, dt.preprocess("now - 1d"))
+        assert result.replace(tzinfo=None) == datetime(2026, 10, 31, 5, 0)
+        assert result.utcoffset() == timedelta(hours=-7)
+
     def test_preprocess_invalid_now_raises(self):
         """Malformed 'now' expressions raise ValueError."""
         dt = gr.DateTime(timezone="US/Pacific")
@@ -162,12 +197,27 @@ class TestGetDatetimeFromStr:
         assert result.day == 1
 
     def test_applies_timezone_to_parsed_string(self):
-        import pytz
-
         dt = gr.DateTime(timezone="US/Pacific")
         result = dt.get_datetime_from_str("2020-02-01 08:10:25")
-        assert result.tzinfo is not None
-        assert cast(pytz.BaseTzInfo, result.tzinfo).zone == "US/Pacific"
+        assert result.tzinfo == ZoneInfo("US/Pacific")
+        assert result.utcoffset() == timedelta(hours=-8)
+
+    @pytest.mark.parametrize(
+        "date, utc_hour",
+        [
+            # 01:30 happens twice when clocks go back; it is read as standard time.
+            ("2024-11-03 01:30:00", 9),
+            # 02:30 does not exist when clocks go forward; also read as standard time.
+            ("2024-03-10 02:30:00", 10),
+            ("2024-07-01 12:00:00", 19),
+        ],
+    )
+    def test_ambiguous_and_missing_times_are_read_as_standard_time(
+        self, date, utc_hour
+    ):
+        dt = gr.DateTime(timezone="US/Pacific")
+        result = dt.get_datetime_from_str(date)
+        assert result.astimezone(ZoneInfo("UTC")).hour == utc_hour
 
     def test_now_returns_current_time(self):
         dt = gr.DateTime(timezone="US/Pacific")

@@ -7,12 +7,13 @@ from unittest.mock import MagicMock, patch
 
 import httpx2
 import pytest
+from gradio_components.image import Image
+from gradio_components.interface import Interface, TabbedInterface, close_all, os
+from gradio_components.layouts import TabItem, Tabs
+from gradio_components.textbox import Textbox
 
 import gradio
 from gradio.blocks import Blocks
-from gradio.components import Image, Textbox
-from gradio.interface import Interface, TabbedInterface, close_all, os
-from gradio.layouts import TabItem, Tabs
 from gradio.utils import assert_configs_are_equivalent_besides_ids
 
 
@@ -342,6 +343,15 @@ def test_live_interface_sets_always_last():
             assert dep["trigger_mode"] == "always_last"
             return
     raise AssertionError("No change dependency found")
+
+
+def test_live_interface_listens_to_change_on_a_streaming_video():
+    video = gradio.Video(streaming=True)
+    iface = gradio.Interface(
+        fn=lambda v: v, inputs=video, outputs=gradio.Textbox(), live=True
+    )
+    config = iface.get_config_file()
+    assert config["dependencies"][0]["targets"] == [(video._id, "change")]
 
 
 def test_tabbed_interface_predictions(connect):

@@ -4,7 +4,6 @@ import asyncio
 import functools
 import hashlib
 import hmac
-import importlib.resources
 import json
 import logging
 import math
@@ -20,7 +19,7 @@ import traceback
 import unicodedata
 import uuid
 from collections import defaultdict, deque
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass as python_dataclass
 from datetime import datetime
@@ -61,9 +60,10 @@ from starlette.responses import (
     Response,
     StreamingResponse,
 )
+from starlette.routing import Match, Mount, get_route_path
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from gradio import history, processing_utils, utils
+from gradio import _components_package, history, processing_utils, utils
 from gradio.data_classes import (
     BlocksConfigDict,
     DeveloperPath,
@@ -77,7 +77,7 @@ from gradio.state_holder import SessionState
 from gradio.utils import get_package_version
 
 if TYPE_CHECKING:
-    from gradio.blocks import BlockFunction, Blocks, BlocksConfig
+    from gradio.blocks import Block, BlockFunction, Blocks, BlocksConfig
     from gradio.helpers import EventData
     from gradio.oauth import OAuthToken
     from gradio.routes import App
@@ -85,6 +85,26 @@ if TYPE_CHECKING:
 
 config_lock = threading.Lock()
 API_PREFIX = "/gradio_api"
+
+# The first path segments that Gradio's API, login and monitoring routes are
+# served under, which a `gr.Server`'s static files can't take.
+RESERVED_PATHS = ("gradio_api", "config", "login", "logout", "monitoring")
+
+
+class RootStaticMount(Mount):
+    """A `gr.Server`'s StaticFiles mounted at "/". A plain Mount there matches
+    every request, Gradio's API included, so this one leaves the reserved
+    paths to Gradio's routes. It still serves "/" and the other paths of
+    Gradio's own page, which the app's frontend replaces."""
+
+    def matches(self, scope: Scope) -> tuple[Match, Scope]:
+        if scope["type"] != "http":
+            return Match.NONE, {}
+        if get_route_path(scope).lstrip("/").split("/")[0] in RESERVED_PATHS:
+            return Match.NONE, {}
+        return super().matches(scope)
+
+
 GATEWAY_USER_SCOPE_KEY = "gradio.gateway_user"
 
 
@@ -276,8 +296,6 @@ class Header(str):
         demo.launch(mcp_server=True)
     """
 
-    pass
-
 
 class FnIndexInferError(Exception):
     pass
@@ -405,6 +423,48 @@ def oauth_token_from_body(body: PredictBodyInternal) -> Optional[OAuthToken]:
     return _OAuthToken(token=token, scope="", expires_at=0)
 
 
+@python_dataclass(frozen=True)
+class RunStep:
+    """
+    What a call is in its event's run, which only its caller knows: the
+    queue steps a generator through several calls of one run, while each call
+    of a stream of chunks is a run of its own, though all of them carry the
+    event's id.
+
+    first: the event's first call.
+    continues: the call steps the generator that the run's last call left.
+    keeps: the run may be continued: its generator (and the diffs of its
+        streamed outputs) are kept under the event's id for the next call.
+    """
+
+    first: bool
+    continues: bool
+    keeps: bool
+
+    @classmethod
+    def start(cls) -> RunStep:
+        """The first call of a run that the caller continues while it generates."""
+        return cls(first=True, continues=False, keeps=True)
+
+    @classmethod
+    def next(cls) -> RunStep:
+        """A later call that steps the run's generator."""
+        return cls(first=False, continues=True, keeps=True)
+
+    @classmethod
+    def alone(cls, first: bool = True) -> RunStep:
+        """A call that is a run of its own: a chunk of a stream, a validator,
+        an unload event, a call without the queue."""
+        return cls(first=first, continues=False, keeps=False)
+
+    @classmethod
+    def from_event_id(cls, event_id: str | None) -> RunStep:
+        """For a caller that does not say: a call with an event id continues
+        and keeps the run stored under it."""
+        has_id = event_id is not None
+        return cls(first=True, continues=has_id, keeps=has_id)
+
+
 async def call_process_api(
     app: App,
     body: PredictBodyInternal,
@@ -414,7 +474,10 @@ async def call_process_api(
     record_history: bool = True,
     *,
     queue_event_id: str | None = None,
+    run: RunStep | None = None,
 ):
+    if run is None:
+        run = RunStep.from_event_id(body.event_id)
     pool = getattr(app.get_blocks(), "_process_pool", None)
     if pool is not None:
         from gradio.processing.gateway import forward_event
@@ -428,9 +491,12 @@ async def call_process_api(
             root_path,
             record_history,
             queue_event_id=queue_event_id,
+            run=run,
         )
 
     session_state, iterator = restore_session_state(app=app, body=body)
+    if not run.continues:
+        iterator = None
     # A batch mixes events from different sessions, so its state stays on the server
     client_state = body.client_state if not body.batched else None
     if client_state is not None and not fn.is_validator_function:
@@ -472,15 +538,22 @@ async def call_process_api(
                     simple_format=body.simple_format,
                     root_path=root_path,
                     oauth_token=oauth_token_from_body(body),
+                    # Streams send whole values each call, so even a lease keeps
+                    # no diffs, unless a client calls it once as an ordinary event
+                    keeps_run=run.keeps
+                    and (fn.connection != "stream" or fn.called_once(body.event_data)),
                 )
         iterator = output.pop("iterator", None)
-        if event_id is not None:
+        if event_id is not None and run.keeps:
             app.iterators[event_id] = iterator  # type: ignore
+        elif isinstance(iterator, utils.StreamGenerator):
+            # A stream's generator called once, e.g. through the API
+            await iterator.aclose()
         elif iterator is not None:
-            # Only the queue continues a generator, and it always carries an
-            # event id, so nobody will come back for this run: its streams are
-            # completed here, or they hold an encoder for the session's lifetime
-            # with the tail of the only chunk it will ever get still inside.
+            # Nobody will come back for this run (see `RunStep`): its streams
+            # are completed here, or they hold an encoder for the session's
+            # lifetime with the tail of the only chunk it will ever get still
+            # inside.
             await app.get_blocks()._finish_run_streams(session_hash, iterator)
         if isinstance(output, Error):
             raise output
@@ -504,6 +577,7 @@ async def call_process_api(
         outputs=output.get("data"),
         started_at=started_at,
         fns=session_state.blocks_config.fns,
+        blocks=session_state.blocks_config.blocks,
         trigger_id=body.trigger_id,
         is_final=record_history and not output.get("is_generating"),
         batched=bool(body.batched and fn.batch),
@@ -526,6 +600,38 @@ def _is_automatic_run(
         original = fns[original.trigger_after]
     events = [event for block_id, event in original.targets if block_id == trigger_id]
     return bool(events) and all(event in ("tick", "load") for event in events)
+
+
+def _is_password(block: Any, value: Any) -> bool:
+    if block.get_block_name() != "textbox":
+        return False
+    # An update that makes the textbox a password carries the password too.
+    if (
+        isinstance(value, dict)
+        and value.get("__type__") == "update"
+        and value.get("type") == "password"
+    ):
+        return True
+    # The gateway holds a stand-in for the component, whose `type` is the
+    # component's name: the textbox's own type is in its config.
+    config = getattr(block, "app_config", None)
+    if config is not None:
+        return config.get("props", {}).get("type") == "password"
+    return getattr(block, "type", None) == "password"
+
+
+def _blank_passwords(
+    blocks: Sequence, session_blocks: dict[int, Block], values: Any
+) -> Any:
+    if not isinstance(values, list):
+        return values
+    # The session holds each component as updated by earlier runs and this one,
+    # so a textbox switched to password at runtime is caught too.
+    blocks = [session_blocks.get(block._id, block) for block in blocks]
+    return [
+        None if i < len(blocks) and _is_password(blocks[i], value) else value
+        for i, value in enumerate(values)
+    ]
 
 
 def _split_batched_run(
@@ -569,6 +675,7 @@ def record_run_history(
     outputs: Any,
     started_at: str,
     fns: dict[int, BlockFunction],
+    blocks: dict[int, Block],
     trigger_id: int | None,
     is_final: bool = True,
     batched: bool = False,
@@ -602,8 +709,8 @@ def record_run_history(
             history.schedule_record_run(
                 app,
                 request=run_request,
-                inputs=run_inputs,
-                outputs=run_outputs,
+                inputs=_blank_passwords(fn.inputs, blocks, run_inputs),
+                outputs=_blank_passwords(fn.outputs, blocks, run_outputs),
                 api_name=fn.api_name,
                 fn_index=fn._id,
                 started_at=started_at,
@@ -703,9 +810,7 @@ def get_api_call_path(request: fastapi.Request) -> str:
     if start_index >= 0:
         return request_path[start_index : len(request_path)]
 
-    raise ValueError(
-        f"Request url '{str(request.url)}' has an unknown api call pattern."
-    )
+    raise ValueError(f"Request url '{request.url!s}' has an unknown api call pattern.")
 
 
 def get_root_url(
@@ -854,12 +959,12 @@ class GradioMultiPartParser:
         headers: Headers,
         stream: AsyncGenerator[bytes, None],
         *,
-        max_files: Union[int, float] = 1000,
-        max_fields: Union[int, float] = 1000,
+        max_files: float = 1000,
+        max_fields: float = 1000,
         upload_dir: str | Path | None = None,
         upload_id: str | None = None,
         upload_progress: FileUploadProgress | None = None,
-        max_file_size: int | float,
+        max_file_size: float,
         max_header_size: int = max_header_size,
     ) -> None:
         self.headers = headers
@@ -1449,22 +1554,14 @@ def routes_safe_join(directory: DeveloperPath, path: UserProvidedPath) -> str:
     return str(fullpath)
 
 
-STATIC_TEMPLATE_LIB = cast(
-    DeveloperPath,
-    importlib.resources.files("gradio").joinpath("templates").as_posix(),  # type: ignore
-)
+# The built frontend is shipped by `gradio_components`. Without it these paths do
+# not exist, and the routes that serve the Gradio UI from them respond with 404.
+_FRONTEND_DIR = _components_package.frontend_dir()
+STATIC_TEMPLATE_LIB = cast(DeveloperPath, _FRONTEND_DIR.as_posix())
 STATIC_PATH_LIB = cast(
-    DeveloperPath,
-    importlib.resources.files("gradio")
-    .joinpath("templates/frontend/static")
-    .as_posix(),  # type: ignore
+    DeveloperPath, (_FRONTEND_DIR / "frontend" / "static").as_posix()
 )
-BUILD_PATH_LIB = cast(
-    DeveloperPath,
-    importlib.resources.files("gradio")
-    .joinpath("templates/frontend/assets")
-    .as_posix(),  # type: ignore
-)
+BUILD_PATH_LIB = cast(DeveloperPath, (_FRONTEND_DIR / "frontend" / "assets").as_posix())
 VERSION = get_package_version()
 XSS_SAFE_MIMETYPES = {
     "image/jpeg",

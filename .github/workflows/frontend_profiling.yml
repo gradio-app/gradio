@@ -14,7 +14,7 @@ jobs:
   benchmark:
     env:
       UV_EXCLUDE_NEWER: 7 days
-      PLAYWRIGHT_VERSION: 1.60.0
+      PLAYWRIGHT_VERSION: 1.65.1
       # Benchmark base and PR in the same rendering mode. SSR is the default when a
       # patched Node is installed, but the base release may predate that, and SSR
       # pages load every component's JS and CSS, so mixed modes show a size jump
@@ -119,6 +119,7 @@ jobs:
           . venv/bin/activate
           uv pip install -e client/python
           uv pip install -e ".[oauth,mcp]"
+          uv pip install -e components/python
           pnpm install --no-frozen-lockfile
           pnpm css && pnpm build
 

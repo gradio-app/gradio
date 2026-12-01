@@ -44,7 +44,12 @@ import {
 	parse_and_set_cookies
 } from "./helpers/init_helpers";
 import { check_and_wake_space, check_space_status } from "./helpers/spaces";
-import { initialize_zerogpu_handshake } from "./helpers/zerogpu";
+import {
+	get_zerogpu_headers,
+	initialize_zerogpu_handshake,
+	with_timeout,
+	ZEROGPU_HEADERS_TIMEOUT_MS
+} from "./helpers/zerogpu";
 import { initialize_console_forwarding_for_app } from "./helpers/console_forward";
 import { open_stream, readable_stream, close_stream } from "./utils/stream";
 import { clear_run_history, load_run_history } from "./utils/run_history";
@@ -90,11 +95,15 @@ export class Client {
 	pending_diff_streams: Record<string, any[][]> = {};
 	event_callbacks: Record<string, (data?: unknown) => Promise<void>> = {};
 	unclosed_events: Set<string> = new Set();
+	// Acknowledged events, whose late messages (e.g. a stopped stream's completion) are dropped
+	acknowledged_events: Set<string> = new Set();
 	events_to_resume: Set<string> = new Set();
 	stream_reconnect_attempts = 0;
 	stream_reconnect_timer: ReturnType<typeof setTimeout> | null = null;
 	heartbeat_event: EventSource | null = null;
 	heartbeat_controller: AbortController | null = null;
+	heartbeat_attempts = 0;
+	heartbeat_retry_timer: ReturnType<typeof setTimeout> | null = null;
 	// Outside a browser (e.g. Node, or SSR) a client is often connected only to
 	// read its config, so the heartbeat waits for the first submit.
 	heartbeat_wanted =
@@ -159,7 +168,11 @@ export class Client {
 		return fetch(input, { ...init, headers });
 	}
 
-	stream(url: URL, abort_controller?: AbortController): EventSource {
+	stream(
+		url: URL,
+		abort_controller?: AbortController,
+		on_close?: (error?: unknown) => void
+	): EventSource {
 		const headers = new Headers();
 		if (this && this.cookies) {
 			headers.append("Cookie", this.cookies);
@@ -175,18 +188,28 @@ export class Client {
 			headers.append("Authorization", `Bearer ${this.options.token}`);
 		}
 
+		// A stream with its own controller (the heartbeat) is not the client's
+		// main stream, so it leaves abort_controller and stream_instance alone.
+		const own_controller = !!abort_controller;
 		if (!abort_controller) {
 			abort_controller = new AbortController();
 			this.abort_controller = abort_controller;
 		}
 
-		this.stream_instance = readable_stream(url.toString(), {
-			credentials: this.options.credentials ?? "same-origin",
-			headers: headers,
-			signal: abort_controller.signal
-		});
+		const instance = readable_stream(
+			url.toString(),
+			{
+				credentials: this.options.credentials ?? "same-origin",
+				headers: headers,
+				signal: abort_controller.signal
+			},
+			on_close
+		);
+		if (!own_controller) {
+			this.stream_instance = instance;
+		}
 
-		return this.stream_instance;
+		return instance;
 	}
 
 	view_api: () => Promise<ApiInfo<JsApiData>>;
@@ -209,14 +232,17 @@ export class Client {
 	post_data: (
 		url: string,
 		body: unknown,
-		additional_headers?: any
+		additional_headers?: any,
+		keepalive?: boolean,
+		signal?: AbortSignal
 	) => Promise<unknown[]>;
 	submit: (
 		endpoint: string | number,
 		data: unknown[] | Record<string, unknown> | undefined,
 		event_data?: unknown,
 		trigger_id?: number | null,
-		all_events?: boolean
+		all_events?: boolean,
+		additional_headers?: Record<string, string>
 	) => SubmitIterable<GradioEvent>;
 	resume_jobs: (jobs?: ResumableJob[]) => SubmitIterable<GradioEvent>[];
 	predict: <T = unknown>(
@@ -437,7 +463,12 @@ export class Client {
 
 	open_heartbeat(): void {
 		this.heartbeat_wanted = true;
-		if (!this.config?.connect_heartbeat || this.heartbeat_event) {
+		if (
+			!this.config?.connect_heartbeat ||
+			this.heartbeat_event ||
+			this.heartbeat_retry_timer ||
+			this.closed
+		) {
 			return;
 		}
 		const heartbeat_url = new URL(
@@ -450,11 +481,54 @@ export class Client {
 
 		// Its own controller, so that close() still reaches it after other
 		// streams have been opened. The response is not parsed. Ref: https://github.com/gradio-app/gradio/pull/7974#discussion_r1557717540
-		this.heartbeat_controller = new AbortController();
-		this.heartbeat_event = this.stream(
-			heartbeat_url,
-			this.heartbeat_controller
+		const controller = new AbortController();
+		const opened_at = Date.now();
+		this.heartbeat_controller = controller;
+		this.heartbeat_event = this.stream(heartbeat_url, controller, (error) =>
+			this.heartbeat_closed(controller, opened_at, error)
 		);
+	}
+
+	// Backoff as in the Python client's heartbeat (#13928), but the first
+	// retries stay under the server's 5 s grace period, after which it unloads.
+	heartbeat_closed(
+		controller: AbortController,
+		opened_at: number,
+		error: unknown
+	): void {
+		if (
+			this.closed ||
+			controller.signal.aborted ||
+			controller !== this.heartbeat_controller
+		) {
+			return;
+		}
+		// A 4xx (e.g. an app without the heartbeat route) won't change on retry.
+		if (
+			error instanceof Response &&
+			error.status >= 400 &&
+			error.status < 500 &&
+			error.status !== 429
+		) {
+			return;
+		}
+		this.heartbeat_event = null;
+		this.heartbeat_controller = null;
+		// Back off on streams that end right away (e.g. cut by a proxy).
+		if (Date.now() - opened_at >= 5_000) {
+			this.heartbeat_attempts = 0;
+		}
+		const delay = Math.min(
+			1000 * 2 ** Math.max(0, this.heartbeat_attempts - 2),
+			60_000
+		);
+		this.heartbeat_attempts += 1;
+		this.heartbeat_retry_timer = setTimeout(() => {
+			this.heartbeat_retry_timer = null;
+			this.open_heartbeat();
+		}, delay);
+		// In Node, let a script that never calls close() exit while it waits.
+		(this.heartbeat_retry_timer as { unref?: () => void }).unref?.();
 	}
 
 	static async connect(
@@ -539,6 +613,10 @@ export class Client {
 		close_stream(this.stream_status, this.abort_controller);
 		this.own_stream_controllers.forEach((controller) => controller.abort());
 		this.own_stream_controllers.clear();
+		if (this.heartbeat_retry_timer) {
+			clearTimeout(this.heartbeat_retry_timer);
+			this.heartbeat_retry_timer = null;
+		}
 		this.heartbeat_controller?.abort();
 		this.heartbeat_controller = null;
 		this.heartbeat_event = null;
@@ -771,6 +849,58 @@ export class Client {
 		} catch (e) {
 			console.warn(e);
 		}
+	}
+
+	/**
+	 * Sends a WebRTC stream's SDP offer or a trickled ICE candidate (`type: "ice-candidate"`).
+	 * Resolves with the server's answer, or undefined if the request failed.
+	 * @internal Used by `submit()` for endpoints with `transport="webrtc"`.
+	 */
+	public async webrtc_offer(
+		body: Record<string, unknown>
+	): Promise<Record<string, any> | undefined> {
+		// The offer starts the handler, so it carries the visitor's ZeroGPU
+		// headers, but goes out without them if the embedding page is slow.
+		const headers =
+			body.type === "offer"
+				? ((await with_timeout(
+						get_zerogpu_headers(),
+						ZEROGPU_HEADERS_TIMEOUT_MS,
+						null
+					)) ?? {})
+				: {};
+		return this.post_webrtc("offer", body, headers);
+	}
+
+	/**
+	 * ICE server configuration for a WebRTC stream whose queue turn has come;
+	 * `{ error }` if it was not admitted, undefined if the request failed.
+	 * @internal Used by `submit()` for endpoints with `transport="webrtc"`.
+	 */
+	public async webrtc_rtc_configuration(
+		webrtc_id: string
+	): Promise<Record<string, any> | undefined> {
+		return this.post_webrtc("rtc_configuration", { webrtc_id }, {});
+	}
+
+	private async post_webrtc(
+		route: "offer" | "rtc_configuration",
+		body: Record<string, unknown>,
+		extra_headers: Record<string, string>
+	): Promise<Record<string, any> | undefined> {
+		if (!this.config) {
+			throw new Error(CONFIG_ERROR_MSG);
+		}
+		const [output, status] = await this.post_data(
+			`${this.config.root}${this.api_prefix}/webrtc/${route}`,
+			{ ...body, session_hash: this.session_hash },
+			extra_headers
+		);
+		if (status !== 200) {
+			console.warn(`Could not reach the WebRTC ${route} route`, output);
+			return undefined;
+		}
+		return output as Record<string, any>;
 	}
 
 	public set_cookies(raw_cookies: string): void {

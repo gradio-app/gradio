@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import asynccontextmanager, closing, contextmanager
+from contextlib import ExitStack, asynccontextmanager, closing, contextmanager
 from pathlib import Path, PurePosixPath
 from threading import Event, Thread
 from types import SimpleNamespace
@@ -1065,6 +1065,55 @@ class TestRoutes:
         with TestClient(app) as client:
             assert client.get("/ps").is_success
             assert client.get("/py").is_success
+
+    @pytest.mark.parametrize("use_blocked_paths", [True, False])
+    def test_mount_gradio_app_rejects_non_uploaded_file_inputs(
+        self, tmp_path_factory, use_blocked_paths
+    ):
+        # Not tmp_path: the autouse gradio_temp_dir fixture makes tmp_path the
+        # upload folder, which would make this file look like a user upload.
+        secret = tmp_path_factory.mktemp("outside_upload_dir") / "secret.txt"
+        secret.write_text("TOP SECRET")
+
+        with gr.Blocks() as demo:
+            f = gr.File()
+            out = gr.Textbox()
+            f.change(
+                lambda x: Path(x).read_text() if x else "",
+                f,
+                out,
+                api_name="predict",
+            )
+
+        app = gr.mount_gradio_app(
+            FastAPI(),
+            demo,
+            path="/m",
+            blocked_paths=[str(secret)] if use_blocked_paths else None,
+        )
+        with TestClient(app) as client:
+            response = client.post(
+                "/m/gradio_api/run/predict",
+                json={
+                    "data": [
+                        {"path": str(secret), "meta": {"_type": "gradio.FileData"}}
+                    ]
+                },
+            )
+        assert "TOP SECRET" not in response.text
+        assert response.status_code != 200
+
+    def test_mount_gradio_app_reads_paths_from_env(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("GRADIO_BLOCKED_PATHS", f"{tmp_path / 'a'}, {tmp_path}")
+        monkeypatch.setenv("GRADIO_ALLOWED_PATHS", str(tmp_path / "b"))
+        demo = gr.Interface(lambda s: s, "textbox", "textbox")
+        gr.mount_gradio_app(FastAPI(), demo, path="/m")
+        assert demo.blocked_paths == [str(tmp_path / "a"), str(tmp_path)]
+        assert demo.allowed_paths == [str(tmp_path / "b")]
+        assert demo.has_launched
+
+        gr.mount_gradio_app(FastAPI(), demo, path="/m", blocked_paths=["/x"])
+        assert demo.blocked_paths == ["/x"]
 
     def test_mount_gradio_app_monitoring_summary(self):
         app = FastAPI()
@@ -2138,6 +2187,45 @@ def test_a_reloaded_page_keeps_its_session_but_a_closed_one_does_not():
             pass
         wait_for_unloads(2)
         assert closed("closed")
+    finally:
+        demo.close()
+
+
+def test_a_page_whose_heartbeat_drops_twice_keeps_its_session(monkeypatch):
+    # The grace period is min(5 s, resume TTL), read when the server starts.
+    monkeypatch.setenv("GRADIO_QUEUE_SESSION_RESUME_TTL", "4")
+    unloads = []
+
+    with gr.Blocks() as demo:
+        demo.unload(lambda: unloads.append(True))
+
+    _, local_url, _ = demo.launch(prevent_thread_lock=True)
+    url = f"{local_url.rstrip('/')}{API_PREFIX}/heartbeat/flaky"
+
+    @contextmanager
+    def heartbeat():
+        with httpx2.stream("GET", url, timeout=10) as response:
+            lines = response.iter_lines()
+            next(lines)
+            yield
+
+    try:
+        demo.server_app.state_holder["flaky"]
+        # The server may see the old connection go only after the page has
+        # reconnected (e.g. after a network switch).
+        old, new = ExitStack(), ExitStack()
+        old.enter_context(heartbeat())
+        new.enter_context(heartbeat())
+        old.close()
+        # Gone again from 2 s to 5 s: the first drop's grace period ends (4 s)
+        # inside this gap, the second drop's (6 s) after the page came back.
+        time.sleep(2)
+        new.close()
+        time.sleep(3)
+        with heartbeat():
+            time.sleep(2.5)
+            assert unloads == []
+            assert not demo.server_app.state_holder.session_data["flaky"].is_closed
     finally:
         demo.close()
 

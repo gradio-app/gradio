@@ -20,7 +20,7 @@ import time
 import traceback
 import warnings
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -35,7 +35,6 @@ from urllib.parse import urlencode
 import anyio
 import fastapi
 import httpx2
-import markupsafe
 import orjson
 from fastapi import (
     APIRouter,
@@ -54,14 +53,12 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from fastapi.security import OAuth2PasswordRequestForm
-from fastapi.templating import Jinja2Templates
 from gradio_client import utils as client_utils
+from gradio_client.api_info import condense_info
 from gradio_client.documentation import document
-from gradio_client.snippet import generate_code_snippets
+from gradio_client.snippet import generate_cli_snippet, generate_code_snippets
 from gradio_client.utils import ServerMessage
-from hf_gradio.cli import _condense_info, generate_cli_snippet
 from huggingface_hub import HfApi
-from jinja2.exceptions import TemplateNotFound
 from python_multipart.multipart import parse_options_header
 from starlette.background import BackgroundTask
 from starlette.datastructures import UploadFile as StarletteUploadFile
@@ -70,8 +67,10 @@ from starlette.responses import RedirectResponse
 
 import gradio
 from gradio import (
+    _components_package,
     caching,
     history,
+    page_template,
     route_utils,
     themes,
     utils,
@@ -311,8 +310,9 @@ class OwnEventStreamResponse(StreamingResponse):
             await queue.mark_session_detached(self.session_hash)
 
 
-def toorjson(value):
-    return markupsafe.Markup(
+def toorjson(value) -> str:
+    """Serializes a value to JSON that is safe to place inside a `<script>`."""
+    return (
         ORJSONResponse._render_str(value)
         .replace("<", "\\u003c")
         .replace(">", "\\u003e")
@@ -321,8 +321,44 @@ def toorjson(value):
     )
 
 
-templates = Jinja2Templates(directory=STATIC_TEMPLATE_LIB)
-templates.env.filters["toorjson"] = toorjson
+NO_FRONTEND_PAGE = """<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Gradio</title></head>
+<body>
+<p>This Gradio server is running, and it has no page at this address.</p>
+<p>The Gradio user interface is in a separate package. To use it, install
+<code>gradio[components]</code>.</p>
+</body>
+</html>
+"""
+
+
+def render_page(
+    template: str, config: Mapping[str, Any], gradio_api_info: Any, base_url: str = "./"
+) -> str:
+    """Fills in one of the frontend's HTML pages for an app."""
+    body_css = config.get("body_css") or {}
+    return page_template.render(
+        Path(STATIC_TEMPLATE_LIB) / template,
+        text={
+            "base_url": base_url,
+            "body_background_fill": body_css.get("body_background_fill", "white"),
+            "body_text_color": body_css.get("body_text_color", "#1f2937"),
+            "body_background_fill_dark": body_css.get(
+                "body_background_fill_dark", "#0b0f19"
+            ),
+            "body_text_color_dark": body_css.get("body_text_color_dark", "#f3f4f6"),
+            "thumbnail": config.get("thumbnail") or "",
+            "title": config.get("title") or "",
+            "simple_description": config.get("simple_description") or "",
+        },
+        raw={
+            "config_json": toorjson(config),
+            "gradio_api_info_json": toorjson(gradio_api_info),
+            "root_json": toorjson(config.get("root", "")),
+        },
+    )
+
 
 # Shared transport keeps the connection pool warm without sharing an
 # `httpx2.AsyncClient` (and therefore a cookie jar) across `/proxy=` requests.
@@ -380,6 +416,9 @@ class App(FastAPI):
         # Open heartbeat connections per session, so that a page that
         # reconnects (e.g. after a refresh) keeps its session.
         self.heartbeat_sessions: Counter[str] = Counter()
+        # Heartbeat disconnects per session so far, so that only the latest
+        # one decides whether the session closes.
+        self.heartbeat_disconnects: Counter[str] = Counter()
         # Sessions whose `unload` events have run, so that the heartbeat and the
         # queue, which can both end a session, run them only once
         self.unloaded_sessions: utils.LRUCache[str, bool] = utils.LRUCache(10000)
@@ -920,21 +959,21 @@ class App(FastAPI):
                     page=page,
                     route_path=(f"{API_PREFIX}/runs" if is_run_history else f"/{page}"),
                 )
-                resp = templates.TemplateResponse(
-                    request=request,
-                    name=template,
-                    context={
-                        "base_url": (
-                            "../../" if request.url.path.endswith("/") else "../"
-                        )
+                return HTMLResponse(
+                    render_page(
+                        template,
+                        config,
+                        gradio_api_info,
+                        base_url=("../../" if request.url.path.endswith("/") else "../")
                         if is_run_history
                         else "./",
-                        "config": config,
-                        "gradio_api_info": gradio_api_info,
-                    },
+                    )
                 )
-                return resp
-            except TemplateNotFound as err:
+            except FileNotFoundError as err:
+                if not _components_package.is_installed():
+                    # The Gradio UI is shipped by `gradio_components`. A `gr.Server`
+                    # app without it serves its own routes and the API only.
+                    return HTMLResponse(NO_FRONTEND_PAGE)
                 if blocks.share:
                     raise ValueError(
                         "Did you install Gradio from source files? Share mode only "
@@ -1175,7 +1214,7 @@ class App(FastAPI):
             info = get_api_info(
                 request, page=None, route_path=f"{API_PREFIX}/openapi.json"
             )
-            info_simple = _condense_info(info, url_only=True)
+            info_simple = condense_info(info, url_only=True)
             schema = {
                 "openapi": "3.0.2",
                 "info": {
@@ -1552,28 +1591,46 @@ class App(FastAPI):
         @router.post("/stream/{event_id}")
         async def _(event_id: str, body: PredictBody, request: fastapi.Request):
             event = app.get_blocks()._queue.event_ids_to_events.get(event_id)
-            if event is None or not event.streaming:
+            # A lease (a WebRTC stream) gets its media over its peer connection
+            if event is None or not event.streaming or event.fn.lease:
                 return Response(status_code=404)
             new_body = PredictBodyInternal(**body.model_dump(), request=request)  # type: ignore
             new_body.session_hash = event.session_hash
-            new_body.event_id = None
             # A streaming event's later chunks carry only their data: the
             # browser-held gr.State values verified when the event joined (and
             # updated by each chunk since) carry on from one chunk to the next.
             if event.data is not None:
                 new_body.client_state = event.data.client_state
+            # gr.Info and progress from a chunk belong to this event, unless batched
+            new_body.event_id = None if event.fn.batch else event_id
             event.data = new_body
             event.signal.set()
             return {"msg": "success"}
 
         @router.post("/stream/{event_id}/close")
         async def _(event_id: str):
-            event = app.get_blocks()._queue.event_ids_to_events.get(event_id)
+            queue = app.get_blocks()._queue
+            event = queue.event_ids_to_events.get(event_id)
             if event is None or not event.streaming:
                 return Response(status_code=404)
+            close_stream = event.fn.close_stream
+            if close_stream is not None:
+                closed = close_stream(event_id)
+                if inspect.isawaitable(closed):
+                    closed = await closed
+                if closed:
+                    return {"msg": "success"}
             event.run_time = math.inf
             event.closed = True
             event.signal.set()
+            # A stream still in line leaves it; a started one ends via `closed`
+            if await queue.remove_from_queue(event_id):
+                queue.send_message(
+                    event,
+                    ProcessCompletedMessage(
+                        output={}, success=True, stream_ended=bool(event.fn.lease)
+                    ),
+                )
             return {"msg": "success"}
 
         @router.get("/stream/{session_hash}/{run}/{component_id}/playlist.m3u8")
@@ -1698,7 +1755,7 @@ class App(FastAPI):
             """
             heartbeat_rate = utils.get_heartbeat_rate()
 
-            async def close_session():
+            async def close_session(disconnects: int):
                 queue = app.get_blocks()._queue
                 # Give the page time to reconnect, unless the server is stopping.
                 with contextlib.suppress(asyncio.TimeoutError):
@@ -1706,10 +1763,16 @@ class App(FastAPI):
                         app.stop_event.wait(), queue.close_grace_period
                     )
                 # Keep the session if its page reconnected (e.g. after a
-                # refresh), or if an earlier disconnect already closed it.
-                if app.heartbeat_sessions.get(session_hash) != 0:
+                # refresh), or if an earlier disconnect already closed it. A
+                # page that came back and dropped again is left to the check of
+                # its later disconnect.
+                if (
+                    app.heartbeat_sessions.get(session_hash) != 0
+                    or app.heartbeat_disconnects.get(session_hash) != disconnects
+                ):
                     return
                 del app.heartbeat_sessions[session_hash]
+                del app.heartbeat_disconnects[session_hash]
                 # The queue closes sessions that still have jobs running, and
                 # runs their `unload` events then.
                 if queue.pending_event_ids_session.get(session_hash):
@@ -1755,6 +1818,7 @@ class App(FastAPI):
                         gr_request=req,
                         fn=app.get_blocks().fns[fn_index],
                         root_path=root_path,
+                        run=route_utils.RunStep.alone(),
                     )
 
             async def iterator():
@@ -1775,11 +1839,14 @@ class App(FastAPI):
                             raise asyncio.CancelledError()
                     except asyncio.CancelledError:
                         app.heartbeat_sessions[session_hash] -= 1
+                        app.heartbeat_disconnects[session_hash] += 1
                         if not stop_stream_task.done():
                             stop_stream_task.cancel()
                         # The task running this loop has been cancelled
                         # so we close the session in the background
-                        background_tasks.add_task(close_session)
+                        background_tasks.add_task(
+                            close_session, app.heartbeat_disconnects[session_hash]
+                        )
                         return
 
             return StreamingResponse(iterator(), media_type="text/event-stream")
@@ -1828,6 +1895,7 @@ class App(FastAPI):
                     gr_request=gr_request,
                     fn=fn,
                     root_path=root_path,
+                    run=route_utils.RunStep.alone(),
                 )
             except BaseException as error:
                 content = utils.error_payload(error, app.get_blocks().show_error)
@@ -2058,7 +2126,8 @@ class App(FastAPI):
         @router.post("/cancel")
         async def cancel_event(body: CancelBody):
             blocks = app.get_blocks()
-            found = body.event_id in blocks._queue.event_ids_to_events
+            event = blocks._queue.event_ids_to_events.get(body.event_id)
+            found = event is not None
             cancelled = await utils.cancel_event_tasks({body.event_id})
             found = found or body.event_id in cancelled
             # Need to complete the job so that the client disconnects
@@ -2071,7 +2140,12 @@ class App(FastAPI):
             )
             await blocks._queue.remove_from_queue(body.event_id)
             message = ProcessCompletedMessage(
-                output={}, success=True, event_id=body.event_id
+                output={},
+                success=True,
+                event_id=body.event_id,
+                # A cancelled WebRTC stream ended for good: false would tell
+                # its client that it handed its turn over (and to join again)
+                stream_ended=bool(event is not None and event.fn.lease),
             )
             own_messages = blocks._queue.pending_messages_per_event.get(body.event_id)
             if own_messages is not None:
@@ -2387,6 +2461,71 @@ class App(FastAPI):
                 fn, *processed_input, limiter=app.get_blocks().limiter
             )
 
+        async def webrtc_signal(
+            request: fastapi.Request, username: str | None, name: str
+        ) -> Any:
+            # Runs like a server function, so tasks started from the offer
+            # inherit the visitor's request (gr.Request, ZeroGPU headers)
+            try:
+                body = await request.json()
+            except ValueError:
+                body = None
+            if not isinstance(body, dict):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid JSON body.",
+                )
+            if not isinstance(body.get("webrtc_id", ""), str | None):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="webrtc_id must be a string.",
+                )
+            # Without a stream handler, answer at once and do not import aiortc
+            # (nor numpy, which gradio.webrtc.utils needs)
+            connection = sys.modules.get("gradio.webrtc.connection")
+            if connection is not None:
+                from gradio.webrtc.utils import has_streams
+
+                if not has_streams(app.get_blocks()):
+                    connection = None
+            if connection is None:
+                if name == "offer":
+                    return {"status": "failed", "meta": {"error": "no_stream_handler"}}
+                return {"error": "No stream handler is attached to this app."}
+            session_hash = body.get("session_hash")
+            gr_request = Request(request, username, session_hash=session_hash)
+            fn = (
+                connection.handle_signal
+                if name == "offer"
+                else connection.get_rtc_configuration
+            )
+            fn = utils.get_function_with_locals(
+                fn,
+                app.get_blocks(),
+                event_id=None,
+                in_event_listener=False,
+                request=gr_request,
+                # Never creates a session's state: an admitted one has it
+                state=app.state_holder[session_hash]
+                if isinstance(session_hash, str) and session_hash in app.state_holder
+                else None,
+            )
+            return await fn(body, gr_request)
+
+        @router.post("/webrtc/offer", dependencies=[Depends(login_check)])
+        async def webrtc_offer(
+            request: fastapi.Request,
+            username: str = Depends(get_current_user),
+        ):
+            return await webrtc_signal(request, username, "offer")
+
+        @router.post("/webrtc/rtc_configuration", dependencies=[Depends(login_check)])
+        async def webrtc_rtc_configuration(
+            request: fastapi.Request,
+            username: str = Depends(get_current_user),
+        ):
+            return await webrtc_signal(request, username, "rtc_configuration")
+
         @router.get(
             "/queue/status",
             dependencies=[Depends(login_check)],
@@ -2525,7 +2664,12 @@ class App(FastAPI):
             if size is None:
                 return FileResponse(favicon_path)
 
-            import PIL.Image
+            try:
+                import PIL.Image
+            except ImportError:
+                # Pillow comes with `gradio[components]`. Without it the icon is
+                # served at its own size, which browsers scale themselves.
+                return FileResponse(favicon_path)
 
             img = PIL.Image.open(favicon_path)
             img = img.resize((size, size))
@@ -2619,6 +2763,16 @@ class App(FastAPI):
                 )
             if compare_passwords_securely(key, app.analytics_key):
                 analytics_url = f"/monitoring/{app.analytics_key}/dashboard"
+                if not _components_package.is_installed():
+                    # the dashboard is itself a Blocks app
+                    raise HTTPException(
+                        status_code=501,
+                        detail=str(
+                            _components_package.not_installed_error(
+                                "the monitoring dashboard"
+                            )
+                        ),
+                    )
                 if not app.monitoring_enabled:
                     from gradio.monitoring_dashboard import data
                     from gradio.monitoring_dashboard import demo as dashboard
@@ -2810,7 +2964,7 @@ def mount_gradio_app(
     theme: Theme | str | None = None,
     css: str | None = None,
     css_paths: str | Path | Sequence[str | Path] | None = None,
-    js: str | Literal[True] | None = None,
+    js: str | None = None,
     head: str | None = None,
     head_paths: str | Path | Sequence[str | Path] | None = None,
 ) -> fastapi.FastAPI:
@@ -2901,9 +3055,27 @@ def mount_gradio_app(
         blocks.auth = auth
     blocks.auth_message = auth_message
     blocks.favicon_path = favicon_path
-    blocks.allowed_paths = allowed_paths or []
-    blocks.blocked_paths = blocked_paths or []
+    # Match launch(): fall back to the GRADIO_ALLOWED_PATHS / GRADIO_BLOCKED_PATHS
+    # env vars so a blocklist set in the environment is not silently dropped.
+    if allowed_paths:
+        blocks.allowed_paths = allowed_paths
+    else:
+        allowed_paths_env = os.environ.get("GRADIO_ALLOWED_PATHS", "")
+        blocks.allowed_paths = [
+            item.strip() for item in allowed_paths_env.split(",") if item.strip()
+        ]
+    if blocked_paths:
+        blocks.blocked_paths = blocked_paths
+    else:
+        blocked_paths_env = os.environ.get("GRADIO_BLOCKED_PATHS", "")
+        blocks.blocked_paths = [
+            item.strip() for item in blocked_paths_env.split(",") if item.strip()
+        ]
     blocks.show_error = show_error
+    # processing_utils._check_allowed() skips every file-path check until
+    # has_launched is True. launch() sets it, so a mounted app must too, or
+    # any local file can be passed as a file input and read back.
+    blocks.has_launched = True
 
     if not isinstance(blocks.allowed_paths, list):
         raise ValueError("`allowed_paths` must be a list of directories.")
@@ -2936,7 +3108,6 @@ def mount_gradio_app(
     blocks.css_paths = css_paths or []
     blocks._set_html_css_theme_variables()
 
-    blocks.transpile_to_js()
     gradio_app = App.create_app(
         blocks,
         app_kwargs=app_kwargs,
