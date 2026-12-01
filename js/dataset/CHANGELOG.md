@@ -4,6 +4,13 @@
 
 ### Dependency updates
 
+- @gradio/client@2.9.0
+- @gradio/upload@0.19.2
+
+## 0.8.1
+
+### Dependency updates
+
 - @gradio/client@2.8.0
 
 ## 0.8.1
