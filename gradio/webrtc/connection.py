@@ -626,10 +626,22 @@ class Stream:
     async def shut_down(self) -> None:
         """Waits, at most `SHUTDOWN_WAIT`, for what the stream's end started:
         a gr.Info in a generator's `finally` or in `shutdown()` reaches the
-        page only while the event has not completed yet."""
+        page only while the event has not completed yet. Closing a generator
+        also waits for the step it is running."""
         pending = [task for task in self._shutdowns if not task.done()]
-        if pending:
-            await asyncio.wait(pending, timeout=SHUTDOWN_WAIT)
+        self._shutdowns.clear()
+        if not pending:
+            return
+        _, still_running = await asyncio.wait(pending, timeout=SHUTDOWN_WAIT)
+        if still_running:
+            # Waited for once: the next stream, which would wait for them
+            # too (see `_wait_for_shutdowns`), does not
+            self.manager.shutdowns.difference_update(still_running)
+            logger.warning(
+                "A stream's generator or handler is still shutting down after "
+                "%s s; its event completes anyway",
+                SHUTDOWN_WAIT,
+            )
 
     def _in_handler_context(self, coroutine: Any) -> Any:
         """`coroutine`, run where the handler runs: a close from the page's

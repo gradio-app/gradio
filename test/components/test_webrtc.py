@@ -3260,6 +3260,11 @@ class TestStreamsWithProcesses:
     test_closing_the_stream_delivers_the_pending_output = (
         TestStreams.test_closing_the_stream_delivers_the_pending_output
     )
+    # The gr.Info of a generator's finally reaches the page through the gateway
+    toast = staticmethod(TestStreams.toast)
+    test_gr_info_when_a_stop_closes_a_receive_video_generator = (
+        TestStreams.test_gr_info_when_a_stop_closes_a_receive_video_generator
+    )
     test_closing_a_stream_whose_handler_just_failed_fails_it = (
         TestStreams.test_closing_a_stream_whose_handler_just_failed_fails_it
     )
@@ -5493,6 +5498,24 @@ class TestCleanUp:
         await manager._wait_for_shutdowns()
         assert time.monotonic() - started >= 0.2
         started = time.monotonic()
+        await manager._wait_for_shutdowns()
+        assert time.monotonic() - started < 0.1
+        for task in manager.tasks:
+            task.cancel()
+
+    @pytest.mark.asyncio
+    async def test_an_ended_stream_waits_for_its_shutdown_once(self, monkeypatch):
+        monkeypatch.setattr(webrtc_connection, "SHUTDOWN_WAIT", 0.2)
+        manager = rtc_manager()
+        attach(manager, "one")
+        stream = stream_of(manager, "one")
+        stream._shutdowns.add(manager._add_shutdown(asyncio.Event().wait()))
+        started = time.monotonic()
+        await stream.shut_down()
+        assert time.monotonic() - started >= 0.2
+        # Neither the stream's next step nor the next stream waits again
+        started = time.monotonic()
+        await stream.shut_down()
         await manager._wait_for_shutdowns()
         assert time.monotonic() - started < 0.1
         for task in manager.tasks:
