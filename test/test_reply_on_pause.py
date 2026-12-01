@@ -186,6 +186,31 @@ def test_after_a_pause_speech_interrupts_a_capped_reply_again():
     assert closed == [1]
 
 
+def test_a_cap_that_falls_in_a_pause_does_not_make_the_next_speech_a_continuation():
+    closed = []
+
+    def reply(audio, name):
+        try:
+            for i in range(300):
+                yield f"1:{i}"
+                time.sleep(0.01)
+        finally:
+            closed.append(1)
+
+    handler = start(reply, max_speech_seconds=1.0)
+    handler._clear_queue = lambda: None
+    say(handler, 0.7)
+    # The cap counts the recording, so it falls 0.3 s into this pause, which
+    # still lasts the full pause_seconds
+    say(handler, 0.7, loud=False)
+    assert outputs(handler, 1) == ["1:0"]
+    say(handler, 0.5)  # speaks again after the pause: interrupts
+    deadline = time.monotonic() + 1.0
+    while not closed and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert closed == [1]
+
+
 def test_a_subclass_serves_each_stream():
     # Each stream gets a copy(), which must keep the subclass's overrides:
     # here, the pause comes from the stream's other input

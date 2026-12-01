@@ -267,14 +267,20 @@ class ReplyOnPause(StreamHandler):
             self.max_speech_seconds is not None
             and sum(len(a) for a in self._utterance) / rate >= self.max_speech_seconds
         )
-        if self._silence >= self.pause_seconds or capped:
+        paused = self._silence >= self.pause_seconds
+        if paused or capped:
             utterance = np.concatenate(self._utterance)
+            silence = self._silence
             if self._continuation and self.can_interrupt:
                 # Its reply replaces the one to the part before the cap
                 self._interrupt()
             self._continuation = False
-            self._after_cap = capped and self.can_interrupt
+            # The cap counts the recording, silence included, so it can fall
+            # in a pause; the silence so far then counts toward that pause
+            self._after_cap = capped and not paused and self.can_interrupt
             self._listen()
+            if self._after_cap:
+                self._silence = silence
             self._start_reply((rate, utterance))
             return True
         return False
