@@ -413,6 +413,64 @@ describe("submit iterator", () => {
 		await iterator.return();
 	});
 
+	test("a link slower than the first wait keeps the longer wait once a frame arrives", async () => {
+		const app = await Client.connect("hmb/hello_world");
+		app.stream_status.open = true;
+		const dependency = app.config!.dependencies[0];
+		const input = app.config!.components.find(
+			(c) => c.id === dependency.inputs[0]
+		)!;
+		input.type = "image";
+		input.props.streaming = true;
+		dependency.connection = "stream";
+		dependency.targets = [[input.id, "stream"]];
+		const sent: string[] = [];
+		const answer: Record<string, () => void> = {};
+		server.use(
+			http.post(`${direct_space_url}/queue/join`, () =>
+				HttpResponse.json({ event_id: "frames" })
+			),
+			http.post(`${direct_space_url}/stream/frames`, async ({ request }) => {
+				const { data } = (await request.json()) as { data: string[] };
+				sent.push(data[0]);
+				await new Promise<void>((r) => (answer[data[0]] = r));
+				return HttpResponse.json({ msg: "success" });
+			})
+		);
+		const real_timeout = globalThis.setTimeout;
+		const settle = (): Promise<void> =>
+			new Promise((r) => real_timeout(r, 100));
+
+		const iterator = app.submit("/predict", ["hi"]);
+		await iterator.wait_for_id();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		try {
+			iterator.send_chunk({ data: ["f1"] });
+			iterator.send_chunk({ data: ["f2"] });
+			await settle();
+			// Each frame takes 7 s on this link: f1 is given up on at 5 s
+			await vi.advanceTimersByTimeAsync(FRAME_POST_TIMEOUT_MS);
+			await settle();
+			expect(sent).toEqual(["f1", "f2"]);
+			await vi.advanceTimersByTimeAsync(7000);
+			answer.f2();
+			await settle();
+			// f2 took 7 s: the next frames get twice that, not 5 s again
+			iterator.send_chunk({ data: ["f3"] });
+			await settle();
+			iterator.send_chunk({ data: ["f4"] });
+			await vi.advanceTimersByTimeAsync(10000);
+			await settle();
+			expect(sent).toEqual(["f1", "f2", "f3"]);
+			await vi.advanceTimersByTimeAsync(4000);
+			await settle();
+			expect(sent).toEqual(["f1", "f2", "f3", "f4"]);
+		} finally {
+			vi.useRealTimers();
+		}
+		await iterator.return();
+	});
+
 	test("a join refused with 429 reports the rate limit and ends the stream", async () => {
 		const app = await Client.connect("hmb/hello_world", {
 			events: ["data", "status"]

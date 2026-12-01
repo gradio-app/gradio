@@ -1214,18 +1214,19 @@ export function submit(
 		}
 
 		let rate_limited = false;
-		// The event id is only known once queue/join has responded. With
-		// timeout_ms, a POST still going after that long is aborted; the
-		// promise then resolves to true.
+		// The event id is only known once queue/join has responded. Resolves to
+		// how long the POST took in ms, or null when, with timeout_ms, it was
+		// still going after that long and was aborted.
 		const post_to_event = (
 			suffix: string,
 			body: unknown,
 			keepalive = false,
 			timeout_ms?: number
-		): Promise<boolean> =>
+		): Promise<number | null> =>
 			job.then(
 				async () => {
-					if (!event_id_final || (!suffix && rate_limited)) return false;
+					if (!event_id_final || (!suffix && rate_limited)) return 0;
+					const started = Date.now();
 					const controller = timeout_ms ? new AbortController() : null;
 					const timer = controller
 						? setTimeout(() => controller.abort(), timeout_ms)
@@ -1238,10 +1239,11 @@ export function submit(
 						controller?.signal
 					);
 					if (timer !== null) clearTimeout(timer);
-					if (controller?.signal.aborted) return true;
+					if (controller?.signal.aborted) return null;
+					const took = Date.now() - started;
 					// A rate limiter in front of the app (e.g. on Spaces) drops chunks
 					// before the server sees them, so the stream would only go quiet
-					if (suffix || status !== 429 || rate_limited) return false;
+					if (suffix || status !== 429 || rate_limited) return took;
 					rate_limited = true;
 					fire_event({
 						type: "status",
@@ -1255,9 +1257,9 @@ export function submit(
 						visible: true
 					});
 					close();
-					return false;
+					return took;
 				},
-				() => false
+				() => 0
 			);
 
 		// The server reads only a stream's newest chunk, so for camera frames,
@@ -1274,7 +1276,8 @@ export function submit(
 		// A frame whose POST hangs (a stalled connection) is given up on, so
 		// that it does not hold back the ones after it. Each frame given up on
 		// doubles the wait for the next, so that a link too slow for the first
-		// wait still gets frames through; one that arrives resets it.
+		// wait still gets frames through; one that arrives sets it to twice
+		// what it took, so that such a link keeps the longer wait.
 		let frame_timeout = FRAME_POST_TIMEOUT_MS;
 		const send_frame = (body: unknown): void => {
 			if (frame_in_flight) {
@@ -1282,10 +1285,13 @@ export function submit(
 				return;
 			}
 			frame_in_flight = true;
-			post_to_event("", body, false, frame_timeout).then((timed_out) => {
-				frame_timeout = timed_out
-					? Math.min(frame_timeout * 2, FRAME_POST_MAX_TIMEOUT_MS)
-					: FRAME_POST_TIMEOUT_MS;
+			post_to_event("", body, false, frame_timeout).then((took) => {
+				frame_timeout = Math.min(
+					took === null
+						? frame_timeout * 2
+						: Math.max(2 * took, FRAME_POST_TIMEOUT_MS),
+					FRAME_POST_MAX_TIMEOUT_MS
+				);
 				frame_in_flight = false;
 				const next = waiting_frame;
 				waiting_frame = null;
