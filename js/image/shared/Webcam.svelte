@@ -5,8 +5,10 @@
 		Circle,
 		Square,
 		DropdownArrow,
-		Spinner
+		Spinner,
+		Clear
 	} from "@gradio/icons";
+	import { IconButton, IconButtonWrapper } from "@gradio/atoms";
 	import type { I18nFormatter } from "@gradio/utils";
 	import { StreamingBar } from "@gradio/statustracker";
 	import { type FileData, type Client, prepare_files } from "@gradio/client";
@@ -27,6 +29,9 @@
 	let {
 		stream_state = "closed",
 		streaming = false,
+		stream_transport = null,
+		live_stream = null,
+		queue_detail = null,
 		pending = false,
 		root = "",
 		stream_every = 1,
@@ -39,19 +44,23 @@
 		value = null,
 		time_limit = null,
 		onstream,
+		onlivestream,
 		oncapture,
 		onerror,
 		onstart_recording,
 		onstop_recording,
 		onclose_stream
 	}: {
-		stream_state?: "open" | "waiting" | "closed";
+		stream_state?: "open" | "waiting" | "closed" | "ended";
 		streaming?: boolean;
+		stream_transport?: string | null;
+		live_stream?: MediaStream | null;
+		queue_detail?: string | null;
 		pending?: boolean;
 		root?: string;
 		stream_every?: number;
 		mode?: "image" | "video";
-		mirror_webcam: boolean;
+		mirror_webcam: boolean | "auto";
 		include_audio: boolean;
 		webcam_constraints?: { [key: string]: any } | null;
 		i18n: I18nFormatter;
@@ -59,6 +68,8 @@
 		value?: FileData | null | Base64File;
 		time_limit?: number | null;
 		onstream?: (value: Blob | string) => void;
+		/** A WebRTC stream starts: the camera's media, sent over its own connection */
+		onlivestream?: (detail: { media: MediaStream; mirror?: boolean }) => void;
 		oncapture?: (value: FileData | Blob | null) => void;
 		onerror?: (error: string) => void;
 		onstart_recording?: () => void;
@@ -66,9 +77,28 @@
 		onclose_stream?: () => void;
 	} = $props();
 
+	// A WebRTC stream goes by its own event's state: another event that writes
+	// to this component brings its own status, with no stream_state
+	let own_stream_state = $state<typeof stream_state>("closed");
+	$effect.pre(() => {
+		if (!stream_transport || stream_state != null) {
+			own_stream_state = stream_state;
+		}
+	});
+
+	let facing_mode = $state<string | undefined>(undefined);
+	const mirrored = $derived(
+		mirror_webcam === "auto" ? facing_mode !== "environment" : mirror_webcam
+	);
+
+	function set_stream(local_stream: MediaStream): void {
+		stream = local_stream;
+		facing_mode = local_stream.getVideoTracks()[0]?.getSettings().facingMode;
+	}
+
 	onMount(() => {
 		canvas = document.createElement("canvas");
-		if (streaming && mode === "image") {
+		if (streaming && mode === "image" && !stream_transport) {
 			window.setInterval(() => {
 				if (video_source && !pending) {
 					take_picture();
@@ -87,7 +117,16 @@
 			webcam_constraints,
 			device_id
 		).then(async (local_stream) => {
-			stream = local_stream;
+			if (recording) {
+				// Recording started while this camera opened, with the camera
+				// the list hides while recording: keep that one
+				local_stream.getTracks().forEach((track) => track.stop());
+				options_open = false;
+				return;
+			}
+			// The previous camera would otherwise stay on
+			stream?.getTracks().forEach((track) => track.stop());
+			set_stream(local_stream);
 			selected_device =
 				available_video_devices.find(
 					(device) => device.deviceId === device_id
@@ -106,7 +145,7 @@
 				.then(async (local_stream) => {
 					webcam_accessed = true;
 					available_video_devices = await get_devices();
-					stream = local_stream;
+					set_stream(local_stream);
 				})
 				.then(() => set_available_devices(available_video_devices))
 				.then((devices) => {
@@ -147,7 +186,7 @@
 				video_source.videoHeight
 			);
 
-			if (mirror_webcam) {
+			if (mirrored) {
 				context.scale(-1, 1);
 				context.drawImage(video_source, -video_source.videoWidth, 0);
 			}
@@ -176,10 +215,34 @@
 	}
 
 	let recording = $state(false);
+
+	// A stream without transport= that its function ended stops sending
+	// frames, instead of joining the queue again with the next one. Only a
+	// streaming camera: a gr.Video recording that is an input of another
+	// stream goes on (its MediaRecorder would keep running unseen).
+	$effect(() => {
+		if (streaming && !stream_transport && stream_state === "ended") {
+			recording = false;
+		}
+	});
+
+	// A WebRTC stream that ended on the server (error, time limit)
+	// leaves the camera ready to start again, not "recording"
+	let stream_started = false;
+	$effect(() => {
+		if (!stream_transport) return;
+		if (own_stream_state === "open" || own_stream_state === "waiting") {
+			stream_started = true;
+		} else if (stream_started) {
+			stream_started = false;
+			recording = false;
+		}
+	});
 	let recorded_blobs: BlobPart[] = [];
 	let stream: MediaStream;
 	let mimeType: string;
 	let media_recorder: MediaRecorder;
+	let recording_mirrored = false;
 
 	function take_recording(): void {
 		if (recording) {
@@ -196,6 +259,7 @@
 					let val_ = (
 						(await upload(val, root))?.filter(Boolean) as FileData[]
 					)[0];
+					if (val_) val_.meta.mirrored = recording_mirrored;
 					oncapture?.(val_);
 					onstop_recording?.();
 				}
@@ -204,6 +268,7 @@
 		} else if (typeof MediaRecorder !== "undefined") {
 			onstart_recording?.();
 			recorded_blobs = [];
+			recording_mirrored = mirrored;
 			let validMimeTypes = ["video/webm", "video/mp4"];
 			for (let validMimeType of validMimeTypes) {
 				if (MediaRecorder.isTypeSupported(validMimeType)) {
@@ -231,6 +296,22 @@
 	function record_video_or_photo({
 		destroy
 	}: { destroy?: boolean } = {}): void {
+		if (streaming && stream_transport) {
+			if (destroy) {
+				// A running stream would otherwise keep its place until time_limit
+				if (recording) onclose_stream?.();
+				recording = false;
+				return;
+			}
+			// The media goes over the stream's own connection, handed over once
+			recording = !recording;
+			if (recording && stream) {
+				onlivestream?.({ media: stream, mirror: mirrored });
+			} else {
+				onclose_stream?.();
+			}
+			return;
+		}
 		if (mode === "image" && streaming) {
 			recording = !recording;
 		}
@@ -248,7 +329,24 @@
 		}
 	}
 
+	function turn_off_camera(): void {
+		stream?.getTracks().forEach((track) => track.stop());
+		if (video_source) video_source.srcObject = null;
+		webcam_accessed = false;
+	}
+
 	let options_open = $state(false);
+
+	// The media a WebRTC stream sends back
+	let remote_video: HTMLVideoElement | undefined = $state();
+	const remote = $derived(live_stream);
+	const image_value = $derived(value);
+	$effect(() => {
+		if (remote_video && remote_video.srcObject !== remote) {
+			remote_video.srcObject = remote;
+			if (remote) remote_video.play().catch(() => {});
+		}
+	});
 
 	export function click_outside(node: Node, cb: any): any {
 		const handle_click = (event: MouseEvent): void => {
@@ -291,13 +389,22 @@
 		bind:this={video_source}
 		data-testid="webcam-video"
 		playsinline
-		class:flip={mirror_webcam}
-		class:hide={!webcam_accessed || (webcam_accessed && !!value)}
+		class:flip={mirrored}
+		class:hide={!webcam_accessed || !!value || !!remote}
+	/>
+	<!-- svelte-ignore a11y-media-has-caption -->
+	<video
+		bind:this={remote_video}
+		data-testid="remote-video"
+		autoplay
+		muted={!remote?.getAudioTracks().length}
+		playsinline
+		class:hide={!webcam_accessed || !remote}
 	/>
 	<!-- svelte-ignore a11y-missing-attribute -->
 	<img
-		src={value?.url}
-		class:hide={!webcam_accessed || (webcam_accessed && !value)}
+		src={image_value?.url}
+		class:hide={!webcam_accessed || (webcam_accessed && !image_value)}
 	/>
 	{#if !webcam_accessed}
 		<div
@@ -308,22 +415,47 @@
 			<WebcamPermissions onclick={async () => access_webcam()} />
 		</div>
 	{:else}
+		{#if streaming && !recording}
+			<IconButtonWrapper>
+				<IconButton
+					Icon={Clear}
+					label="Turn off the camera"
+					onclick={turn_off_camera}
+				/>
+			</IconButtonWrapper>
+		{/if}
 		<div class="button-wrap">
+			{#if streaming && own_stream_state === "waiting"}
+				<div class="icon-with-text queue-status" role="status">
+					<div class="icon color-primary" title="spinner">
+						<Spinner />
+					</div>
+					<span data-testid="waiting-label"
+						>{i18n("audio.waiting")}{queue_detail
+							? ` · ${queue_detail}`
+							: ""}</span
+					>
+				</div>
+			{/if}
 			<button
 				class="capture-button"
 				class:photo-capture={mode === "image" && !streaming}
 				onclick={() => record_video_or_photo()}
-				aria-label={mode === "image" ? "capture photo" : "start recording"}
+				aria-label={streaming && own_stream_state === "waiting"
+					? "cancel waiting"
+					: mode === "image"
+						? "capture photo"
+						: "start recording"}
 			>
 				{#if mode === "video" || streaming}
-					{#if streaming && stream_state === "waiting"}
-						<div class="icon-with-text" style="width:var(--size-24);">
-							<div class="icon color-primary" title="spinner">
-								<Spinner />
+					{#if streaming && own_stream_state === "waiting"}
+						<div class="icon-with-text">
+							<div class="icon color-primary" title="cancel waiting">
+								<Clear />
 							</div>
-							{i18n("audio.waiting")}
+							{i18n("chatbot.cancel")}
 						</div>
-					{:else if (streaming && stream_state === "open") || (!streaming && recording)}
+					{:else if (streaming && own_stream_state === "open") || (!streaming && recording)}
 						<div class="icon-with-text">
 							<div class="icon color-primary" title="stop recording">
 								<Square />
@@ -451,7 +583,9 @@
 	}
 
 	.icon-with-text {
-		width: var(--size-20);
+		min-width: var(--size-20);
+		gap: var(--size-2);
+		white-space: nowrap;
 		align-items: center;
 		margin: 0 var(--spacing-xl);
 		display: flex;

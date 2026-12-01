@@ -4,7 +4,6 @@ import asyncio
 import functools
 import hashlib
 import hmac
-import importlib.resources
 import json
 import logging
 import math
@@ -39,7 +38,7 @@ from urllib.parse import quote, urlparse
 import anyio
 import fastapi
 import gradio_client.utils as client_utils
-import httpx
+import httpx2
 import safehttpx
 from gradio_client.documentation import document
 from python_multipart.exceptions import MultipartParseError
@@ -61,9 +60,10 @@ from starlette.responses import (
     Response,
     StreamingResponse,
 )
+from starlette.routing import Match, Mount, get_route_path
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from gradio import history, processing_utils, utils
+from gradio import _components_package, history, processing_utils, utils
 from gradio.data_classes import (
     BlocksConfigDict,
     DeveloperPath,
@@ -85,6 +85,27 @@ if TYPE_CHECKING:
 
 config_lock = threading.Lock()
 API_PREFIX = "/gradio_api"
+
+# The first path segments that Gradio's API, login and monitoring routes are
+# served under, which a `gr.Server`'s static files can't take.
+RESERVED_PATHS = ("gradio_api", "config", "login", "logout", "monitoring")
+
+
+class RootStaticMount(Mount):
+    """A `gr.Server`'s StaticFiles mounted at "/". A plain Mount there matches
+    every request, Gradio's API included, so this one leaves the reserved
+    paths to Gradio's routes. It still serves "/" and the other paths of
+    Gradio's own page, which the app's frontend replaces."""
+
+    def matches(self, scope: Scope) -> tuple[Match, Scope]:
+        if scope["type"] != "http":
+            return Match.NONE, {}
+        if get_route_path(scope).lstrip("/").split("/")[0] in RESERVED_PATHS:
+            return Match.NONE, {}
+        return super().matches(scope)
+
+
+GATEWAY_USER_SCOPE_KEY = "gradio.gateway_user"
 
 
 mimetypes.init()
@@ -243,6 +264,8 @@ class Request:
 
     def __setstate__(self, state: dict[str, Any]):
         request_state = state.pop("request_state", None)
+        if request_state is None:
+            request_state = (state.get("kwargs") or {}).pop("request_state", None)
         self.__dict__ = state
         if request_state is not None:
             self.state = State(request_state)
@@ -372,6 +395,21 @@ def prepare_event_data(
     return event_data
 
 
+def session_identity(request: Any, username: str | None) -> str | None:
+    """Who a session belongs to, for scoping what is kept for it (saved
+    sessions in the browser, gr.State tokens): the user logged in with `auth=`,
+    or else the Hugging Face account logged in with gr.LoginButton."""
+    if username:
+        return username
+    from gradio import oauth
+    from gradio.helpers import _session_from_request
+
+    info = oauth._get_valid_oauth_info_from_session(_session_from_request(request))
+    userinfo = (info or {}).get("userinfo") or {}
+    account = userinfo.get("sub") or userinfo.get("preferred_username")
+    return f"hf:{account}" if account else None
+
+
 def oauth_token_from_body(body: PredictBodyInternal) -> Optional[OAuthToken]:
     """Wrap a caller-supplied token so it can be injected as a gr.OAuthToken.
 
@@ -385,6 +423,48 @@ def oauth_token_from_body(body: PredictBodyInternal) -> Optional[OAuthToken]:
     return _OAuthToken(token=token, scope="", expires_at=0)
 
 
+@python_dataclass(frozen=True)
+class RunStep:
+    """
+    What a call is in its event's run, which only its caller knows: the
+    queue steps a generator through several calls of one run, while each call
+    of a stream of chunks is a run of its own, though all of them carry the
+    event's id.
+
+    first: the event's first call.
+    continues: the call steps the generator that the run's last call left.
+    keeps: the run may be continued: its generator (and the diffs of its
+        streamed outputs) are kept under the event's id for the next call.
+    """
+
+    first: bool
+    continues: bool
+    keeps: bool
+
+    @classmethod
+    def start(cls) -> RunStep:
+        """The first call of a run that the caller continues while it generates."""
+        return cls(first=True, continues=False, keeps=True)
+
+    @classmethod
+    def next(cls) -> RunStep:
+        """A later call that steps the run's generator."""
+        return cls(first=False, continues=True, keeps=True)
+
+    @classmethod
+    def alone(cls, first: bool = True) -> RunStep:
+        """A call that is a run of its own: a chunk of a stream, a validator,
+        an unload event, a call without the queue."""
+        return cls(first=first, continues=False, keeps=False)
+
+    @classmethod
+    def from_event_id(cls, event_id: str | None) -> RunStep:
+        """For a caller that does not say: a call with an event id continues
+        and keeps the run stored under it."""
+        has_id = event_id is not None
+        return cls(first=True, continues=has_id, keeps=has_id)
+
+
 async def call_process_api(
     app: App,
     body: PredictBodyInternal,
@@ -392,8 +472,40 @@ async def call_process_api(
     fn: BlockFunction,
     root_path: str,
     record_history: bool = True,
+    *,
+    queue_event_id: str | None = None,
+    run: RunStep | None = None,
 ):
+    if run is None:
+        run = RunStep.from_event_id(body.event_id)
+    pool = getattr(app.get_blocks(), "_process_pool", None)
+    if pool is not None:
+        from gradio.processing.gateway import forward_event
+
+        return await forward_event(
+            pool,
+            app,
+            body,
+            gr_request,
+            fn,
+            root_path,
+            record_history,
+            queue_event_id=queue_event_id,
+            run=run,
+        )
+
     session_state, iterator = restore_session_state(app=app, body=body)
+    if not run.continues:
+        iterator = None
+    # A batch mixes events from different sessions, so its state stays on the server
+    client_state = body.client_state if not body.batched else None
+    if client_state is not None and not fn.is_validator_function:
+        client_state.refresh(app.state_cache, app.latest_state)
+    state = (
+        client_state.overlay(session_state)
+        if client_state is not None
+        else session_state
+    )
 
     event_data = prepare_event_data(session_state.blocks_config, body)
     event_id = body.event_id
@@ -417,7 +529,7 @@ async def call_process_api(
                     block_fn=fn,
                     inputs=inputs,
                     request=gr_request,
-                    state=session_state,
+                    state=state,
                     iterator=iterator,
                     session_hash=session_hash,
                     event_id=event_id,
@@ -426,18 +538,29 @@ async def call_process_api(
                     simple_format=body.simple_format,
                     root_path=root_path,
                     oauth_token=oauth_token_from_body(body),
+                    # Streams send whole values each call, so even a lease keeps
+                    # no diffs, unless a client calls it once as an ordinary event
+                    keeps_run=run.keeps
+                    and (fn.connection != "stream" or fn.called_once(body.event_data)),
                 )
         iterator = output.pop("iterator", None)
-        if event_id is not None:
+        if event_id is not None and run.keeps:
             app.iterators[event_id] = iterator  # type: ignore
+        elif isinstance(iterator, utils.StreamGenerator):
+            # A stream's generator called once, e.g. through the API
+            await iterator.aclose()
         elif iterator is not None:
-            # Only the queue continues a generator, and it always carries an
-            # event id, so nobody will come back for this run: its streams are
-            # completed here, or they hold an encoder for the session's lifetime
-            # with the tail of the only chunk it will ever get still inside.
+            # Nobody will come back for this run (see `RunStep`): its streams
+            # are completed here, or they hold an encoder for the session's
+            # lifetime with the tail of the only chunk it will ever get still
+            # inside.
             await app.get_blocks()._finish_run_streams(session_hash, iterator)
         if isinstance(output, Error):
             raise output
+        if client_state is not None and not fn.is_validator_function:
+            output["state"] = client_state.collect(
+                session_state, app.state_cache, app.latest_state
+            )
     except BaseException:
         iterator = app.iterators.get(event_id) if event_id is not None else None
         app.get_blocks()._drop_run_streams(session_hash, iterator)
@@ -479,6 +602,24 @@ def _is_automatic_run(
     return bool(events) and all(event in ("tick", "load") for event in events)
 
 
+def _is_password(block: Any, value: Any) -> bool:
+    if block.get_block_name() != "textbox":
+        return False
+    # An update that makes the textbox a password carries the password too.
+    if (
+        isinstance(value, dict)
+        and value.get("__type__") == "update"
+        and value.get("type") == "password"
+    ):
+        return True
+    # The gateway holds a stand-in for the component, whose `type` is the
+    # component's name: the textbox's own type is in its config.
+    config = getattr(block, "app_config", None)
+    if config is not None:
+        return config.get("props", {}).get("type") == "password"
+    return getattr(block, "type", None) == "password"
+
+
 def _blank_passwords(
     blocks: Sequence, session_blocks: dict[int, Block], values: Any
 ) -> Any:
@@ -488,11 +629,7 @@ def _blank_passwords(
     # so a textbox switched to password at runtime is caught too.
     blocks = [session_blocks.get(block._id, block) for block in blocks]
     return [
-        None
-        if i < len(blocks)
-        and blocks[i].get_block_name() == "textbox"
-        and getattr(blocks[i], "type", None) == "password"
-        else value
+        None if i < len(blocks) and _is_password(blocks[i], value) else value
         for i, value in enumerate(values)
     ]
 
@@ -589,13 +726,13 @@ def get_first_header_value(request: fastapi.Request, header_name: str):
     return None
 
 
-def get_request_origin(request: fastapi.Request, route_path: str) -> httpx.URL:
+def get_request_origin(request: fastapi.Request, route_path: str) -> httpx2.URL:
     """
     Examines the request headers to determine the origin of the request.
     If the request includes the x-forwarded-host header, it is used directly to determine the origin.
     Otherwise, the request url is used and the route path is stripped off.
 
-    The returned URL is a httpx.URL object without a trailing slash, e.g. "https://example.com"
+    The returned URL is a httpx2.URL object without a trailing slash, e.g. "https://example.com"
     """
 
     x_forwarded_host = get_first_header_value(request, "x-forwarded-host")
@@ -605,7 +742,7 @@ def get_request_origin(request: fastapi.Request, route_path: str) -> httpx.URL:
         if x_forwarded_host
         else str(x_gradio_server or request.url)
     )
-    root_url = httpx.URL(root_url)
+    root_url = httpx2.URL(root_url)
     root_url = root_url.copy_with(query=None)
     root_url = str(root_url).rstrip("/")
 
@@ -618,9 +755,37 @@ def get_request_origin(request: fastapi.Request, route_path: str) -> httpx.URL:
         root_url = root_url[: -len(route_path)]
 
     root_url = root_url.rstrip("/")
-    root_url = httpx.URL(root_url)
+    root_url = httpx2.URL(root_url)
 
     return root_url
+
+
+def accepts_event_stream(request: fastapi.Request) -> bool:
+    """Whether the request's `Accept` header prefers `text/event-stream` to JSON,
+    taking quality values into account."""
+    qualities: dict[str, float] = {}
+    for media_range in request.headers.get("accept", "").split(","):
+        media_type, *params = (part.strip() for part in media_range.split(";"))
+        quality = 1.0
+        for param in params:
+            key, _, value = param.partition("=")
+            if key.strip().lower() == "q":
+                try:
+                    quality = float(value)
+                except ValueError:
+                    quality = 0.0
+        media_type = media_type.lower()
+        qualities[media_type] = max(quality, qualities.get(media_type, 0.0))
+    event_stream = qualities.get("text/event-stream", 0.0)
+    json_quality = next(
+        (
+            qualities[media_type]
+            for media_type in ("application/json", "application/*", "*/*")
+            if media_type in qualities
+        ),
+        0.0,
+    )
+    return event_stream > 0 and event_stream > json_quality
 
 
 def get_api_call_path(request: fastapi.Request) -> str:
@@ -1389,22 +1554,14 @@ def routes_safe_join(directory: DeveloperPath, path: UserProvidedPath) -> str:
     return str(fullpath)
 
 
-STATIC_TEMPLATE_LIB = cast(
-    DeveloperPath,
-    importlib.resources.files("gradio").joinpath("templates").as_posix(),  # type: ignore
-)
+# The built frontend is shipped by `gradio_components`. Without it these paths do
+# not exist, and the routes that serve the Gradio UI from them respond with 404.
+_FRONTEND_DIR = _components_package.frontend_dir()
+STATIC_TEMPLATE_LIB = cast(DeveloperPath, _FRONTEND_DIR.as_posix())
 STATIC_PATH_LIB = cast(
-    DeveloperPath,
-    importlib.resources.files("gradio")
-    .joinpath("templates/frontend/static")
-    .as_posix(),  # type: ignore
+    DeveloperPath, (_FRONTEND_DIR / "frontend" / "static").as_posix()
 )
-BUILD_PATH_LIB = cast(
-    DeveloperPath,
-    importlib.resources.files("gradio")
-    .joinpath("templates/frontend/assets")
-    .as_posix(),  # type: ignore
-)
+BUILD_PATH_LIB = cast(DeveloperPath, (_FRONTEND_DIR / "frontend" / "assets").as_posix())
 VERSION = get_package_version()
 XSS_SAFE_MIMETYPES = {
     "image/jpeg",
@@ -1483,6 +1640,7 @@ _FILE_STREAM_MAX_REDIRECTS = 20
 _FILE_STREAM_PASSTHROUGH_HEADERS = (
     "content-length",
     "content-range",
+    "content-encoding",
     "accept-ranges",
     "last-modified",
     "etag",
@@ -1500,16 +1658,16 @@ async def secure_url_stream_response(url: str, request: StarletteRequest):
     re-validating every redirect hop. Hosts that are unresolvable or resolve to a
     private / loopback / link-local / reserved address are rejected. See #13593.
     """
-    forward_headers = {}
-    range_header = request.headers.get("Range")
-    if range_header:
-        forward_headers["Range"] = range_header
+    forward_headers = {"Accept-Encoding": "identity"}
+    for header in ("Range", "If-Range"):
+        if value := request.headers.get(header):
+            forward_headers[header] = value
 
     current_url = url
     redirects = 0
     while True:
         try:
-            parsed = httpx.URL(current_url)
+            parsed = httpx2.URL(current_url)
         except Exception as e:
             raise HTTPException(403, f"File not allowed: {url}.") from e
         if parsed.scheme not in ("http", "https") or not parsed.host:
@@ -1520,8 +1678,8 @@ async def secure_url_stream_response(url: str, request: StarletteRequest):
             raise HTTPException(403, f"File not allowed: {url}.") from e
 
         transport = safehttpx.AsyncSecureTransport(verified_ip)
-        client = httpx.AsyncClient(
-            transport=transport, timeout=httpx.Timeout(None, connect=10.0)
+        client = httpx2.AsyncClient(
+            transport=transport, timeout=httpx2.Timeout(None, connect=10.0)
         )
         try:
             req = client.build_request(
@@ -1539,11 +1697,11 @@ async def secure_url_stream_response(url: str, request: StarletteRequest):
             redirects += 1
             if redirects > _FILE_STREAM_MAX_REDIRECTS or not location:
                 raise HTTPException(502, f"Could not fetch file: {url}.")
-            current_url = str(httpx.URL(current_url).join(location))
+            current_url = str(httpx2.URL(current_url).join(location))
             continue
 
         upstream_mime = upstream.headers.get("content-type", "").split(";")[0].strip()
-        guessed_mime, _ = mimetypes.guess_type(current_url)
+        guessed_mime, guessed_encoding = mimetypes.guess_type(current_url)
         if upstream_mime in XSS_SAFE_MIMETYPES or guessed_mime in XSS_SAFE_MIMETYPES:
             content_type = upstream_mime or guessed_mime or "application/octet-stream"
             content_disposition = "inline"
@@ -1559,6 +1717,11 @@ async def secure_url_stream_response(url: str, request: StarletteRequest):
         for header in _FILE_STREAM_PASSTHROUGH_HEADERS:
             if header in upstream.headers:
                 response_headers[header] = upstream.headers[header]
+        # Some hosts label a stored compressed file (e.g. `archive.tar.gz`) with
+        # `Content-Encoding: gzip`. Like browsers, treat a URL that names a
+        # compressed file as the file itself, so clients don't decode it.
+        if guessed_encoding:
+            response_headers.pop("content-encoding", None)
 
         async def _close(upstream=upstream, client=client) -> None:
             await upstream.aclose()

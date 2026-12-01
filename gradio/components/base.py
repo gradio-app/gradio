@@ -28,7 +28,6 @@ from gradio.data_classes import (
 )
 from gradio.events import EventListener
 from gradio.i18n import I18nData
-from gradio.layouts import Form
 from gradio.processing_utils import move_files_to_cache
 
 if TYPE_CHECKING:
@@ -38,7 +37,8 @@ if TYPE_CHECKING:
         headers: list[str]
         data: list[list[str | int | bool]]
 
-    from gradio.components import Timer
+    from gradio_components.layouts import Form
+    from gradio_components.timer import Timer
 
 
 class _Keywords(Enum):
@@ -233,6 +233,12 @@ class Component(ComponentBase, Block):
         if len(self.server_fns):
             config["server_fns"] = [fn.__name__ for fn in self.server_fns]
         config.pop("render", None)
+        # A component that streams with transport= (see webrtc.transport)
+        stream_transport = getattr(self, "stream_transport", None)
+        if stream_transport:
+            config["stream_transport"] = stream_transport
+            # The live media of a running stream, set by the page only
+            config["live_stream"] = None
         return config
 
     @property
@@ -264,7 +270,7 @@ class Component(ComponentBase, Block):
             [(i, "change") for i in inputs if hasattr(i, "change")] if inputs else []
         )
         if isinstance(every, (int, float)):
-            from gradio.components import Timer
+            from gradio_components.timer import Timer
 
             every = Timer(every)
         if every:
@@ -368,6 +374,8 @@ class FormComponent(Component):
     def get_expected_parent(self) -> type[Form] | None:
         if getattr(self, "container", None) is False:
             return None
+        from gradio_components.layouts import Form
+
         return Form
 
     def preprocess(self, payload: Any) -> Any:

@@ -577,6 +577,82 @@ describe("Events: microphone recording", () => {
 
 		expect(dispatch_blob).not.toHaveBeenCalled();
 	});
+
+	describe("microphone_options.constraints", () => {
+		const constraints = { echoCancellation: false, noiseSuppression: false };
+		let start_mic: ReturnType<typeof vi.spyOn>;
+		let start_recording: ReturnType<typeof vi.spyOn>;
+
+		beforeEach(() => {
+			start_mic = vi
+				.spyOn(RecordPlugin.prototype, "startMic")
+				.mockResolvedValue(new MediaStream());
+			start_recording = vi
+				.spyOn(RecordPlugin.prototype, "startRecording")
+				.mockResolvedValue(undefined);
+		});
+
+		test("constraints are passed to the mic when the record button is clicked", async () => {
+			const { getByRole } = await render(Audio, {
+				...default_props,
+				sources: ["microphone"],
+				microphone_options: { constraints }
+			});
+
+			await fireEvent.click(getByRole("button", { name: "audio.record" }));
+
+			expect(start_recording).toHaveBeenCalledWith(constraints);
+		});
+
+		test("constraints are passed to the mic when recording starts from the recording prop", async () => {
+			await render(Audio, {
+				...default_props,
+				sources: ["microphone"],
+				recording: true,
+				microphone_options: { constraints }
+			});
+
+			await waitFor(() => expect(start_mic).toHaveBeenCalled());
+			expect(start_mic).toHaveBeenCalledWith(constraints);
+		});
+
+		test("a mic request rejected by the record button is reported as an error", async () => {
+			start_recording.mockRejectedValueOnce(
+				new Error("Error accessing the microphone: OverconstrainedError")
+			);
+			const { getByRole, listen } = await render(Audio, {
+				...default_props,
+				sources: ["microphone"],
+				microphone_options: { constraints }
+			});
+			const error = listen("error");
+
+			await fireEvent.click(getByRole("button", { name: "audio.record" }));
+
+			await waitFor(() =>
+				expect(error).toHaveBeenCalledWith("audio.recording_error")
+			);
+			expect(getByRole("button", { name: "audio.record" })).toBeVisible();
+		});
+
+		test("a mic request rejected when recording starts from the recording prop is reported as an error", async () => {
+			start_mic.mockRejectedValueOnce(
+				new Error("Error accessing the microphone: OverconstrainedError")
+			);
+			const { listen } = await render(Audio, {
+				...default_props,
+				sources: ["microphone"],
+				recording: true,
+				microphone_options: { constraints }
+			});
+			const error = listen("error", { retrospective: true });
+
+			await waitFor(() =>
+				expect(error).toHaveBeenCalledWith("audio.recording_error")
+			);
+			expect(start_recording).not.toHaveBeenCalled();
+		});
+	});
 });
 
 describe("Events: streaming microphone recording", () => {
@@ -733,6 +809,55 @@ describe("Events: streaming microphone recording", () => {
 		expect(start_recording).toHaveBeenCalledTimes(2);
 	});
 
+	test("unmounting during a transport stream ends the stream", async () => {
+		const { getByRole, listen, unmount } = await render(Audio, {
+			...default_props,
+			sources: ["microphone"],
+			streaming: true,
+			stream_transport: "webrtc"
+		} as any);
+		const stream = listen("stream");
+		const close_stream = listen("close_stream");
+
+		await fireEvent.click(getByRole("button", { name: "audio.record" }));
+		await waitFor(() => expect(stream).toHaveBeenCalledTimes(1));
+		unmount();
+
+		expect(close_stream).toHaveBeenCalledTimes(1);
+	});
+
+	test("another event's status on the component does not end a transport stream", async () => {
+		const { getByRole, set_data } = await render(Audio, {
+			...default_props,
+			sources: ["microphone"],
+			streaming: true,
+			stream_transport: "webrtc"
+		} as any);
+
+		await fireEvent.click(getByRole("button", { name: "audio.record" }));
+		await waitFor(() => expect(streams).toHaveLength(1));
+		await set_data({
+			loading_status: { ...loading_status, stream_state: "open" }
+		});
+		// e.g. a button whose outputs include this component
+		await set_data({
+			loading_status: {
+				...loading_status,
+				status: "pending",
+				stream_state: null
+			}
+		});
+
+		expect(getByRole("button", { name: "audio.stop" })).toBeVisible();
+		expect(is_live(streams[0])).toBe(true);
+
+		await set_data({
+			loading_status: { ...loading_status, stream_state: "closed" }
+		});
+		expect(getByRole("button", { name: "audio.record" })).toBeVisible();
+		expect(is_live(streams[0])).toBe(false);
+	});
+
 	test("stopping while waiting for the stream also releases the microphone", async () => {
 		const { getByRole } = await render(Audio, {
 			...default_props,
@@ -744,8 +869,35 @@ describe("Events: streaming microphone recording", () => {
 		await fireEvent.click(getByRole("button", { name: "audio.record" }));
 		await waitFor(() => expect(streams).toHaveLength(1));
 
-		await fireEvent.click(getByRole("button", { name: "audio.waiting" }));
+		await fireEvent.click(getByRole("button", { name: "cancel waiting" }));
 		expect(stop_mic).toHaveBeenCalledTimes(1);
+	});
+
+	test("Record, Stop, Record while the microphone opens starts one transport stream", async () => {
+		// The permission prompt is still open
+		let grant: (stream: MediaStream) => void = () => {};
+		get_user_media.mockImplementation(
+			() =>
+				new Promise<MediaStream>((resolve) => {
+					grant = resolve;
+				})
+		);
+		const { getByRole, listen } = await render(Audio, {
+			...default_props,
+			sources: ["microphone"],
+			streaming: true,
+			stream_transport: "webrtc"
+		} as any);
+		const stream = listen("stream");
+
+		await fireEvent.click(getByRole("button", { name: "audio.record" }));
+		await fireEvent.click(getByRole("button", { name: "audio.stop" }));
+		await fireEvent.click(getByRole("button", { name: "audio.record" }));
+		grant(audio_context.createMediaStreamDestination().stream);
+
+		await waitFor(() => expect(stream).toHaveBeenCalledTimes(1));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(stream).toHaveBeenCalledTimes(1);
 	});
 
 	test("a chunk still uploading when recording stops is not streamed", async () => {
@@ -786,6 +938,22 @@ describe("Events: streaming microphone recording", () => {
 		recorder_chunk_listeners[1]({ data: new Blob([new Uint8Array(100)]) });
 		await waitFor(() => expect(stream).toHaveBeenCalledTimes(1));
 	});
+
+	test("microphone_options.constraints are passed to every mic request", async () => {
+		const constraints = { echoCancellation: false, autoGainControl: true };
+		const { getByRole } = await render(Audio, {
+			...default_props,
+			sources: ["microphone"],
+			streaming: true,
+			microphone_options: { constraints }
+		});
+
+		await fireEvent.click(getByRole("button", { name: "audio.record" }));
+		await waitFor(() => expect(streams).toHaveLength(1));
+
+		expect(get_user_media).toHaveBeenCalledWith({ audio: constraints });
+		expect(RecordPlugin.prototype.startMic).toHaveBeenCalledWith(constraints);
+	});
 });
 
 describe("MinimalAudioRecorder", () => {
@@ -823,6 +991,55 @@ describe("MinimalAudioRecorder", () => {
 				expect(onstoprecording).toHaveBeenCalledTimes(recording);
 			});
 		}
+	});
+
+	describe("constraints", () => {
+		const constraints = { echoCancellation: false, noiseSuppression: false };
+		const mic = (id: string): MediaDeviceInfo =>
+			({ deviceId: id, label: id, kind: "audioinput" }) as MediaDeviceInfo;
+		let start_mic: ReturnType<typeof vi.spyOn>;
+
+		beforeEach(() => {
+			start_mic = vi
+				.spyOn(RecordPlugin.prototype, "startMic")
+				.mockResolvedValue(new MediaStream());
+			vi.spyOn(RecordPlugin.prototype, "startRecording").mockResolvedValue(
+				undefined
+			);
+		});
+		afterEach(() => vi.restoreAllMocks());
+
+		const render_recorder = (
+			devices: MediaDeviceInfo[],
+			props: { constraints?: MediaTrackConstraints }
+		): ReturnType<typeof render> => {
+			vi.spyOn(RecordPlugin, "getAvailableAudioDevices").mockResolvedValue(
+				devices
+			);
+			return render(MinimalAudioRecorderHarness, {
+				upload_fn: vi.fn(async (file_data: any[]) => file_data),
+				onchange: vi.fn(),
+				onstoprecording: vi.fn(),
+				...props
+			});
+		};
+
+		test("constraints are merged with the device picked in the device list", async () => {
+			const { getByLabelText } = await render_recorder(
+				[mic("mic-1"), mic("mic-2")],
+				{ constraints }
+			);
+
+			const select = await waitFor(() => getByLabelText("Select input device"));
+			await fireEvent.change(select, { target: { value: "mic-2" } });
+			await fireEvent.click(getByLabelText("Start recording"));
+
+			await waitFor(() => expect(start_mic).toHaveBeenCalled());
+			expect(start_mic).toHaveBeenCalledWith({
+				...constraints,
+				deviceId: "mic-2"
+			});
+		});
 	});
 });
 

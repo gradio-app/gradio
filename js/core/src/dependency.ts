@@ -5,9 +5,8 @@ import type {
 	LayoutNode,
 	Payload
 } from "./types.js";
-import { AsyncFunction } from "./init_utils";
 import { create_custom_js_handler } from "./custom_js";
-import { Client, type client_return } from "@gradio/client";
+import { Client, type client_return, type ResumableJob } from "@gradio/client";
 import {
 	LoadingStatusState,
 	type LoadingStatusArgs
@@ -38,6 +37,8 @@ export class Dependency {
 	event_args: Record<string, unknown> = {};
 	targets: [number, string][] = [];
 	connection_type: "stream" | "sse";
+	/** Set by .stream(transport=...) */
+	transport: IDependency["transport"];
 
 	// if this dependency has any then, success or failure triggers
 	triggers: [number, "success" | "failure" | "all"][] = [];
@@ -45,11 +46,12 @@ export class Dependency {
 	show_progress_on: number[] | null = null;
 	component_prop_inputs: number[] = [];
 	show_progress: "full" | "minimal" | "hidden";
+	// the id of the render block, if this dependency is a render function
+	render_id: number | null;
 
 	functions: {
 		frontend?: (...args: unknown[]) => Promise<unknown[]>;
 		backend: boolean;
-		backend_js?: (...args: unknown[]) => Promise<unknown[]>;
 	};
 
 	constructor(dep_config: IDependency) {
@@ -58,6 +60,7 @@ export class Dependency {
 		this.inputs = dep_config.inputs;
 		this.outputs = dep_config.outputs;
 		this.connection_type = dep_config.connection;
+		this.transport = dep_config.transport ?? null;
 		this.show_progress = dep_config.show_progress;
 		this.functions = {
 			frontend:
@@ -69,19 +72,14 @@ export class Dependency {
 							dep_config.outputs.length
 						)
 					: undefined,
-			backend: dep_config.backend_fn,
-			backend_js: dep_config.js_implementation
-				? new AsyncFunction(
-						`let result = await (${dep_config.js_implementation})(...arguments);
-						return (!Array.isArray(result)) ? [result] : result;`
-					)
-				: undefined
+			backend: dep_config.backend_fn
 		};
 		this.targets = dep_config.targets;
 		this.cancels = dep_config.cancels;
 		this.trigger_modes = dep_config.trigger_mode;
 		this.show_progress_on = dep_config.show_progress_on || null;
 		this.component_prop_inputs = dep_config.component_prop_inputs || [];
+		this.render_id = dep_config.render_id ?? null;
 
 		for (let i = 0; i < dep_config.event_specific_args?.length || 0; i++) {
 			const key = dep_config.event_specific_args[i];
@@ -105,13 +103,6 @@ export class Dependency {
 		| { type: "submit"; data: ReturnType<client_return["submit"]> }
 	> {
 		let _data_payload = data_payload;
-
-		// if the function is backend_js, then it's the entire event
-		// no need to chain frontend and backend
-		if (this.functions.backend_js) {
-			const data = await this.functions.backend_js(..._data_payload);
-			return { type: "data", data };
-		}
 
 		// If it has a js implementation, the correct behavior
 		// is to run that and pass the output to the backend
@@ -206,11 +197,29 @@ export class DependencyManager {
 	render_id_deps = new Map<number, Set<number>>();
 
 	submissions: Map<number, ReturnType<Client["submit"]>> = new Map();
+	/** The latest push of each WebRTC stream's other inputs (see push_stream_inputs) */
+	stream_input_seq: Map<number, number> = new Map();
+	page_ended: WeakSet<ReturnType<Client["submit"]>> = new WeakSet();
+	/**
+	 * WebRTC streams whose start is still on its way (gathering the inputs,
+	 * joining the queue), keyed by event: a Stop meanwhile finds no run in
+	 * `submissions` yet, so it marks the start as stopped instead
+	 */
+	starting: Map<number, { stopped: boolean }> = new Map();
+	cancelled: WeakSet<ReturnType<Client["submit"]>> = new WeakSet();
 	submission_trigger_ids: Map<number, number | null> = new Map();
 	active_dependencies: Map<ReturnType<Client["submit"]>, Dependency> =
 		new Map();
 	client: Client;
 	deferred_events: Map<number, DispatchFunction | DispatchEvent> = new Map();
+	event_args_holds = new Map<
+		number,
+		{
+			count: number;
+			original: Record<string, unknown>;
+			applied: Record<string, unknown>;
+		}
+	>();
 	add_to_api_calls: (payload: Payload) => void;
 
 	update_state_cb: UpdateStateCallback;
@@ -318,7 +327,7 @@ export class DependencyManager {
 		this.rerender_cb = rerender;
 		for (const [dep_id, dep] of this.dependencies_by_fn) {
 			for (const [output_id] of dep.targets) {
-				this.set_event_args(output_id, dep.event_args);
+				this.write_event_args(output_id, dep.event_args);
 			}
 		}
 		// Wait for remounted components to register before pushing status, so
@@ -386,6 +395,40 @@ export class DependencyManager {
 		}
 	}
 
+	/**
+	 * Clears the live media a WebRTC stream showed in its output, unless a
+	 * newer run of the stream has started since `run` (it shows its own).
+	 */
+	end_live_stream(dep: Dependency, run: ReturnType<Client["submit"]>): void {
+		const current = this.submissions.get(dep.id);
+		if (current !== undefined && current !== run) return;
+		const index = dep.transport?.media_output;
+		if (index === null || index === undefined) return;
+		const output_id = dep.outputs[index];
+		if (output_id !== undefined) {
+			this.update_state_cb(output_id, { live_stream: null }, false);
+		}
+	}
+
+	/** Sends the inputs of each running WebRTC stream that `target_id` is one of */
+	push_stream_inputs(target_id: number | undefined): void {
+		if (target_id === undefined) return;
+		for (const [dep_id, submission] of this.submissions) {
+			const dep = this.dependencies_by_fn.get(dep_id);
+			if (!dep?.transport || !dep.inputs.includes(target_id)) continue;
+			// Gathering is async, so only the newest one is sent
+			const seq = (this.stream_input_seq.get(dep_id) ?? 0) + 1;
+			this.stream_input_seq.set(dep_id, seq);
+			this.gather_state(dep.inputs, dep.component_prop_inputs)
+				.then((data) => {
+					if (this.stream_input_seq.get(dep_id) !== seq) return;
+					submission.send_chunk({ fn_index: dep.id, data } as any);
+				})
+				// The stream may have ended meanwhile
+				.catch(() => {});
+		}
+	}
+
 	/** Runs the always_last event that was deferred while the dependency was running, if any */
 	dispatch_deferred(dep_id: number): void {
 		const deferred = this.deferred_events.get(dep_id);
@@ -407,6 +450,13 @@ export class DependencyManager {
 	 */
 	async dispatch(event_meta: DispatchFunction | DispatchEvent): Promise<void> {
 		if (this.connection_lost) return;
+		if (
+			event_meta.type === "event" &&
+			(event_meta.event_name === "change" || event_meta.event_name === "input")
+		) {
+			// A WebRTC stream gets its other inputs as they change
+			this.push_stream_inputs(event_meta.target_id);
+		}
 		let deps: Dependency[] | undefined;
 		if (event_meta.type === "fn") {
 			const dep = this.dependencies_by_fn.get(event_meta.fn_index!);
@@ -416,9 +466,9 @@ export class DependencyManager {
 				`${event_meta.event_name}-${event_meta.target_id}`
 			);
 		}
-		for (let i = 0; i < (deps?.length || 0); i++) {
-			const dep = deps ? deps[i] : undefined;
-			if (dep) {
+		// The listeners of an event are independent, so start them all at once
+		const results = await Promise.allSettled(
+			(deps ?? []).map(async (dep) => {
 				this.cancel(dep.cancels);
 
 				const dispatch_status = should_dispatch(
@@ -427,53 +477,106 @@ export class DependencyManager {
 				);
 
 				if (dispatch_status === "skip") {
-					continue;
+					return;
 				} else if (dispatch_status === "defer") {
 					this.deferred_events.set(dep.id, event_meta);
-					continue;
+					return;
 				}
 				// Anything deferred before this run is older than it, so drop it
 				// rather than replay it after this run finishes.
 				this.deferred_events.delete(dep.id);
+				// A chunk for a stream that is already open starts no new run. A
+				// WebRTC stream sends no chunks: its component dispatches only to
+				// start one, e.g. Record right after the last stream ended while
+				// its submission is still being acknowledged.
+				const sends_chunk =
+					dep.connection_type === "stream" &&
+					!dep.transport &&
+					this.submissions.has(dep.id);
 
-				// No loading status for js-only deps
+				// A WebRTC stream's camera or microphone hears about the run only
+				// through stream_state, so it waits from the start: a run that fails
+				// before its turn comes still closes it
+				const live_stream =
+					!!dep.transport && dep.connection_type === "stream" && !sends_chunk;
+				// A failed stream whose function cannot go on (a generator):
+				// its inputs stop sending instead of joining the queue again
+				let failed_stream_ended = false;
+				// No loading status or validation errors for js-only deps
 				if (dep.functions.backend) {
-					this.update_loading_status({
-						status: "pending",
-						fn_index: dep.id,
-						stream_state: null
-					});
-					this.update_loading_stati_state();
+					// Clear previously set validation errors before any listener of
+					// this event awaits, so a sibling cannot clear a rejection that
+					// arrived ahead of its own first message. Skip chunks: replacing
+					// loading_status would drop the input's stream_state. A WebRTC
+					// stream has no validator, and its inputs go by stream_state.
+					if (!sends_chunk && !dep.transport) {
+						dep.inputs.forEach((input_id) => {
+							this.update_state_cb(
+								input_id,
+								{
+									loading_status: {
+										validation_error: null
+									}
+								},
+								false
+							);
+						});
+					}
+					// A chunk that arrives after its stream has finished would
+					// otherwise leave a pending status that nothing ends
+					if (!sends_chunk || this.loading_stati.is_running(dep.id)) {
+						this.update_loading_status({
+							status: "pending",
+							fn_index: dep.id,
+							stream_state: live_stream ? "waiting" : null
+						});
+						this.update_loading_stati_state();
+					}
 				}
-
-				const data_payload = await this.gather_state(
-					dep.inputs,
-					dep.component_prop_inputs
-				);
-				const unset_args = await Promise.all(
-					dep.targets.map(([output_id]) =>
-						this.set_event_args(output_id, dep.event_args)
-					)
-				);
 
 				const { success, failure, all } = dep.get_triggers();
 				let active_submission: ReturnType<Client["submit"]> | undefined;
+				const update_status = (status: LoadingStatusArgs): void => {
+					// A stream that the page ended had its status settled there,
+					// and a new stream of the same event may have started since
+					if (active_submission && this.page_ended.has(active_submission)) {
+						return;
+					}
+					this.update_loading_status(status);
+				};
 				const target_id = event_meta.target_id ?? null;
+				const unset_args: (() => void)[] = [];
+				const start = live_stream ? { stopped: false } : null;
+				if (start) this.starting.set(dep.id, start);
 
 				try {
-					if (
-						dep.connection_type === "stream" &&
-						this.submissions.has(dep.id)
-					) {
-						const submission = this.submissions.get(dep.id);
+					const data_payload = await this.gather_state(
+						dep.inputs,
+						dep.component_prop_inputs
+					);
+					const holds = await Promise.allSettled(
+						dep.targets.map(([output_id]) =>
+							this.set_event_args(output_id, dep.event_args)
+						)
+					);
+					for (const hold of holds) {
+						if (hold.status === "fulfilled") unset_args.push(hold.value);
+					}
+					const failed_hold = holds.find((hold) => hold.status === "rejected");
+					if (failed_hold) throw failed_hold.reason;
+					// Stopped before it joined the queue: nothing to run
+					if (start?.stopped) return;
+
+					if (sends_chunk) {
+						// Dropped if its stream ended meanwhile; the next chunk starts a
+						// new run
 						let payload: Payload = {
 							fn_index: dep.id,
 							data: data_payload,
 							event_data: event_meta.event_data
 						};
-						submission!.send_chunk(payload as any);
-						unset_args.forEach((fn) => fn());
-						continue;
+						this.submissions.get(dep.id)?.send_chunk(payload as any);
+						return;
 					}
 
 					this.add_to_api_calls({
@@ -493,7 +596,6 @@ export class DependencyManager {
 						if (dep_submission.type === "data") {
 							await this.handle_data(dep.outputs, dep_submission.data);
 						}
-						unset_args.forEach((fn) => fn());
 						[...success, ...all].forEach((dep_id) => {
 							this.dispatch({
 								type: "fn",
@@ -503,7 +605,10 @@ export class DependencyManager {
 							});
 						});
 					} else {
-						let stream_state: "open" | "closed" | "waiting" | null = null;
+						let stream_state: "open" | "closed" | "waiting" | "ended" | null =
+							null;
+						// Whether the stream's turn came, even if it waits in line again
+						let stream_ran = false;
 
 						if (
 							dep.connection_type === "stream" &&
@@ -516,41 +621,61 @@ export class DependencyManager {
 						this.submission_trigger_ids.set(dep.id, target_id);
 						this.active_dependencies.set(dep_submission.data, dep);
 						active_submission = dep_submission.data;
-						let index = 0;
+						if (start?.stopped) {
+							// Stopped while it was joining: ended as a Stop in line ends
+							// it (its status was settled then)
+							this.end_stream_run(dep.id, dep_submission.data);
+						}
+						if (this.starting.get(dep.id) === start) {
+							this.starting.delete(dep.id);
+						}
 						// fn for this?
 						submit_loop: for await (const result of dep_submission.data) {
-							if (index === 0) {
-								// Clear out previously set validation errors
-								dep.inputs.forEach((input_id) => {
-									this.update_state_cb(
-										input_id,
-										{
-											loading_status: {
-												validation_error: null
-											}
-										},
-										false
-									);
-								});
-							}
-							index += 1;
 							if (result === null) continue;
 							if (result.type === "data") {
 								await this.handle_data(dep.outputs, result.data);
 							}
 							if (result.type === "status") {
+								// A stream the page ended while it was starting counts as stopped in line
 								if (
 									result.original_msg === "process_starts" &&
-									dep.connection_type === "stream"
+									dep.connection_type === "stream" &&
+									!this.page_ended.has(dep_submission.data)
 								) {
 									stream_state = "open";
+									stream_ran = true;
+								}
+								// A WebRTC stream that handed its slot over at its time
+								// limit waits its turn again (see submit_over_webrtc). Not
+								// any "pending" status: progress of a running stream is one.
+								if (result.rejoining && dep.transport) {
+									stream_state = "waiting";
+									// Its connection ended: the remote media would hide the
+									// camera's own preview while it waits
+									this.end_live_stream(dep, dep_submission.data);
 								}
 								const { fn_index, ...status } = result;
 
 								// handle status updates here
 								if (result.stage === "complete") {
-									stream_state = "closed";
-									success.forEach((dep_id) => {
+									// A stream the page ended while in line never ran, so like a
+									// cancelled event it runs `.failure()`, not `.success()`
+									const stopped_in_line =
+										this.page_ended.has(dep_submission.data) && !stream_ran;
+									const chained = this.cancelled.has(dep_submission.data)
+										? []
+										: stopped_in_line
+											? failure
+											: success;
+									// Only a stream closes: on any other event, "closed" would
+									// reach its inputs and end a stream one of them is running.
+									// "ended": it ended for good (its function ended it, or its
+									// time ran out with on_time_limit="stop"), so its inputs stop
+									// sending instead of joining the queue again.
+									if (dep.connection_type === "stream") {
+										stream_state = result.stream_ended ? "ended" : "closed";
+									}
+									chained.forEach((dep_id) => {
 										this.dispatch({
 											type: "fn",
 											fn_index: dep_id,
@@ -560,7 +685,7 @@ export class DependencyManager {
 									});
 									this.dispatch_state_change_events(result);
 									// @ts-ignore
-									this.update_loading_status({
+									update_status({
 										...status,
 										status: status.stage,
 										fn_index: dep.id,
@@ -574,7 +699,7 @@ export class DependencyManager {
 								) {
 									this.dispatch_state_change_events(result);
 									// @ts-ignore
-									this.update_loading_status({
+									update_status({
 										...status,
 										status: status.stage,
 										fn_index: dep.id,
@@ -587,10 +712,10 @@ export class DependencyManager {
 											this.connection_lost = true;
 											this.on_connection_lost_cb();
 										}
-										this.update_loading_status({
+										update_status({
 											status: "complete",
 											fn_index: dep.id,
-											stream_state: null
+											stream_state: live_stream ? "closed" : null
 										});
 										this.update_loading_stati_state();
 										break submit_loop;
@@ -608,7 +733,7 @@ export class DependencyManager {
 										if (dep.connection_type === "stream") {
 											stream_state = "closed";
 										}
-										this.update_loading_status({
+										update_status({
 											status: "complete",
 											fn_index: dep.id,
 											stream_state,
@@ -638,22 +763,30 @@ export class DependencyManager {
 										// For example, if the input component is an output component (chatinterface)
 										dep.progress_targets.forEach((output_id) => {
 											if (dep.inputs.includes(output_id)) return;
+											// An output another listener is still writing shows that
+											// listener's status instead
+											const handed_over =
+												this.loading_stati.running_fns.has(output_id);
 											this.update_state_cb(
 												output_id,
 												{
-													loading_status: {
-														status: null
-													}
+													loading_status: handed_over
+														? this.loading_stati.current[output_id]
+														: { status: null }
 												},
 												false
 											);
 										});
-										unset_args.forEach((fn) => fn());
+										await dep_submission.data.acknowledge();
 										this.clear_submission(dep.id, dep_submission.data);
+										this.end_live_stream(dep, dep_submission.data);
 										this.dispatch_deferred(dep.id);
 										return;
 									}
 
+									if (dep.connection_type === "stream" && result.stream_ended) {
+										failed_stream_ended = true;
+									}
 									const _message = result?.message?.replace(
 										MESSAGE_QUOTE_RE,
 										(_, b) => b
@@ -670,7 +803,7 @@ export class DependencyManager {
 									throw new Error("Dependency function failed");
 								} else {
 									// @ts-ignore
-									this.update_loading_status({
+									update_status({
 										...status,
 										status: status.stage,
 										fn_index: dep.id,
@@ -681,44 +814,13 @@ export class DependencyManager {
 							}
 
 							if (result.type === "render") {
-								this.update_loading_status({
+								update_status({
 									status: "complete",
 									fn_index: dep.id,
 									stream_state: null
 								});
 								this.update_loading_stati_state();
-								const { layout, components, render_id, dependencies } =
-									result.data;
-
-								// update dependencies before the layout: re-rendering pushes
-								// props into reused components, and any event that fires
-								// (e.g. an accordion collapsing back to its declared state)
-								// must reach this render's listeners, not the previous one's.
-								const { by_id, by_event } = this.create(
-									dependencies as unknown as IDependency[]
-								);
-								this.register_loading_stati(by_id);
-
-								by_id.forEach((dep) =>
-									this.dependencies_by_fn.set(dep.id, dep)
-								);
-								by_event.forEach((dep, key) =>
-									this.dependencies_by_event.set(key, dep)
-								);
-								const current_deps = this.render_id_deps.get(render_id);
-								if (current_deps) {
-									current_deps.forEach((old_dep_id) => {
-										if (!by_id.has(old_dep_id)) {
-											this.dependencies_by_fn.delete(old_dep_id);
-										}
-									});
-								}
-								this.render_id_deps.set(
-									render_id,
-									new Set(Array.from(by_id.keys()))
-								);
-								this.rerender_cb(components, layout);
-								this.dispatch_load_events(by_id);
+								this.apply_render(result.data);
 								break submit_loop;
 							}
 
@@ -726,29 +828,43 @@ export class DependencyManager {
 								this.handle_log(result);
 							}
 						}
-						all.forEach((dep_id) => {
-							this.dispatch({
-								type: "fn",
-								fn_index: dep_id,
-								event_data: null,
-								target_id: target_id as number | undefined
+						await dep_submission.data.acknowledge();
+						// `cancel()` runs a cancelled run's chain
+						if (!this.cancelled.has(dep_submission.data)) {
+							all.forEach((dep_id) => {
+								this.dispatch({
+									type: "fn",
+									fn_index: dep_id,
+									event_data: null,
+									target_id: target_id as number | undefined
+								});
 							});
-						});
-						unset_args.forEach((fn) => fn());
+						}
 						this.clear_submission(dep.id, dep_submission.data);
+						this.end_live_stream(dep, dep_submission.data);
 						this.dispatch_deferred(dep.id);
 					}
 				} catch (error) {
-					this.update_loading_status({
+					// A chunk whose inputs could not be read does not end the open stream
+					if (sends_chunk && !active_submission) throw error;
+					// This run's own: with trigger_mode="multiple" the latest one
+					// may be another run, which acknowledging would close
+					await active_submission?.acknowledge();
+					update_status({
 						status: "error",
 						fn_index: dep.id,
 						eta: 0,
 						queue: false,
-						stream_state: null
+						stream_state: live_stream
+							? "closed"
+							: failed_stream_ended
+								? "ended"
+								: null
 					});
 					this.update_loading_stati_state();
 					if (active_submission) {
 						this.clear_submission(dep.id, active_submission);
+						this.end_live_stream(dep, active_submission);
 					}
 					failure.forEach((dep_id) => {
 						this.dispatch({
@@ -759,10 +875,221 @@ export class DependencyManager {
 						});
 					});
 					this.dispatch_deferred(dep.id);
+				} finally {
+					unset_args.forEach((fn) => fn());
+					if (start && this.starting.get(dep.id) === start) {
+						this.starting.delete(dep.id);
+					}
 				}
+			})
+		);
+		const failed = results.find((result) => result.status === "rejected");
+		if (failed) throw failed.reason;
+	}
+
+	/** Builds the block a `gr.render` function returned, with its events. */
+	apply_render(render_data: any): void {
+		const { layout, components, render_id, dependencies } = render_data;
+
+		// update dependencies before the layout: re-rendering pushes
+		// props into reused components, and any event that fires
+		// (e.g. an accordion collapsing back to its declared state)
+		// must reach this render's listeners, not the previous one's.
+		const { by_id, by_event } = this.create(
+			dependencies as unknown as IDependency[]
+		);
+		this.register_loading_stati(by_id);
+
+		by_id.forEach((dep) => this.dependencies_by_fn.set(dep.id, dep));
+		by_event.forEach((dep, key) => this.dependencies_by_event.set(key, dep));
+		const current_deps = this.render_id_deps.get(render_id);
+		if (current_deps) {
+			current_deps.forEach((old_dep_id) => {
+				if (!by_id.has(old_dep_id)) {
+					this.dependencies_by_fn.delete(old_dep_id);
+				}
+			});
+		}
+		this.render_id_deps.set(render_id, new Set(Array.from(by_id.keys())));
+		this.rerender_cb(components, layout);
+		this.dispatch_load_events(by_id);
+	}
+
+	get_resumable_events(): ResumableJob[] {
+		return this.client
+			.get_resumable_events()
+			.filter(({ fn_index }) => this.dependencies_by_fn.has(fn_index));
+	}
+
+	/**
+	 * Ends a resumed stream event and applies its outputs up to the end. Returns
+	 * how it ended ("cancelled" if still in line), "gone" if the server no longer
+	 * has it, or null if the messages stopped without an end.
+	 */
+	async end_resumed_stream(
+		submission: ReturnType<Client["resume_jobs"]>[number],
+		outputs: number[]
+	): Promise<"complete" | "cancelled" | "error" | "gone" | null> {
+		// In any state, the server replays what it sent and then reports the end,
+		// so nothing depends on connection or worker timing
+		submission.close_stream({ read_to_end: true });
+		let started = false;
+		for await (const result of submission) {
+			if (result?.type === "data") {
+				await this.handle_data(outputs, result.data);
+				continue;
+			}
+			if (result?.type !== "status") continue;
+			if (result.original_msg === "process_starts") started = true;
+			this.dispatch_state_change_events(result);
+			if (result.stage === "complete") {
+				return started ? "complete" : "cancelled";
+			}
+			if (result.stage === "error") {
+				return result.session_not_found ? "gone" : "error";
 			}
 		}
-		return;
+		return null;
+	}
+
+	async resume(
+		events: ResumableJob[] = this.get_resumable_events()
+	): Promise<void> {
+		const submissions = this.client.resume_jobs(events);
+		await Promise.all(
+			events.map(async ({ fn_index }, index) => {
+				const dep = this.dependencies_by_fn.get(fn_index);
+				if (!dep) return;
+
+				const submission = submissions[index];
+				if (dep.connection_type === "stream") {
+					// A stream does not outlive the page: its input came from the page
+					// that was reloaded, so the event would only hold a concurrency
+					// slot until it timed out. End it; the component starts a new one.
+					const outcome = await this.end_resumed_stream(
+						submission,
+						dep.outputs
+					);
+					await submission.acknowledge();
+					if (outcome === "gone" || outcome === null) return;
+					const { success, failure, all } = dep.get_triggers();
+					const chained =
+						outcome === "error"
+							? failure
+							: outcome === "cancelled"
+								? [...failure, ...all]
+								: [...success, ...all];
+					for (const dep_id of chained) {
+						this.dispatch({ type: "fn", fn_index: dep_id, event_data: null });
+					}
+					return;
+				}
+				this.submissions.set(fn_index, submission);
+				this.loading_stati.update({
+					status: "pending",
+					fn_index,
+					stream_state: null
+				});
+				await this.update_loading_stati_state();
+				// The events chained to this one with `.then()`, `.success()` and
+				// `.failure()`, which a refresh in the middle of the run must not
+				// cut off (e.g. `gr.ChatInterface` saves the history in one).
+				const { success, failure, all } = dep.get_triggers();
+				let outcome: "complete" | "error" | null = null;
+
+				try {
+					for await (const result of submission) {
+						if (result.type === "data") {
+							await this.handle_data(dep.outputs, result.data);
+						} else if (result.type === "log") {
+							this.handle_log(result);
+						} else if (result.type === "render") {
+							// A render function that was running when the page was
+							// reloaded: build its block, as a run that was not
+							// interrupted would
+							this.loading_stati.update({
+								status: "complete",
+								fn_index,
+								stream_state: null
+							});
+							await this.update_loading_stati_state();
+							this.apply_render(result.data);
+							break;
+						} else if (
+							result.type === "status" &&
+							result.stage === "error" &&
+							result.session_not_found
+						) {
+							// The server answered but no longer has the job (e.g. it
+							// restarted), so there is nothing to resume: this is not
+							// the job failing, and the page keeps what it restored.
+							this.loading_stati.update({
+								status: "complete",
+								fn_index,
+								stream_state: null
+							});
+							await this.update_loading_stati_state();
+							break;
+						} else if (result.type === "status") {
+							this.loading_stati.update({
+								status: result.stage,
+								fn_index,
+								stream_state: null,
+								queue: result.queue,
+								size: result.size,
+								position: result.position,
+								eta: result.eta,
+								progress_data: result.progress_data,
+								time_limit: result.time_limit,
+								used_cache: result.used_cache,
+								cache_duration: result.cache_duration,
+								avg_time: result.avg_time
+							});
+							await this.update_loading_stati_state();
+							if (result.stage === "complete" || result.stage === "error") {
+								outcome = result.stage;
+								this.dispatch_state_change_events(result);
+								break;
+							}
+						}
+					}
+				} catch (error) {
+					// Settle the restored status, or it stays pending for good
+					this.loading_stati.update({
+						status: "error",
+						fn_index,
+						stream_state: null
+					});
+					await this.update_loading_stati_state();
+					throw error;
+				} finally {
+					await submission.acknowledge();
+					this.clear_submission(fn_index, submission);
+				}
+				// A stream that ended without a final status
+				if (outcome === null && this.loading_stati.is_running(fn_index)) {
+					this.loading_stati.update({
+						status: "complete",
+						fn_index,
+						stream_state: null
+					});
+					await this.update_loading_stati_state();
+				}
+				if (outcome !== null) {
+					// As for a run that was not interrupted: `.then()` and
+					// `.success()` follow a completed run, `.failure()` a failed one.
+					const chained =
+						outcome === "complete" ? [...success, ...all] : failure;
+					for (const dep_id of chained) {
+						this.dispatch({
+							type: "fn",
+							fn_index: dep_id,
+							event_data: null
+						});
+					}
+				}
+			})
+		);
 	}
 
 	/**
@@ -829,7 +1156,9 @@ export class DependencyManager {
 	 * @param outputs the ids of the output components
 	 * @param data the data to update the components with
 	 * */
-	async handle_data(outputs: number[], data: unknown[]) {
+	async handle_data(outputs: number[], data: unknown[] | undefined) {
+		// An event that ends without outputs (e.g. a stream taken out of the line)
+		if (!data) return;
 		await Promise.all(
 			outputs.map(async (output_id, i) => {
 				const _data = data[i] === undefined ? NOVALUE : data[i];
@@ -862,6 +1191,12 @@ export class DependencyManager {
 							true
 						);
 					}
+				} else if (
+					typeof MediaStream !== "undefined" &&
+					_data instanceof MediaStream
+				) {
+					// Live media of a WebRTC stream; the value stays as is
+					await this.update_state_cb(output_id, { live_stream: _data }, false);
 				} else {
 					await this.update_state_cb(output_id, { value: _data }, false);
 				}
@@ -890,7 +1225,21 @@ export class DependencyManager {
 		);
 	}
 
+	/** Writes a listener's event args to a component without restoring them */
+	async write_event_args(
+		id: number,
+		args: Record<string, unknown>
+	): Promise<void> {
+		if (Object.keys(args).length === 0) return;
+		if (!(await this.get_state_cb?.(id))) return;
+		await this.update_state_cb(id, args, false);
+	}
+
 	/** Sets the event arguments for a specific component
+	 *
+	 * Listeners running at the same time share one hold, counted before any
+	 * await. The last to finish restores the original values, and the hold stays
+	 * until they are back, so a listener starting meanwhile joins it.
 	 *
 	 * @param id the id of the component to set the event arguments for
 	 * @param args the event arguments to set
@@ -900,24 +1249,57 @@ export class DependencyManager {
 		id: number,
 		args: Record<string, unknown>
 	): Promise<() => void> {
-		let current_args: Record<string, unknown> = {};
-		const current_state = await this.get_state_cb?.(id);
-		if (!current_state) return () => {};
-		for (const [key] of Object.entries(args)) {
-			current_args[key] = current_state?.[key] ?? null;
-		}
-
-		if (Object.keys(args).length === 0) {
-			return () => {
-				// do nothing
-			};
-		}
-
-		await this.update_state_cb(id, args, false);
-
-		return () => {
-			this.update_state_cb(id, current_args, false);
+		if (Object.keys(args).length === 0) return () => {};
+		const hold = this.event_args_holds.get(id) ?? {
+			count: 0,
+			original: {},
+			applied: {}
 		};
+		this.event_args_holds.set(id, hold);
+		hold.count++;
+		let released = false;
+		const release = (): void => {
+			if (released) return;
+			released = true;
+			hold.count--;
+			if (hold.count > 0) return;
+			const forget = (): void => {
+				if (this.event_args_holds.get(id) !== hold) return;
+				if (hold.count === 0) {
+					this.event_args_holds.delete(id);
+				} else {
+					// A listener joined while restoring: put its values back
+					this.update_state_cb(id, hold.applied, false);
+				}
+			};
+			if (Object.keys(hold.original).length === 0) {
+				forget();
+				return;
+			}
+			Promise.resolve(this.update_state_cb(id, hold.original, false)).then(
+				forget,
+				forget
+			);
+		};
+
+		try {
+			const current_state = await this.get_state_cb?.(id);
+			if (!current_state) {
+				release();
+				return () => {};
+			}
+			for (const key of Object.keys(args)) {
+				if (!(key in hold.original)) {
+					hold.original[key] = current_state[key] ?? null;
+				}
+			}
+			hold.applied = args;
+			await this.update_state_cb(id, args, false);
+		} catch (error) {
+			release();
+			throw error;
+		}
+		return release;
 	}
 
 	async cancel(ids: number[] | undefined): Promise<void> {
@@ -929,15 +1311,20 @@ export class DependencyManager {
 		for (const id of ids) {
 			const submission = this.submissions.get(id);
 			if (submission) {
+				this.cancelled.add(submission);
 				await submission.cancel();
-				this.update_loading_status({
-					status: "complete",
-					fn_index: id,
-					eta: 0,
-					queue: false,
-					stream_state: null
-				});
-				this.update_loading_stati_state();
+				// Unless a new run of the event (e.g. a WebRTC stream started again)
+				// took its place meanwhile
+				if (this.submissions.get(id) === submission) {
+					this.update_loading_status({
+						status: "complete",
+						fn_index: id,
+						eta: 0,
+						queue: false,
+						stream_state: null
+					});
+					this.update_loading_stati_state();
+				}
 				const target_id = this.submission_trigger_ids.get(id) ?? undefined;
 				this.clear_submission(id, submission);
 				// Need to trigger any dependencies that are waiting for this one to complete
@@ -965,9 +1352,11 @@ export class DependencyManager {
 	}
 
 	dispatch_load_events(
-		dependencies: Map<number, Dependency> = this.dependencies_by_fn
+		dependencies: Map<number, Dependency> = this.dependencies_by_fn,
+		excluded_fn_indices: Set<number> = new Set()
 	) {
 		dependencies.forEach((dep) => {
+			if (excluded_fn_indices.has(dep.id)) return;
 			dep.targets.forEach(([target_id, event_name]) => {
 				if (event_name === "load") {
 					this.dispatch({
@@ -998,11 +1387,17 @@ export class DependencyManager {
 		const fn_ids = this.get_fns_from_targets(id);
 
 		for (const fn_id of fn_ids) {
+			// Other events of the component (e.g. start_recording) keep running
+			if (this.dependencies_by_fn.get(fn_id)?.connection_type !== "stream") {
+				continue;
+			}
 			const submission = this.submissions.get(fn_id);
 			if (submission) {
-				submission.close_stream();
-				this.clear_submission(fn_id);
+				this.end_stream_run(fn_id, submission);
 			}
+			// A start still on its way ends as soon as it has a run
+			const start = this.starting.get(fn_id);
+			if (start) start.stopped = true;
 
 			this.update_loading_status({
 				status: "complete",
@@ -1014,6 +1409,20 @@ export class DependencyManager {
 		}
 
 		this.update_loading_stati_state();
+	}
+
+	/**
+	 * Ends a stream run the page closes. The server still delivers its pending
+	 * outputs and then reports how it ended, for `.success()` / `.failure()`.
+	 */
+	end_stream_run(
+		fn_id: number,
+		submission: ReturnType<Client["submit"]>
+	): void {
+		if (this.page_ended.has(submission)) return;
+		this.page_ended.add(submission);
+		submission.close_stream({ read_to_end: true });
+		this.clear_submission(fn_id, submission);
 	}
 
 	clear_submission(

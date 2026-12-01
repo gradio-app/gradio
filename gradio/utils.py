@@ -10,12 +10,16 @@ import importlib.metadata
 import importlib.resources
 import inspect
 import json
+import math
+import numbers
 import os
+import pickle as pkl
 import pkgutil
 import posixpath
 import re
 import shutil
 import site
+import socket
 import subprocess
 import sys
 import tempfile
@@ -29,14 +33,15 @@ import warnings
 from abc import ABC, abstractmethod
 from collections import OrderedDict
 from collections.abc import (
+    Awaitable,
     Callable,
     Hashable,
-    Iterable,
     Iterator,
     MutableMapping,
     Sequence,
 )
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
+from contextvars import ContextVar
 from functools import wraps
 from io import BytesIO
 from pathlib import Path
@@ -47,6 +52,7 @@ from typing import (
     Generic,
     Literal,
     Optional,
+    ParamSpec,
     TypeVar,
     get_args,
     get_origin,
@@ -54,12 +60,11 @@ from typing import (
 
 import anyio
 import gradio_client.utils as client_utils
-import httpx
+import httpx2
 import orjson
 from gradio_client.documentation import document
 from gradio_client.exceptions import AppError
 from packaging import version
-from typing_extensions import ParamSpec
 
 import gradio
 from gradio import themes
@@ -75,9 +80,10 @@ from gradio.themes import Default as DefaultTheme
 from gradio.themes import ThemeClass as Theme
 
 if TYPE_CHECKING:  # Only import for type checking (is False at runtime).
+    from gradio_components.button import Button
+
     from gradio.blocks import BlockContext, Blocks
-    from gradio.components import Component
-    from gradio.components.button import Button
+    from gradio.components.base import Component
     from gradio.routes import App, Request
     from gradio.state_holder import SessionState
 
@@ -110,29 +116,6 @@ def get_package_version() -> str:
         return version
     except Exception:
         return ""
-
-
-def safe_get_lock() -> asyncio.Lock:
-    """Get asyncio.Lock() without fear of getting an Exception.
-
-    Needed because in reload mode we import the Blocks object outside
-    the main thread.
-    """
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-    return asyncio.Lock()
-
-
-def safe_get_stop_event() -> asyncio.Event:
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-    return asyncio.Event()
 
 
 class DynamicBoolean(int):
@@ -516,8 +499,11 @@ def reassign_pending_event_fns(new_blocks: "Blocks"):
         yield from list(queue.event_ids_to_events.values())
 
     for event in all_events():
-        new_fn = new_fns_by_api_name.get(event.fn.api_name)
-        if new_fn is not None and new_fn.connection == event.fn.connection:
+        fn = getattr(event, "fn", None)
+        if fn is None:
+            continue
+        new_fn = new_fns_by_api_name.get(fn.api_name)
+        if new_fn is not None and new_fn.connection == fn.connection:
             event.fn = new_fn
 
 
@@ -573,6 +559,29 @@ def colab_check() -> bool:
     return is_colab
 
 
+def get_browser_streams() -> Literal["auto", "per_event", "per_session"]:
+    """
+    How browsers receive queued events' messages, from GRADIO_BROWSER_STREAMS:
+    "per_event" (sse_v4, one request per event), "per_session" (the session's
+    shared stream), or "auto", which uses per_event when the browser speaks
+    HTTP/2 or later to the app and per_session on HTTP/1.1.
+    """
+    modes: dict[str, Literal["auto", "per_event", "per_session"]] = {
+        "auto": "auto",
+        "per_event": "per_event",
+        "per_session": "per_session",
+    }
+    value = os.environ.get("GRADIO_BROWSER_STREAMS", "auto").strip().lower()
+    mode = modes.get(value)
+    if mode is None:
+        warnings.warn(
+            f"Ignoring GRADIO_BROWSER_STREAMS={value!r}: expected 'auto', "
+            "'per_event' or 'per_session'."
+        )
+        return "auto"
+    return mode
+
+
 def is_hosted_notebook() -> bool:
     """
     Check if Gradio app is launching from a hosted notebook such as Kaggle or Sagemaker.
@@ -606,7 +615,7 @@ def get_space() -> str | None:
 
 
 def is_zero_gpu_space() -> bool:
-    return os.getenv("SPACES_ZERO_GPU") == "true"
+    return os.getenv("SPACES_ZERO_GPU") in ("1", "true")
 
 
 def get_theme(theme: Theme | str | None) -> Theme:
@@ -636,10 +645,10 @@ def download_if_url(article: str) -> str:
         return article
 
     try:
-        response = httpx.get(article, timeout=3)
-        if response.status_code == httpx.codes.OK:  # pylint: disable=no-member
+        response = httpx2.get(article, timeout=3)
+        if response.status_code == httpx2.codes.OK:  # pylint: disable=no-member
             article = response.text
-    except (httpx.InvalidURL, httpx.RequestError, httpx.TimeoutException):
+    except (httpx2.InvalidURL, httpx2.RequestError, httpx2.TimeoutException):
         pass
 
     return article
@@ -752,6 +761,11 @@ def assert_configs_are_equivalent_besides_ids(
             config1["dependencies"], config2["dependencies"], strict=False
         ):
             for t1, t2 in zip(d1.pop("targets"), d2.pop("targets"), strict=False):
+                # Steps chained with .then() / .success() have no target component
+                if t1[0] is None or t2[0] is None:
+                    if t1 != t2:
+                        raise ValueError(f"{t1} does not match {t2}")
+                    continue
                 assert_same_components(t1[0], t2[0])
             for i1, i2 in zip(d1.pop("inputs"), d2.pop("inputs"), strict=False):
                 assert_same_components(i1, i2)
@@ -824,7 +838,7 @@ def core_gradio_components():
     return [
         class_
         for class_ in get_all_components()
-        if class_.__module__.startswith("gradio.")
+        if class_.__module__.startswith(("gradio.", "gradio_components."))
     ]
 
 
@@ -839,16 +853,26 @@ def component_or_layout_class(cls_name: str) -> "type[Component] | type[BlockCon
     cls: the component class
     """
     import gradio.components as components_module
-    from gradio.components import Component
+    from gradio import _components_package
+    from gradio.components.base import Component
+
+    modules = [components_module]
+    if _components_package.is_installed():
+        # Importing it defines every built-in component, so that each is found below
+        modules.append(_components_package.require("this component"))
 
     components = {c.__name__.lower(): c for c in get_all_components()}
     # add aliases such as 'text'
-    for name, cls in components_module.__dict__.items():
-        if isinstance(cls, type) and issubclass(cls, Component):
-            components[name.lower()] = cls
+    for module in modules:
+        for name, cls in module.__dict__.items():
+            if isinstance(cls, type) and issubclass(cls, Component):
+                components[name.lower()] = cls
 
     if cls_name.replace("_", "") in components:
         return components[cls_name.replace("_", "")]
+
+    if not _components_package.is_installed():
+        raise _components_package.not_installed_error(f"the {cls_name!r} component")
 
     raise ValueError(
         f"No such component or layout: {cls_name}. "
@@ -924,6 +948,127 @@ class SyncToAsyncIterator:
 
 async def async_iteration(iterator):
     return await anext(iterator)
+
+
+def is_generator_function(fn: Any) -> bool:
+    return inspect.isgeneratorfunction(fn) or inspect.isasyncgenfunction(fn)
+
+
+def check_stream_generator(fn: Callable) -> None:
+    """A generator function given to `.stream()` gets the inputs' values with
+    `send()`, so it is called with the special parameters only (gr.Request and
+    the like)."""
+    name = getattr(fn, "__name__", "The function")
+    if hasattr(fn, "cache"):
+        raise ValueError(
+            f"{name}() is a generator that the stream sends values to, so its "
+            "outputs depend on what it was sent before and gr.cache cannot "
+            "cache them."
+        )
+    takes = [p.name for p in get_positional_input_parameters(fn)]
+    # *args would take them as well, and fail on the first value
+    takes += [
+        f"*{p.name}"
+        for p in inspect.signature(fn).parameters.values()
+        if p.kind is p.VAR_POSITIONAL
+    ]
+    if takes:
+        raise ValueError(
+            f"{name}() is a generator, so the stream sends it the inputs' values "
+            "with send() (`value = yield output`) instead of passing them as "
+            f"arguments, but it takes {', '.join(takes)}. Remove those "
+            "parameters, or make it a plain function that returns its outputs."
+        )
+
+
+class StreamGenerator:
+    """
+    The generator of one stream whose function is a generator: each value the
+    stream sends goes in with `send()`, and what the generator yields next is
+    the output for it. The generator is created and started on the first value,
+    so that a `@spaces.GPU` one gets its GPU when the stream starts, and what
+    it yields first is dropped: nothing has been sent yet that it answers.
+
+    Steps never overlap, and closing waits for a running step, since a
+    generator cannot be closed while it runs. A sync generator runs in a worker
+    thread (`run_in_thread`), an async one on the loop. `step()` returns
+    `ENDED` once the generator has returned or the stream has closed it.
+    """
+
+    ENDED: Any = object()
+
+    def __init__(
+        self,
+        create: Callable[[], Any],
+        is_async: bool,
+        run_in_thread: Callable[..., Awaitable[Any]] | None = None,
+    ) -> None:
+        self.create = create
+        self.is_async = is_async
+        self.run_in_thread = run_in_thread or anyio.to_thread.run_sync
+        self.generator: Any = None
+        self.done = False
+        # What it yielded for the last value sent, which its stream's
+        # completion shows again once it returns (see Blocks)
+        self.last: Any = None
+        # A sync generator's steps run in threads, an async one's on the loop
+        self.thread_lock = threading.Lock()
+        self.loop_lock: asyncio.Lock | None = None
+
+    def step_sync(self, value: Any) -> Any:
+        """One step of a sync generator, in the calling thread."""
+        with self.thread_lock:
+            if self.done:
+                return self.ENDED
+            try:
+                if self.generator is None:
+                    self.generator = self.create()
+                    next(self.generator)
+                return self.generator.send(value)
+            except StopIteration:
+                self.done = True
+                return self.ENDED
+            except BaseException:
+                self.done = True
+                raise
+
+    async def step(self, value: Any) -> Any:
+        if not self.is_async:
+            return await self.run_in_thread(self.step_sync, value)
+        if self.loop_lock is None:
+            self.loop_lock = asyncio.Lock()
+        async with self.loop_lock:
+            if self.done:
+                return self.ENDED
+            try:
+                if self.generator is None:
+                    self.generator = self.create()
+                    await anext(self.generator)
+                return await self.generator.asend(value)
+            except StopAsyncIteration:
+                self.done = True
+                return self.ENDED
+            except BaseException:
+                self.done = True
+                raise
+
+    def close_sync(self) -> None:
+        """Closes a sync generator, after the step that is running, if any."""
+        with self.thread_lock:
+            self.done = True
+            if self.generator is not None:
+                self.generator.close()
+
+    async def aclose(self) -> None:
+        if not self.is_async:
+            await self.run_in_thread(self.close_sync)
+            return
+        if self.loop_lock is None:
+            self.loop_lock = asyncio.Lock()
+        async with self.loop_lock:
+            self.done = True
+            if self.generator is not None:
+                await self.generator.aclose()
 
 
 @contextmanager
@@ -1030,10 +1175,10 @@ def append_unique_suffix(name: str, list_of_names: list[str]):
 def validate_url(possible_url: str) -> bool:
     headers = {"User-Agent": "gradio (https://gradio.app/; gradio-team@huggingface.co)"}
     try:
-        head_request = httpx.head(possible_url, headers=headers, follow_redirects=True)
+        head_request = httpx2.head(possible_url, headers=headers, follow_redirects=True)
         # some URLs, such as AWS S3 presigned URLs, return a 405 or a 403 for HEAD requests
         if head_request.status_code in (403, 405):
-            return httpx.get(
+            return httpx2.get(
                 possible_url, headers=headers, follow_redirects=True
             ).is_success
         return head_request.is_success
@@ -1047,43 +1192,38 @@ def is_prop_update(val):
 
 def function_wrapper(
     f: Callable,
-    before_fn: Callable | None = None,
-    before_args: Iterable | None = None,
-    after_fn: Callable | None = None,
-    after_args: Iterable | None = None,
+    context_factory: Callable[[], AbstractContextManager],
 ):
-    before_args = [] if before_args is None else before_args
-    after_args = [] if after_args is None else after_args
+    """Run each call or generator step in a fresh context, exiting before yielding."""
     if inspect.isasyncgenfunction(f):
 
         @functools.wraps(f)
         async def asyncgen_wrapper(*args, **kwargs):
-            iterator = f(*args, **kwargs)
-            while True:
-                if before_fn:
-                    before_fn(*before_args)
-                try:
-                    response = await iterator.__anext__()
-                except StopAsyncIteration:
-                    if after_fn:
-                        after_fn(*after_args)
-                    break
-                if after_fn:
-                    after_fn(*after_args)
-                yield response
+            with context_factory():
+                iterator = f(*args, **kwargs)
+            # What the caller sends goes on to `f`'s generator (a .stream()
+            # generator gets its values this way); next() sends None
+            sent = None
+            try:
+                while True:
+                    try:
+                        with context_factory():
+                            response = await iterator.asend(sent)
+                    except StopAsyncIteration:
+                        break
+                    sent = yield response
+            finally:
+                with context_factory():
+                    await iterator.aclose()
 
         return asyncgen_wrapper
 
-    elif asyncio.iscoroutinefunction(f):
+    elif inspect.iscoroutinefunction(f):
 
         @functools.wraps(f)
         async def async_wrapper(*args, **kwargs):
-            if before_fn:
-                before_fn(*before_args)
-            response = await f(*args, **kwargs)
-            if after_fn:
-                after_fn(*after_args)
-            return response
+            with context_factory():
+                return await f(*args, **kwargs)
 
         return async_wrapper
 
@@ -1091,19 +1231,22 @@ def function_wrapper(
 
         @functools.wraps(f)
         def gen_wrapper(*args, **kwargs):
-            iterator = f(*args, **kwargs)
-            while True:
-                if before_fn:
-                    before_fn(*before_args)
-                try:
-                    response = next(iterator)
-                except StopIteration:
-                    if after_fn:
-                        after_fn(*after_args)
-                    break
-                if after_fn:
-                    after_fn(*after_args)
-                yield response
+            with context_factory():
+                iterator = f(*args, **kwargs)
+            # What the caller sends goes on to `f`'s generator (a .stream()
+            # generator gets its values this way); next() sends None
+            sent = None
+            try:
+                while True:
+                    try:
+                        with context_factory():
+                            response = iterator.send(sent)
+                    except StopIteration:
+                        break
+                    sent = yield response
+            finally:
+                with context_factory():
+                    iterator.close()
 
         return gen_wrapper
 
@@ -1111,12 +1254,8 @@ def function_wrapper(
 
         @functools.wraps(f)
         def wrapper(*args, **kwargs):
-            if before_fn:
-                before_fn(*before_args)
-            response = f(*args, **kwargs)
-            if after_fn:
-                after_fn(*after_args)
-            return response
+            with context_factory():
+                return f(*args, **kwargs)
 
         return wrapper
 
@@ -1129,29 +1268,25 @@ def get_function_with_locals(
     request: "Request | None",
     state: "SessionState | None",
 ):
-    def before_fn(blocks, event_id):
+    def set_and_reset(stack: ExitStack, var: ContextVar[V], value: V):
+        stack.callback(var.reset, var.set(value))
+
+    @contextmanager
+    def context():
         from gradio.context import LocalContext
+        from gradio.zerogpu import maybe_setup_zerogpu_context
 
-        LocalContext.blocks.set(blocks)
-        LocalContext.in_event_listener.set(in_event_listener)
-        LocalContext.event_id.set(event_id)
-        LocalContext.request.set(request)
-        if state:
-            LocalContext.blocks_config.set(state.blocks_config)
+        with ExitStack() as stack:
+            set_and_reset(stack, LocalContext.blocks, blocks)
+            set_and_reset(stack, LocalContext.in_event_listener, in_event_listener)
+            set_and_reset(stack, LocalContext.event_id, event_id)
+            set_and_reset(stack, LocalContext.request, request)
+            if state:
+                set_and_reset(stack, LocalContext.blocks_config, state.blocks_config)
+            with maybe_setup_zerogpu_context(blocks, request):
+                yield
 
-    def after_fn():
-        from gradio.context import LocalContext
-
-        LocalContext.in_event_listener.set(False)
-        LocalContext.request.set(None)
-        LocalContext.blocks_config.set(None)
-
-    return function_wrapper(
-        fn,
-        before_fn=before_fn,
-        before_args=(blocks, event_id),
-        after_fn=after_fn,
-    )
+    return function_wrapper(fn, context)
 
 
 async def cancel_tasks(task_ids: set[str]) -> list[str]:
@@ -1168,6 +1303,26 @@ async def cancel_tasks(task_ids: set[str]) -> list[str]:
             task.cancel()
     await asyncio.gather(*matching_tasks, return_exceptions=True)
     return event_ids
+
+
+async def cancel_event_tasks(event_ids: set[str]) -> list[str]:
+    """Cancels the queue tasks running exactly these events, and returns the ids
+    of the events it cancelled. Batched runs have no task name (see
+    `set_task_name`), so they are never cancelled here: they also carry other
+    sessions' events."""
+    matching_tasks = []
+    cancelled = []
+    for task in asyncio.all_tasks():
+        name = task.get_name()
+        if "<gradio-sep>" not in name:
+            continue
+        event_id = name.split("<gradio-sep>")[1]
+        if event_id in event_ids:
+            matching_tasks.append(task)
+            cancelled.append(event_id)
+            task.cancel()
+    await asyncio.gather(*matching_tasks, return_exceptions=True)
+    return cancelled
 
 
 def set_task_name(task, session_hash: str, fn_index: int, event_id: str, batch: bool):
@@ -1698,6 +1853,21 @@ def get_function_params(func: Callable) -> list[tuple[str, bool, Any, Any]]:
     return params_info
 
 
+def check_transport(fn: Any, transport: Any) -> None:
+    """Raises for a handler class from `gradio.streaming` without `transport=`:
+    it needs a transport that runs it for the whole stream. A handler exists
+    only once its module is imported, so this never imports it (nor numpy)."""
+    handlers = sys.modules.get("gradio.streaming.handlers")
+    if transport is None and handlers is not None and handlers.is_handler(fn):
+        name = getattr(fn, "__name__", type(fn).__name__)
+        raise ValueError(
+            f"{name} is a stream handler class, which runs only on a stream "
+            'with transport="webrtc": pass it to an event listener such as '
+            '.stream(), or to gr.Server.api(), with transport="webrtc", or '
+            "pass a function instead."
+        )
+
+
 def get_return_types(func: Callable) -> list:
     return_hint = inspect.signature(func).return_annotation
 
@@ -1816,7 +1986,7 @@ def connect_heartbeat(config: BlocksConfigDict, blocks, fns=None) -> bool:
     Determines whether a heartbeat is required for a given config.
     """
     from gradio.caching import Cache
-    from gradio.components import State
+    from gradio.components.state import State
 
     any_state = any(isinstance(block, State) for block in blocks)
     any_unload = False
@@ -2206,10 +2376,66 @@ def set_default_buttons(
     buttons: "Sequence[str | Button] | None" = None,
     default_buttons: list[str] | None = None,
 ) -> "Sequence[str | Button]":
-    from gradio.components.button import Button
+    from gradio_components.button import Button
 
     if buttons is None:
         return default_buttons or []
     else:
         [btn.unrender() for btn in buttons if isinstance(btn, Button)]
         return buttons
+
+
+def resolve_resume_sessions(resume_sessions: bool | None) -> bool:
+    """The `resume_sessions` setting of `launch()`, falling back to the
+    GRADIO_RESUME_SESSIONS environment variable, and to True."""
+    if resume_sessions is not None:
+        return resume_sessions
+    value = os.environ.get("GRADIO_RESUME_SESSIONS", "True").strip().lower()
+    return value not in ("false", "0", "no", "off")
+
+
+class ShmFdQueue(Generic[T]):
+    def __init__(self):
+        self._rx, self._tx = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+
+    def close(self):
+        self._rx.close()
+        self._tx.close()
+
+    def get(self) -> T:
+        _, (fd,), _, _ = socket.recv_fds(self._rx, 1, 1)
+        with open(fd, "rb") as f:
+            f.seek(0)
+            return pkl.load(f)
+
+    def put(self, obj: T):
+        with tempfile.TemporaryFile(dir="/dev/shm") as f:
+            pkl.dump(obj, f)
+            f.flush()
+            socket.send_fds(self._tx, [b"\0"], [f.fileno()])
+
+
+def is_eta_number(eta: Any) -> bool:
+    return isinstance(eta, numbers.Real) and not isinstance(eta, bool)
+
+
+def validate_eta(eta: Any) -> None:
+    """Raises if an event listener's `eta=` is not None, a regular (non-async)
+    function, or a non-negative finite number of seconds."""
+    if eta is None:
+        return
+    if callable(eta):
+        if inspect.iscoroutinefunction(eta) or inspect.isasyncgenfunction(eta):
+            raise TypeError(
+                "`eta` must be a regular function returning a number of seconds, "
+                f"not an async function: {eta!r}"
+            )
+        return
+    if not is_eta_number(eta):
+        raise TypeError(
+            f"`eta` must be a number of seconds or a function, got {type(eta).__name__}: {eta!r}"
+        )
+    if not math.isfinite(eta) or eta < 0:
+        raise ValueError(
+            f"`eta` must be a non-negative, finite number of seconds, got {eta!r}"
+        )

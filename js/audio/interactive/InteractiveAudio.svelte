@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy } from "svelte";
+	import { onDestroy, untrack } from "svelte";
 	import { Upload, ModifyUpload } from "@gradio/upload";
 	import { prepare_files, type FileData, type Client } from "@gradio/client";
 	import { BlockLabel, ShareButton, CustomButton } from "@gradio/atoms";
@@ -12,10 +12,15 @@
 	import type { I18nFormatter } from "js/core/src/gradio_helper";
 	import AudioRecorder from "../recorder/AudioRecorder.svelte";
 	import StreamAudio from "../streaming/StreamAudio.svelte";
+	import LiveAudio from "../shared/LiveAudio.svelte";
 	import { init_media_recorder } from "../streaming/media_recorder";
 	import type { IMediaRecorderConstructor } from "extendable-media-recorder";
 	import { SelectSource } from "@gradio/atoms";
-	import type { WaveformOptions, SubtitleData } from "../shared/types";
+	import type {
+		WaveformOptions,
+		MicrophoneOptions,
+		SubtitleData
+	} from "../shared/types";
 	import type { CustomButton as CustomButtonType } from "@gradio/utils";
 
 	let {
@@ -30,10 +35,14 @@
 		sources = ["microphone", "upload"],
 		pending = false,
 		streaming = false,
+		stream_transport = null,
+		live_stream = null,
+		queue_detail = null,
 		i18n,
 		waveform_settings,
 		trim_region_settings = {},
 		waveform_options = {},
+		microphone_options = {},
 		dragging = $bindable(false),
 		active_source = $bindable<"microphone" | "upload">("microphone"),
 		handle_reset_value = () => {},
@@ -52,6 +61,7 @@
 		stream_state = "closed",
 		onchange,
 		onstream,
+		onlivestream,
 		onedit,
 		onplay,
 		onpause,
@@ -81,10 +91,14 @@
 			| ["upload", "microphone"];
 		pending?: boolean;
 		streaming?: boolean;
+		stream_transport?: string | null;
+		live_stream?: MediaStream | null;
+		queue_detail?: string | null;
 		i18n: I18nFormatter;
 		waveform_settings: Record<string, any>;
 		trim_region_settings?: Record<string, any>;
 		waveform_options?: WaveformOptions;
+		microphone_options?: MicrophoneOptions;
 		dragging?: boolean;
 		active_source?: "microphone" | "upload";
 		handle_reset_value?: () => void;
@@ -100,9 +114,11 @@
 		initial_value?: FileData | null;
 		playback_position?: number;
 		time_limit?: number | null;
-		stream_state?: "open" | "waiting" | "closed";
+		stream_state?: "open" | "waiting" | "closed" | "ended";
 		onchange?: (value: FileData | null) => void;
 		onstream?: (value: FileData) => void;
+		/** A WebRTC stream starts: the microphone's media, sent over its own connection */
+		onlivestream?: (detail: { media: MediaStream; mirror?: boolean }) => void;
 		onedit?: () => void;
 		onplay?: () => void;
 		onpause?: () => void;
@@ -118,6 +134,15 @@
 		children?: import("svelte").Snippet;
 	} = $props();
 
+	// A WebRTC stream goes by its own event's state: another event that writes
+	// to this component brings its own status, with no stream_state
+	let own_stream_state = $state<typeof stream_state>("closed");
+	$effect.pre(() => {
+		if (!stream_transport || stream_state != null) {
+			own_stream_state = stream_state;
+		}
+	});
+
 	$effect(() => {
 		ondrag?.(dragging);
 	});
@@ -127,6 +152,9 @@
 	let recorder: IMediaRecorder;
 	let media_stream: MediaStream | null = null;
 	let preparing: Promise<void> | null = null;
+	// Counts record() calls, so that only the latest one goes on once the
+	// microphone is ready
+	let record_calls = 0;
 	let take_announced = false;
 	let destroyed = false;
 	let mode = $state("");
@@ -186,6 +214,8 @@
 
 	onDestroy(() => {
 		destroyed = true;
+		// A transport stream would otherwise keep its place until time_limit
+		if (streaming && stream_transport && recording) onclose_stream?.();
 		if (streaming && recorder && recorder.state !== "inactive") {
 			recorder.stop();
 		}
@@ -196,7 +226,9 @@
 		let stream: MediaStream | null;
 
 		try {
-			stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+			stream = await navigator.mediaDevices.getUserMedia({
+				audio: microphone_options.constraints ?? true
+			});
 		} catch (err) {
 			if (!navigator.mediaDevices) {
 				onerror?.(i18n("audio.no_device_support"));
@@ -212,7 +244,9 @@
 		}
 		if (stream == null) return;
 		media_stream = stream;
-		if (streaming) {
+		if (streaming && stream_transport) {
+			// The media goes over the transport's own connection
+		} else if (streaming) {
 			recorder = new streaming_media_recorder(stream, {
 				mimeType: "audio/wav"
 			});
@@ -263,6 +297,7 @@
 
 	async function record(): Promise<void> {
 		recording = true;
+		const call = ++record_calls;
 		// The click and the recording effect both call record() for one take.
 		if (!take_announced) {
 			take_announced = true;
@@ -273,6 +308,9 @@
 				preparing = null;
 			});
 			await preparing;
+			// A later call carries on: Stop and Record again while the
+			// microphone opened would otherwise start the stream twice
+			if (call !== record_calls) return;
 		}
 		if (destroyed || !recording) {
 			release_media_stream();
@@ -285,6 +323,10 @@
 		}
 
 		header = undefined;
+		if (streaming && stream_transport) {
+			onlivestream?.({ media: media_stream });
+			return;
+		}
 		if (streaming && recorder.state != "recording") {
 			recorder.start(stream_every * 1000);
 		}
@@ -327,6 +369,39 @@
 		if (!recording && recorder && mode !== "") stop();
 	});
 
+	// What a WebRTC stream sends back (not the local microphone)
+	const remote = $derived(live_stream);
+
+	// A stream without transport= that its function ended stops recording, as
+	// Stop does, instead of joining the queue again with the next chunk. Only
+	// stream_state is tracked, so that the next take's Record, which comes
+	// while the state is still "ended", is not stopped again.
+	$effect(() => {
+		if (!stream_transport && stream_state === "ended") {
+			untrack(() => {
+				if (recording) stop();
+			});
+		}
+	});
+
+	// A WebRTC stream that ended on the server (error, time limit)
+	// releases the microphone and leaves the control ready to record again
+	let stream_started = false;
+	$effect(() => {
+		if (!stream_transport) return;
+		if (own_stream_state === "open" || own_stream_state === "waiting") {
+			stream_started = true;
+		} else if (stream_started) {
+			stream_started = false;
+			if (recording) {
+				recording = false;
+				take_announced = false;
+				release_media_stream();
+				onstop_recording?.();
+			}
+		}
+	});
+
 	$effect(() => {
 		if (recording && recorder) record();
 	});
@@ -352,6 +427,7 @@
 		{#if active_source === "microphone"}
 			<ModifyUpload {i18n} onclear={clear} />
 			{#if streaming}
+				{#if remote}<LiveAudio stream={remote} />{/if}
 				<StreamAudio
 					{record}
 					{recording}
@@ -359,7 +435,9 @@
 					{i18n}
 					{waveform_settings}
 					{waveform_options}
-					waiting={stream_state === "waiting"}
+					{microphone_options}
+					waiting={own_stream_state === "waiting"}
+					{queue_detail}
 				/>
 			{:else}
 				<AudioRecorder
@@ -370,10 +448,12 @@
 					{dispatch_blob}
 					{waveform_settings}
 					{waveform_options}
+					{microphone_options}
 					{handle_reset_value}
 					onstartrecording={() => onstart_recording?.()}
 					onpauserecording={() => onpause_recording?.()}
 					onstoprecording={() => onstop_recording?.()}
+					{onerror}
 				/>
 			{/if}
 		{:else if active_source === "upload"}

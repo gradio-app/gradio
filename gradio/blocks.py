@@ -23,17 +23,17 @@ from functools import partial
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, Union, cast
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import quote, urlencode, urlparse, urlunparse
 
 import anyio
 import fastapi
-import httpx
+import httpx2
 from anyio import CapacityLimiter
 from gradio_client import utils as client_utils
 from gradio_client.documentation import document
-from groovy import transpile
 
 from gradio import (
+    _components_package,
     analytics,
     components,
     networking,
@@ -45,6 +45,7 @@ from gradio import (
 from gradio.block_function import BlockFunction
 from gradio.blocks_events import BLOCKS_EVENTS, BlocksEvents, BlocksMeta
 from gradio.caching import TrackManualCacheUsage, used_manual_cache
+from gradio.client_state import app_fingerprint
 from gradio.context import (
     Context,
     LocalContext,
@@ -79,7 +80,7 @@ from gradio.exceptions import (
 )
 from gradio.helpers import create_tracker, skip, special_args
 from gradio.i18n import I18n, I18nData
-from gradio.node_server import start_node_server
+from gradio.node_server import node_proxy_forwarded_allow_ips, start_node_server
 from gradio.route_utils import API_PREFIX, MediaStream, slugify
 from gradio.routes import INTERNAL_ROUTES, VERSION, App, Request
 from gradio.state_holder import SessionState, StateHolder
@@ -100,16 +101,12 @@ from gradio.utils import (
     get_package_version,
     get_upload_folder,
 )
-
-try:
-    import spaces  # type: ignore
-except Exception:
-    spaces = None  # type: ignore[assignment]
-
+from gradio.zerogpu import maybe_setup_zerogpu_middleware
 
 if TYPE_CHECKING:  # Only import for type checking (is False at runtime).
     from gradio.components.base import Component
     from gradio.mcp import GradioMCPServer
+    from gradio.processing.worker import Worker
     from gradio.renderable import Renderable
 
 
@@ -549,8 +546,7 @@ class BlockContext(Block):
         set_render_context(self.parent)
         if exc_type is not None:
             return
-        if getattr(self, "allow_expected_parents", True):
-            self.fill_expected_parents()
+        self.fill_expected_parents()
 
 
 def postprocess_update_dict(
@@ -565,12 +561,12 @@ def postprocess_update_dict(
         update_dict: The original update dictionary
         postprocess: Whether to postprocess the "value" key of the update dictionary.
     """
-    from gradio.components import HTML
+    HTML = _components_package.loaded_class("html", "HTML")  # noqa: N806
 
     value = update_dict.pop("value", components._Keywords.NO_VALUE)
 
     props = None
-    if isinstance(block, HTML):
+    if HTML is not None and isinstance(block, HTML):
         sig = inspect.signature(HTML.__init__)
         constructor_params = set(sig.parameters.keys())
         props = {k: v for k, v in update_dict.items() if k not in constructor_params}
@@ -925,7 +921,7 @@ class BlocksConfig:
         show_progress_on: Component | Sequence[Component] | None = None,
         api_name: str | None = None,
         api_description: str | None | Literal[False] = None,
-        js: str | Literal[True] | None = None,
+        js: str | None = None,
         no_target: bool = False,
         queue: bool = True,
         batch: bool = False,
@@ -943,11 +939,12 @@ class BlocksConfig:
         is_cancel_function: bool = False,
         connection: Literal["stream", "sse"] = "sse",
         time_limit: float | None = None,
+        on_time_limit: Literal["rejoin", "stop"] = "rejoin",
         stream_every: float = 0.5,
         event_specific_args: list[str] | None = None,
-        js_implementation: str | None = None,
         key: str | int | tuple[int | str, ...] | None = None,
         validator: Callable | None = None,
+        eta: float | Callable[..., float | None] | None = None,
         component_prop_inputs: list[int] | None = None,
         inputs_kwargs: dict[str, Component | BlockContext] | None = None,
     ) -> tuple[BlockFunction, int]:
@@ -983,10 +980,13 @@ class BlocksConfig:
             is_cancel_function: whether this event cancels another running event.
             connection: The connection format, either "sse" or "stream".
             time_limit: The time limit for the function to run. Parameter only used for the `.stream()` event.
+            on_time_limit: What happens when a stream reaches its `time_limit`. "rejoin" (default): if others are waiting, for its slot (`concurrency_limit`) or for a worker (`max_threads`) that streams keep busy, the page joins the queue again, keeping the microphone or camera on, so that they get their turn; if nobody waits, the stream goes on and its time limit counts again. "stop": the stream ends and the microphone or camera turns off, which keeps every stream within the limit (e.g. when streams cost money or GPU quota). Parameter only used for the `.stream()` event.
             stream_every: The latency (in seconds) at which stream chunks are sent to the backend. Defaults to 0.5 seconds. Parameter only used for the `.stream()` event.
             validator: a function that takes in the inputs and can optionally return a gr.validate() object for each input. The validator receives the same keyword arguments as the main function when `inputs_kwargs` is used, so its signature must accept those keyword names.
+            eta: a number of seconds, or a regular (non-async) function of the raw input values returning one, used to estimate the function's run time for queue ETAs instead of the average of past runs. The function gets one positional argument per input (gr.State inputs as None), and is not called if a file input was not uploaded by a user.
         Returns: dependency information, dependency index
         """
+        utils.validate_eta(eta)
         # Support for singular parameter
         _targets = [
             (
@@ -1008,7 +1008,22 @@ class BlocksConfig:
         if show_progress_on and not isinstance(show_progress_on, Sequence):
             show_progress_on = [show_progress_on]
 
-        if fn is not None and not cancels:
+        # A stream's generator is sent the inputs' values instead (not the
+        # generator that runs a WebRTC stream)
+        sends_to_generator = (
+            connection == "stream"
+            and utils.is_generator_function(fn)
+            and not getattr(fn, "runs_a_stream", False)
+        )
+        if sends_to_generator:
+            utils.check_stream_generator(cast(Callable, fn))
+            if not queue:
+                # Each chunk would be a call of its own, with a new generator
+                raise ValueError(
+                    "A generator function given to .stream() keeps its state "
+                    "between chunks in the queue, so it cannot have queue=False."
+                )
+        elif fn is not None and not cancels:
             check_function_inputs_match(
                 fn, positional_inputs, inputs_as_dict, inputs_kwargs
             )
@@ -1090,10 +1105,15 @@ class BlocksConfig:
 
         rendered_in = LocalContext.renderable.get(None)
 
-        if js is True and inputs:
-            raise ValueError(
-                "Cannot create event: events with js=True cannot have inputs."
+        if js is True:
+            warnings.warn(
+                "`js=True` is no longer supported: Gradio 7 does not convert "
+                "Python functions to JavaScript, so this function will run on "
+                "the server. Remove `js=True`, or pass the JavaScript to run "
+                "in the browser as a string.",
+                stacklevel=3,
             )
+            js = None
 
         reuse_id = False
         fn_id = self.fn_id
@@ -1144,15 +1164,17 @@ class BlocksConfig:
             is_cancel_function=is_cancel_function,
             connection=connection,
             time_limit=time_limit,
+            on_time_limit=on_time_limit,
             stream_every=stream_every,
             event_specific_args=event_specific_args,
             component_prop_inputs=component_prop_inputs,
             page=self.root_block.current_page,
-            js_implementation=js_implementation,
             key=key,
             validator=validator,
+            eta=eta,
         )
 
+        block_fn.sends_to_generator = sends_to_generator
         self.fns[fn_id] = block_fn
         if not reuse_id:
             self.fn_id += 1
@@ -1167,6 +1189,8 @@ class BlocksConfig:
     ) -> dict:
         if renderable and _id not in rendered_ids:
             return {}
+        if (app_config := getattr(block, "app_config", None)) is not None:
+            return app_config
         props = block.get_config() if hasattr(block, "get_config") else {}
 
         skip_none_deletion = []
@@ -1363,6 +1387,7 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
             delete_cache: A tuple corresponding [frequency, age] both expressed in number of seconds. Every `frequency` seconds, the temporary files created by this Blocks instance will be deleted if more than `age` seconds have passed since the file was created. For example, setting this to (86400, 86400) will delete temporary files every day. The cache will be deleted entirely when the server restarts. If None, no cache deletion will occur.
         """
 
+        self._process_worker: Worker | None = None
         self.limiter = None
         self.encrypt = False
         self.mcp_server_obj: None | GradioMCPServer = None
@@ -1388,6 +1413,7 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
         self.state_holder: StateHolder
         self.custom_mount_path: str | None = None
         self.pwa = False
+        self.resume_sessions = True
         self.mcp_server = False
         self.run_history = True
 
@@ -1422,6 +1448,10 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
         self._deprecated_head = deprecated_kwargs.get("head")
         self._deprecated_head_paths = deprecated_kwargs.get("head_paths")
 
+        if mode != "server":
+            # Only `gr.Server` works without components: it has no user interface.
+            _components_package.require("`gr.Blocks`")
+
         self.default_config = BlocksConfig(self)
         super().__init__(render=False, **kwargs)
 
@@ -1437,7 +1467,6 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
         self.favicon_path = None
         self.auth = None
         self.dev_mode = bool(os.getenv("GRADIO_WATCH_DIRS", ""))
-        self.vibe_mode = bool(os.getenv("GRADIO_VIBE_MODE", ""))
         self.app_id = random.getrandbits(64)
         self.upload_file_set = set()
         self.temp_file_sets = [self.upload_file_set]
@@ -1521,7 +1550,7 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
         components_config = config["components"]
         original_mapping: dict[int, Block] = {}
         proxy_urls: set[str] = set()
-        if httpx.URL(proxy_url).host.endswith(".hf.space"):
+        if httpx2.URL(proxy_url).host.endswith(".hf.space"):
             proxy_urls.add(proxy_url)
 
         def get_block_instance(id: int) -> Block:
@@ -1549,7 +1578,7 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
                 )
             # Only add proxy URLs that point to known Hugging Face Space
             # hosts to prevent SSRF via malicious configs.
-            if httpx.URL(block_proxy_url).host.endswith(".hf.space"):
+            if httpx2.URL(block_proxy_url).host.endswith(".hf.space"):
                 proxy_urls.add(block_proxy_url)
             if (
                 _selectable := block_config["props"].pop("_selectable", None)
@@ -1630,6 +1659,9 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
                 ]
                 dependency.pop("status_tracker", None)
                 dependency.pop("zerogpu", None)
+                # A stream with transport= needs its handler, which a loaded
+                # config does not have
+                dependency.pop("transport", None)
                 dependency.pop("id", None)
                 dependency.pop("rendered_in", None)
                 dependency.pop("render_id", None)
@@ -1709,12 +1741,14 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
     @property
     def expects_oauth(self):
         """Return whether the app expects user to authenticate via OAuth."""
-        return any(
-            isinstance(block, components.LoginButton) for block in self.blocks.values()
+        login_button = _components_package.loaded_class("login_button", "LoginButton")
+        return getattr(self, "_expects_oauth", False) or (
+            login_button is not None
+            and any(isinstance(block, login_button) for block in self.blocks.values())
         )
 
     def unload(self, fn: Callable[..., Any]) -> None:
-        """This listener is triggered when the user closes or refreshes the tab, ending the user session.
+        """This listener is triggered when the user closes the tab, ending the user session. A refreshed tab keeps its session, so this only runs if the page does not reconnect within a few seconds. A page that loses its connection for longer than that and then comes back resumes its session, and this runs again when it closes, so `fn` should be safe to run more than once.
         It is useful for cleaning up resources when the app is closed.
         Parameters:
             fn: Callable function to run to clear resources. The function should not take any arguments and the output is not used.
@@ -1917,6 +1951,18 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
             state=state,
         )
 
+        if block_fn.sends_to_generator:
+            return await self._send_to_stream_generator(
+                block_fn,
+                fn,
+                processed_input,
+                cast(utils.StreamGenerator | None, iterator),
+                request,
+                event_data,
+                oauth_token,
+                start,
+            )
+
         if iterator is None:  # If not a generator function that has already run
             if block_fn.inputs_as_dict:
                 processed_input = [
@@ -1990,6 +2036,75 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
             "duration": duration,
             "is_generating": is_generating,
             "iterator": iterator,
+        }
+
+    async def _send_to_stream_generator(
+        self,
+        block_fn: BlockFunction,
+        fn: Callable,
+        processed_input: list[Any],
+        generator: utils.StreamGenerator | None,
+        request: Request | None,
+        event_data: EventData | None,
+        oauth_token: oauth.OAuthToken | None,
+        start: float,
+    ) -> dict[str, Any]:
+        """
+        `call_function` for a .stream() generator: the event's first chunk
+        creates its generator, called with the special parameters only, and
+        each chunk sends it the inputs' values (the value itself for one
+        input, a tuple for several), getting its outputs back. The generator
+        goes back as the call's iterator, which the queue keeps for the next
+        chunk and closes when the event ends.
+        """
+        if generator is None:
+            specials, progress_index, *_ = special_args(
+                cast(Callable, block_fn.fn),
+                [],
+                request,
+                event_data,
+                token=oauth_token,
+            )
+            created = fn
+            if progress_index is not None:
+                # A gr.Progress of its own, as call_function gives an event
+                specials[progress_index], created = create_tracker(
+                    fn, specials[progress_index].track_tqdm
+                )
+            generator = utils.StreamGenerator(
+                lambda: created(*specials),
+                is_async=inspect.isasyncgenfunction(fn),
+                run_in_thread=lambda f, *a: anyio.to_thread.run_sync(
+                    f, *a, limiter=self.limiter
+                ),
+            )
+        if block_fn.inputs_as_dict:
+            value: Any = dict(zip(block_fn.inputs, processed_input, strict=False))
+        else:
+            value = (
+                processed_input[0]
+                if len(processed_input) == 1
+                else tuple(processed_input)
+            )
+        prediction = await generator.step(value)
+        ended = prediction is utils.StreamGenerator.ENDED
+        if ended:
+            # The completion carries what the last chunk showed, as a plain
+            # function's stream and a generator event do (for the page, API
+            # clients and run history); before any, the outputs stay as they are
+            n_outputs = len(block_fn.outputs)
+            if generator.last is not None:
+                prediction = generator.last
+            else:
+                prediction = skip() if n_outputs == 1 else (skip(),) * n_outputs
+        else:
+            generator.last = prediction
+        return {
+            "prediction": prediction,
+            "duration": time.time() - start,
+            # The outputs are whole values each chunk, as a function's are
+            "is_generating": False,
+            "iterator": None if ended else generator,
         }
 
     def serialize_data(self, fn_index: int, inputs: list[Any]) -> list[Any]:
@@ -2142,8 +2257,11 @@ Received inputs:
             if block.stateful:
                 processed_input.append(state[block._id])
             else:
-                if block._id in state:
-                    block = state[block._id]
+                # An update replaces the session's block with one that has its
+                # own `_id`, so keep the id of the input itself.
+                input_id = block._id
+                if input_id in state:
+                    block = state[input_id]
 
                 is_prop_input = i in block_fn.component_prop_inputs
                 if is_prop_input:
@@ -2172,9 +2290,9 @@ Received inputs:
                 else:
                     inputs_serialized = inputs_cached
 
-                if block._id not in state:
-                    state[block._id] = block
-                state._update_value_in_config(block._id, inputs_serialized)
+                if input_id not in state:
+                    state[input_id] = block
+                state._update_value_in_config(input_id, inputs_serialized)
 
                 if block_fn.preprocess:
                     try:
@@ -2255,6 +2373,7 @@ Received inputs:
         predictions: list | dict,
         state: SessionState | None,
     ) -> list[Any]:
+        from gradio.components.api_component import Api
         from gradio.profiling import trace_phase
 
         state = state or SessionState(self)
@@ -2323,7 +2442,14 @@ Received inputs:
                         k: v for k, v in prediction_value.items() if k in keys
                     }
                     prediction_value["__type__"] = "update"
-                if utils.is_prop_update(prediction_value):
+                if (
+                    isinstance(block, Api)
+                    and isinstance(prediction_value, dict)
+                    and prediction_value == skip()
+                ):
+                    # gr.api() output has no props, so gr.skip() leaves it as is
+                    pass
+                elif utils.is_prop_update(prediction_value):
                     # The output block may be absent from the session config if
                     # the app was hot-reloaded mid-run and this component was
                     # added by the reload; fall back to the block's own args.
@@ -2350,8 +2476,11 @@ Received inputs:
                         raise InvalidComponentError(
                             f"{block.__class__} Component not a valid output component."
                         )
-                    if block._id in state:
-                        block = state[block._id]
+                    # An update replaces the session's block with one that has
+                    # its own `_id`, so keep the id of the output itself.
+                    output_id = block._id
+                    if output_id in state:
+                        block = state[output_id]
                     try:
                         prediction_value = await anyio.to_thread.run_sync(
                             block.postprocess, prediction_value, limiter=self.limiter
@@ -2381,10 +2510,10 @@ Received inputs:
                                 postprocess=True,
                             )
                         )
-                        if block._id not in state:
-                            state[block._id] = block
+                        if output_id not in state:
+                            state[output_id] = block
                         state._update_value_in_config(
-                            block._id, prediction_value_serialized
+                            output_id, prediction_value_serialized
                         )
                 elif not block_fn.postprocess:
                     if block._id not in state:
@@ -2500,12 +2629,16 @@ Received inputs:
             session_hash, {}
         ).get(run, {})
 
+        # A WebRTC stream's media goes over its peer connection; a value here
+        # comes from a client's call with a file, which gets a file back
+        media_output = (block_fn.transport or {}).get("media_output")
         for i, block in enumerate(block_fn.outputs):
             output_id = block._id
             if (
                 isinstance(block, components.StreamingOutput)
                 and block.streaming
                 and not utils.is_prop_update(data[i])
+                and i != media_output
             ):
                 # Nothing to finalize if this output never opened a stream:
                 # the session may have been dropped on disconnect, or every
@@ -2605,6 +2738,7 @@ Received inputs:
         explicit_call: bool = False,
         root_path: str | None = None,
         oauth_token: oauth.OAuthToken | None = None,
+        keeps_run: bool | None = None,
     ) -> dict[str, Any]:
         """
         Processes API calls from the frontend. First preprocesses the data,
@@ -2621,6 +2755,7 @@ Received inputs:
             in_event_listener: whether this API call is being made in response to an event listener
             explicit_call: whether this call is being made directly by calling the Blocks function, instead of through an event listener or API route
             root_path: if provided, the root path of the server. All file URLs will be prefixed with this path.
+            keeps_run: whether a later call continues this run (see `route_utils.RunStep`), so that the diffs of its streamed outputs are kept for it. If None, a call with an `event_id` keeps its run.
 
         Returns a dictionary with the following keys:
             - "data": the output data from the function
@@ -2659,17 +2794,18 @@ Received inputs:
                 for i in zip(*inputs, strict=False)
             ]
             with TrackManualCacheUsage():
-                result = await self.call_function(
-                    block_fn,
-                    list(zip(*inputs, strict=False)),
-                    None,
-                    request,
-                    event_id,
-                    event_data,
-                    in_event_listener,
-                    state,
-                    oauth_token,
-                )
+                async with self._queue.flush_event_forwarder():
+                    result = await self.call_function(
+                        block_fn,
+                        list(zip(*inputs, strict=False)),
+                        None,
+                        request,
+                        event_id,
+                        event_data,
+                        in_event_listener,
+                        state,
+                        oauth_token,
+                    )
                 manual_cache_used = used_manual_cache()
             preds = result["prediction"]
             data = [
@@ -2685,16 +2821,21 @@ Received inputs:
 
             old_iterator = iterator
             manual_cache_used = False
-            if old_iterator:
+            if old_iterator and not block_fn.sends_to_generator:
                 inputs = []
             else:
                 async with trace_phase("preprocess"):
                     inputs = await self.preprocess_data(
                         block_fn, inputs, state, explicit_call
                     )
-            was_generating = old_iterator is not None
+            was_generating = (
+                old_iterator is not None and not block_fn.sends_to_generator
+            )
             with TrackManualCacheUsage():
-                async with trace_phase("fn_call"):
+                async with (
+                    trace_phase("fn_call"),
+                    self._queue.flush_event_forwarder(),
+                ):
                     result = await self.call_function(
                         block_fn,
                         inputs,
@@ -2740,15 +2881,18 @@ Received inputs:
                             root_path=root_path,
                             final=not is_generating,
                         )
-                        # Diff state serves the later chunks of a run, which
-                        # can only be fetched under an event id. A call without
-                        # one gets full values, which is what its clients
-                        # expect.
+                        # Diff state serves the later calls of a run, which can
+                        # only be fetched under an event id. A call without one,
+                        # or one that is a run of its own (a stream's chunk),
+                        # gets full values, which is what its clients expect.
+                        keeps = event_id is not None and (
+                            keeps_run if keeps_run is not None else True
+                        )
                         data = self.handle_streaming_diffs(
                             block_fn,
                             data,
                             session_hash=session_hash,
-                            run=run if event_id is not None else None,
+                            run=run if keeps else None,
                             final=not is_generating,
                             simple_format=simple_format,
                         )
@@ -2822,8 +2966,8 @@ Received inputs:
             "api_prefix": API_PREFIX,
             "mode": self.mode,
             "app_id": self.app_id,
+            "app_key": app_fingerprint(self, refresh=True),
             "dev_mode": self.dev_mode,
-            "vibe_mode": self.vibe_mode,
             "analytics_enabled": self.analytics_enabled,
             "components": [],
             "css": self.css,
@@ -2843,6 +2987,8 @@ Received inputs:
             "stylesheets": getattr(self, "stylesheets", []),
             "theme": self.theme.name if self.theme is not None else None,
             "protocol": "sse_v3",
+            "supported_protocols": ["sse_v3", "sse_v4"],
+            "browser_streams": utils.get_browser_streams(),
             "body_css": {  # type: ignore
                 "body_background_fill": self.theme._get_computed_value(
                     "body_background_fill"
@@ -2861,6 +3007,7 @@ Received inputs:
             "fill_width": self.fill_width,
             "theme_hash": getattr(self, "theme_hash", None),  # type: ignore
             "pwa": self.pwa,
+            "resume_sessions": self.resume_sessions,
             "pages": self.pages,  # type: ignore
             "page": {},
             "mcp_server": self.mcp_server,
@@ -2875,30 +3022,6 @@ Received inputs:
             config, self.blocks.values(), self.fns.values()
         )
         return config
-
-    def transpile_to_js(self, quiet: bool = False):
-        fns_to_transpile = [
-            fn.fn for fn in self.fns.values() if fn.fn and fn.js is True
-        ]
-        num_to_transpile = len(fns_to_transpile)
-        if not quiet and num_to_transpile > 0:
-            print("********************************************")
-            print("* Trying to transpile functions from Python -> JS for performance\n")
-        for index, fn in enumerate(fns_to_transpile):
-            if not quiet:
-                print(f"* ({index + 1}/{num_to_transpile}) {fn.__name__}: ", end="")  # type: ignore
-            if getattr(fn, "__js_implementation__", None) is None:  # type: ignore
-                try:
-                    fn.__js_implementation__ = transpile(fn, validate=True)  # type: ignore
-                    if not quiet:
-                        print("✅")
-                except Exception as e:
-                    if not quiet:
-                        print("❌", e, end="\n\n")
-            elif not quiet:
-                print("✅")
-        if not quiet and num_to_transpile > 0:
-            print("********************************************\n")
 
     def __enter__(self):
         render_context = get_render_context()
@@ -2967,8 +3090,6 @@ Received inputs:
         """
         if api_open is not None:
             self.api_open = api_open
-        if utils.is_zero_gpu_space():
-            max_size = 1 if max_size is None else max_size
         self._queue = queueing.Queue(
             live_updates=status_update_rate == "auto",
             concurrency_count=self.max_threads,
@@ -2994,7 +3115,9 @@ Received inputs:
 
     def validate_navbar_settings(self):
         """Validates that only one Navbar component exists per page."""
-        from gradio.components.navbar import Navbar
+        Navbar = _components_package.loaded_class("navbar", "Navbar")  # noqa: N806
+        if Navbar is None:
+            return
 
         navbar_pages = set()
         for block in self.blocks.values():
@@ -3088,15 +3211,18 @@ Received inputs:
         pwa: bool | None = None,
         mcp_server: bool | None = None,
         num_workers: int | None = None,
+        resume_sessions: bool | None = None,
         _app: App | None = None,
         _frontend: bool = True,
         i18n: I18n | None = None,
         theme: Theme | str | None = None,
         css: str | None = None,
         css_paths: str | Path | Sequence[str | Path] | None = None,
-        js: str | Literal[True] | None = None,
+        js: str | None = None,
         head: str | None = None,
         head_paths: str | Path | Sequence[str | Path] | None = None,
+        executor: Literal["thread", "process"] | None = None,
+        replicas: int | Literal["auto"] | None = None,
     ) -> tuple[App, str, str]:
         """
         Launches a simple web server that serves the demo. Can also be used to create a
@@ -3139,6 +3265,7 @@ Received inputs:
             pwa: If True, the Gradio app will be set up as an installable PWA (Progressive Web App). If set to None (default behavior), then the PWA feature will be enabled if this Gradio app is launched on Spaces, but not otherwise.
             i18n: An I18n instance containing custom translations, which are used to translate strings in our components (e.g. the labels of components or Markdown strings). This feature can only be used to translate static text in the frontend, not values in the backend.
             mcp_server: If True, the Gradio app will be set up as an MCP server and documented functions will be added as MCP tools. If None (default behavior), then the GRADIO_MCP_SERVER environment variable will be used to determine if the MCP server should be enabled.
+            resume_sessions: If True (the default), a page that is refreshed, or that the browser reloads, picks up where it left off: it keeps its outputs and `gr.State` values (saved in the browser), and reattaches to jobs that were still running. If False, a refresh starts a new session from the app's initial values, as it did before Gradio 7. If None, the GRADIO_RESUME_SESSIONS environment variable is used, and defaults to True if it is not set.
             num_workers: Number of background workers to launch in the background to serve file I/O and static assets. This offloads traffic from the main server and reduces latency. Only has an effect if ssr mode is set.
             theme: A Theme object or a string representing a theme. If a string, will look for a built-in theme with that name (e.g. "soft" or "default"), or will attempt to load a theme from the Hugging Face Hub (e.g. "gradio/monochrome"). If None, will use the Default theme.
             css: Custom css as a code string. This css will be included in the demo webpage.
@@ -3146,6 +3273,8 @@ Received inputs:
             js: Custom JavaScript provided as either a function or a raw code string. A function is automatically invoked; otherwise the code is executed directly when the page loads. To run JavaScript as a document-level `<script>` tag, use the `head` parameter.
             head: Custom html code to insert into the head of the demo webpage. This can be used to add custom meta tags, multiple scripts, stylesheets, etc. to the page.
             head_paths: Custom html code as a pathlib.Path to a html file or a list of such paths. This html files will be read, concatenated, and included in the head of the demo webpage. If the `head` parameter is also set, the html from `head` will be included first.
+            executor: Where the server runs relative to the app's functions. "process" (the default, except in Jupyter notebooks and IPython) runs the server in a separate gateway process, so that this process only runs the app's functions: they keep their models, globals and closures, and the server stays responsive while they hold the GIL. GRADIO_PROCESS_REPLICAS=N then runs the app's script in N processes, each serving its own sessions. "thread" (the default in notebooks, where launching quickly matters most) runs the server in this process, with functions in its threads. Can be set with the GRADIO_EXECUTOR environment variable.
+            replicas: With executor="process", how many processes run the app's functions: the script runs again in each, which loads its own copy of any model, and each user's session stays on one process. "auto" (experimental) starts with one and adds more, up to 4, while events keep waiting and memory allows it, keeping each only if throughput improves, and retires them when idle. Can be set with the GRADIO_PROCESS_REPLICAS environment variable. Defaults to 1.
         Returns:
             app: FastAPI app object that is running the demo
             local_url: Locally accessible link to the demo
@@ -3175,6 +3304,9 @@ Received inputs:
         head_paths = (
             head_paths if head_paths is not None else self._deprecated_head_paths
         )
+        launch_kwargs = {
+            k: v for k, v in locals().items() if k not in ("self", "App", "executor")
+        }
 
         self.theme: Theme = utils.get_theme(theme)
         self.css = css
@@ -3187,6 +3319,9 @@ Received inputs:
         if self._is_running_in_reload_thread:
             # We have already launched the demo
             return None, None, None  # type: ignore
+
+        if not quiet and not self.is_running:
+            self._print_starting()
 
         if not self.exited:
             self.__exit__()
@@ -3275,10 +3410,72 @@ Received inputs:
                     block.key = f"__{block._id}__"
 
         self.pwa = utils.get_space() is not None if pwa is None else pwa
+        self.resume_sessions = utils.resolve_resume_sessions(resume_sessions)
         self.max_threads = max_threads
         self._queue.max_thread_count = max_threads
-        self.transpile_to_js(quiet=quiet)
+        self.i18n_instance = i18n
         self.config = self.get_config_file()
+
+        if self._resolve_executor(executor) != "process":
+            from gradio.processing import spare
+
+            spare.discard()
+        else:
+            from gradio.processing.worker import serve, serve_replica
+
+            if os.environ.get("GRADIO_PROCESS_REPLICA_FD"):
+                serve_replica(self, _app, launch_kwargs)
+            self.is_colab = utils.colab_check()
+            self.is_hosted_notebook = utils.is_hosted_notebook()
+            self._node_is_proxy = False
+            if share is None and (self.is_colab or self.is_hosted_notebook):
+                if not quiet:
+                    print(
+                        "It looks like you are running Gradio on a hosted Jupyter notebook, which requires `share=True`. Automatically setting `share=True` (you can turn this off by setting `share=False` in `launch()` explicitly).\n"
+                    )
+                launch_kwargs["share"] = True
+            if self._process_worker is not None and self.is_running:
+                if not quiet:
+                    print(
+                        "Rerunning server... use `close()` to stop if you need to change `launch()` parameters.\n----"
+                    )
+            else:
+                serve(
+                    self,
+                    {
+                        **self._gateway_launch_kwargs(launch_kwargs),
+                        "inline": False,
+                        "inbrowser": False,
+                        "quiet": True,
+                    },
+                    app=_app,
+                    launch_kwargs=launch_kwargs,
+                )
+                if not quiet:
+                    worker = self._process_worker
+                    assert worker is not None and worker.gateway is not None  # noqa: S101
+                    self._print_running(
+                        str(self.local_url).rstrip("/"),
+                        self.share_url,
+                        app_processes=worker.replicas,
+                        gateway_pid=worker.gateway.pid,
+                    )
+                if self.mcp_server_obj:
+                    self.mcp_server_obj._local_url = self.local_url
+                if self.mcp_server:
+                    self._print_mcp_server()
+            if inbrowser:
+                webbrowser.open(
+                    str(
+                        self.share_url
+                        if self.share and self.share_url
+                        else self.local_url
+                    )
+                )
+            self._after_launch(
+                inline, inbrowser, debug, prevent_thread_lock, head_paths
+            )
+            return TupleNoPrint((self.server_app, self.local_url, self.share_url))  # type: ignore
 
         self.ssr_mode = self._resolve_ssr_mode(ssr_mode, disable_when_multi_page=False)
 
@@ -3309,6 +3506,7 @@ Received inputs:
         # `if _pending_node_proxy_kwargs is not None:` block further
         # down for the rationale.
         _pending_node_proxy_kwargs: dict | None = None
+        python_forwarded_allow_ips: list[str] | None = None
 
         if self.ssr_mode:
             self.node_path = os.environ.get("GRADIO_NODE_PATH", get_node_path())
@@ -3370,6 +3568,7 @@ Received inputs:
                 # left listening on the internal port — a degraded but
                 # working state we surface via a warning below.
                 server_port = python_internal_port
+                python_forwarded_allow_ips = node_proxy_forwarded_allow_ips(python_host)
                 _pending_node_proxy_kwargs = {
                     "server_name": node_server_name or python_host,
                     "server_port": user_port,
@@ -3403,6 +3602,9 @@ Received inputs:
             mcp_server=mcp_server,
             debug=debug,
         )
+
+        maybe_setup_zerogpu_middleware(self.app)
+
         if self.mcp_error and not quiet:
             print(self.mcp_error)
 
@@ -3428,6 +3630,7 @@ Received inputs:
                 ssl_keyfile=ssl_keyfile,
                 ssl_certfile=ssl_certfile,
                 ssl_keyfile_password=ssl_keyfile_password,
+                forwarded_allow_ips=python_forwarded_allow_ips,
             )
             self.server_name = server_name
             self.local_url = local_url
@@ -3545,20 +3748,14 @@ Received inputs:
                                 "above, or set ssr_mode=False."
                             )
 
-            if not self.is_colab and not quiet:
-                if self._node_is_proxy and self.node_port is not None:
-                    print(
-                        f"* Running on local URL:  {self.protocol}://{self.server_name}:{self.node_port}, with SSR ⚡ (Node proxy -> Python :{self.server_port})"
-                    )
-                elif self.ssr_mode and not self._ssr_degraded:
-                    print(
-                        f"* Running on local URL:  {self.protocol}://{self.server_name}:{self.server_port}, with SSR ⚡ (dev mode)"
-                    )
-                else:
-                    s = "* Running on local URL:  {}://{}:{}"
-                    print(s.format(self.protocol, self.server_name, self.server_port))
+            port = (
+                self.node_port
+                if self._node_is_proxy and self.node_port is not None
+                else self.server_port
+            )
+            running_url = f"{self.protocol}://{self.server_name}:{port}"
 
-            resp = httpx.get(
+            resp = httpx2.get(
                 f"{self.local_api_url}startup-events",
                 verify=ssl_verify,
                 timeout=None,
@@ -3628,11 +3825,6 @@ Received inputs:
                     self.share_url = urlunparse(
                         (self.share_server_protocol,) + parsed_url[1:]
                     )
-                print(f"* Running on public URL: {self.share_url}")
-                if not (quiet):
-                    print(
-                        "\nThis share link is temporary and will last for up to 1 week (best effort). For free permanent hosting and GPU upgrades, run `gradio deploy` from the terminal in the working directory to deploy to Hugging Face Spaces (https://huggingface.co/spaces)"
-                    )
             except Exception as e:
                 if self.analytics_enabled:
                     analytics.error_analytics("Not able to set up tunnel")
@@ -3653,21 +3845,34 @@ Received inputs:
                         f"\nCould not create share link. Missing file: {BINARY_PATH}. \n\nPlease check your internet connection. This can happen if your antivirus software blocks the download of this file. You can install manually by following these steps: \n\n1. Download this file: {BINARY_URL}\n2. Rename the downloaded file to: {BINARY_FILENAME}\n3. Move the file to this location: {BINARY_FOLDER}"
                     )
         else:
-            if not quiet:
-                print("* To create a public link, set `share=True` in `launch()`.")
             self.share_url = None
 
-        mcp_subpath = API_PREFIX + "/mcp"
+        if not quiet and not self.is_colab and not self._is_running_in_reload_thread:
+            if "running_url" in locals():
+                self._print_running(running_url, self.share_url)
+        elif self.share_url and self.is_colab:
+            print(f"* Running on public URL: {self.share_url}")
+
         if self.mcp_server:
-            print(
-                "\n🔨 Launching MCP server:"
-                f"\n* Streamable HTTP URL: {self.share_url or self.local_url.rstrip('/')}/{mcp_subpath.lstrip('/')}/"
-            )
+            self._print_mcp_server()
 
         if inbrowser:
             link = self.share_url if self.share and self.share_url else self.local_url
             webbrowser.open(link)
 
+        self._after_launch(inline, inbrowser, debug, prevent_thread_lock, head_paths)
+        return TupleNoPrint((self.server_app, self.local_url, self.share_url))  # type: ignore
+
+    def _after_launch(
+        self,
+        inline: bool | None,
+        inbrowser: bool,
+        debug: bool,
+        prevent_thread_lock: bool,
+        head_paths,
+    ) -> None:
+        """What launch() does once the server runs: display inline in notebooks,
+        report analytics, and block the main thread when running a script."""
         # Check if running in a Python notebook in which case, display inline
         if inline is None:
             inline = utils.ipython_check()
@@ -3770,8 +3975,6 @@ Received inputs:
             )
         ):
             self.block_thread()
-
-        return TupleNoPrint((self.server_app, self.local_url, self.share_url))  # type: ignore
 
     def integrate(
         self,
@@ -3922,10 +4125,179 @@ Received inputs:
         """
         self.server_app.stop_event.set()
 
+    @staticmethod
+    def _resolve_executor(executor: str | None) -> str:
+        if os.environ.get("GRADIO_PROCESS_GATEWAY"):
+            return "thread"
+        explicit = executor or os.environ.get("GRADIO_EXECUTOR")
+        resolved = explicit or ("thread" if utils.ipython_check() else "process")
+        if resolved not in ("thread", "process"):
+            raise ValueError(
+                f"`executor` must be 'thread' or 'process', not {resolved!r}."
+            )
+        return resolved
+
+    def _print_starting(self) -> None:
+        from gradio import __version__
+
+        if os.environ.get("GRADIO_PROCESS_REPLICA_FD") or os.environ.get(
+            "GRADIO_PROCESS_GATEWAY"
+        ):
+            return
+        mode = " in hot reload mode" if os.environ.get("GRADIO_WATCH_DIRS") else ""
+        print(
+            f"Gradio {__version__} · starting {self._script_name()}{mode}…", flush=True
+        )
+
+    @staticmethod
+    def _script_name() -> str:
+        script = sys.argv[0] if sys.argv else ""
+        return os.path.basename(script) if script.endswith(".py") else "the app"
+
+    def _print_running(
+        self,
+        url: str,
+        share_url: str | None,
+        app_processes: int = 1,
+        gateway_pid: int | None = None,
+    ) -> None:
+        """What `launch()` prints once the app is up, under its "starting"
+        line: where it runs, a public link or one tip picked from how it was
+        launched, and its processes."""
+        running = f"* Running on: {url}"
+        if sys.stdout.isatty():
+            running = f"\033[1m{running}\033[0m"
+        lines = [running]
+        tip = self._launch_tip(share_url, app_processes, gateway_pid is not None)
+        if share_url:
+            lines.append(f"* Public link: {share_url}")
+        elif tip:
+            lines.append(f"* Tip: {tip}")
+        pid = os.getpid()
+        if gateway_pid is None:
+            lines.append(f"* 1 app & gateway process (PID {pid})")
+        elif app_processes == 1:
+            lines.append(f"* 1 app process (PID {pid})")
+            lines.append(f"* 1 gateway process (PID {gateway_pid})")
+        else:
+            replicas = app_processes - 1
+            lines.append(
+                f"* {app_processes} app processes (PID {pid} + {replicas} "
+                f"replica{'s' if replicas > 1 else ''})"
+            )
+            lines.append(f"* 1 gateway process (PID {gateway_pid})")
+        print("\n".join(lines), flush=True)
+        if share_url:
+            print(
+                "\nThis share link is temporary and will last for up to 1 week (best effort). For free permanent hosting and GPU upgrades, run `gradio deploy` from the terminal in the working directory to deploy to Hugging Face Spaces (https://huggingface.co/spaces)"
+            )
+
+    def _print_mcp_server(self) -> None:
+        mcp_url = (
+            f"{str(self.share_url or self.local_url).rstrip('/')}{API_PREFIX}/mcp/"
+        )
+        lines = ["\n🔨 Launching MCP server:", f"* Streamable HTTP URL: {mcp_url}"]
+        if self.share_url:
+            title = self.title
+            if isinstance(title, I18nData):
+                i18n = getattr(self, "i18n_instance", None)
+                translations = i18n.translations.get("en", {}) if i18n else {}
+                title = translations.get(title.key, title.key)
+            query = urlencode({"mcp": mcp_url, "mcp_name": title}, quote_via=quote)
+            lines.append(
+                f"* Try it in HuggingChat: https://huggingface.co/chat/?{query}"
+            )
+        print("\n".join(lines))
+
+    def _launch_tip(
+        self, share_url: str | None, app_processes: int, process: bool
+    ) -> str | None:
+        if os.environ.get("GRADIO_WATCH_DIRS"):
+            return None
+        if not process and not utils.ipython_check():
+            return (
+                'use executor="process" (the default) to keep the UI responsive '
+                "while your functions run."
+            )
+        if not share_url and not self.space_id:
+            return "use launch(share=True) to get a public link."
+        if app_processes == 1:
+            return "use launch(replicas=2) to serve more users at once."
+        script = self._script_name()
+        if script != "the app":
+            return f"run `gradio {script}` to reload on save."
+        return None
+
+    @staticmethod
+    def _gateway_launch_kwargs(launch_kwargs: dict[str, Any]) -> dict[str, Any]:
+        """The launch() arguments the gateway process starts the server with.
+        They cross to another process, so callables (which would run there,
+        without this process's state) are refused rather than dropped."""
+        defaults = {
+            name: parameter.default
+            for name, parameter in inspect.signature(Blocks.launch).parameters.items()
+        }
+        from gradio.processing import protocol
+
+        gateway_kwargs = {}
+        for name, value in launch_kwargs.items():
+            if name in (
+                "prevent_thread_lock",
+                "debug",
+                "_app",
+                "theme",
+                "css",
+                "css_paths",
+                "js",
+                "head",
+                "head_paths",
+                "i18n",
+                "mcp_server",
+                "replicas",
+            ):
+                continue
+            if value is None or value is defaults.get(name):
+                continue
+            if name == "app_kwargs":
+                value = {
+                    k: v
+                    for k, v in value.items()
+                    if k not in ("lifespan", "dependencies")
+                }
+            if isinstance(value, (bool, int, float, str)) and value == defaults.get(
+                name
+            ):
+                continue
+            if name in ("auth", "auth_dependency") and callable(value):
+                gateway_kwargs[name] = protocol.FORWARDED
+                continue
+            if callable(value):
+                raise ValueError(
+                    f"`{name}` is not supported with executor='process' yet. Use "
+                    "executor='thread'."
+                )
+            try:
+                protocol.dumps(value)
+            except Exception as err:
+                raise ValueError(
+                    f"`{name}` cannot be sent to the gateway process of "
+                    f"executor='process': {err}. Define it in a module the app "
+                    "imports instead of in its script, or use executor='thread'."
+                ) from None
+            gateway_kwargs[name] = value
+        return gateway_kwargs
+
     def close(self, verbose: bool = True) -> None:
         """
         Closes the Interface that was launched and frees the port.
         """
+        worker = self._process_worker
+        if worker is not None:
+            worker.close()
+            self._process_worker = None
+            self.server = None
+            self.is_running = False
+            return
         if not self.is_running:
             return
 
@@ -3959,6 +4331,8 @@ Received inputs:
                 time.sleep(0.1)
         except (KeyboardInterrupt, OSError):
             print("Keyboard interruption in main thread... closing server.")
+            if self._process_worker is not None:
+                self.close()
             if self.server:
                 self.server.close()
             for tunnel in CURRENT_TUNNELS:
@@ -4006,7 +4380,11 @@ Received inputs:
             oauth_token_kind = utils.oauth_token_requirement(fn.fn)
             if oauth_token_kind is not None:
                 dependency_info["oauth_token"] = oauth_token_kind
-            fn_info = utils.get_function_params(fn.fn)
+            fn_info = (
+                fn.api_params
+                if fn.api_params is not None
+                else utils.get_function_params(fn.fn)
+            )
             if fn.api_description is False:
                 dependency_info["description"] = ""
             elif fn.api_description is None:
@@ -4179,3 +4557,10 @@ Received inputs:
         self.pages.append((path, name, show_in_navbar))
         self.current_page = path
         return self
+
+
+def close_all(verbose: bool = True) -> None:
+    """Closes every running app in this process, including `gr.Server` apps."""
+    for instance in Blocks.get_instances():
+        if instance.is_running:
+            instance.close(verbose)

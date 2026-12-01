@@ -1,5 +1,6 @@
 # Don't forget to run bash scripts/create_test_requirements.sh from unix or wsl when you update this file.
 IPython
+aiortc
 altair
 asyncio
 boto3
@@ -9,7 +10,7 @@ docker==7.1.0
 fastapi>=0.115.7
 starlette>=1.0.1
 matplotlib
-httpx
+httpx2
 huggingface_hub
 hypothesis
 nbformat
@@ -21,7 +22,6 @@ pytest-asyncio
 pytest-cov
 pytest-rerunfailures
 requests<2.34
-respx
 ruff==0.12.9
 scikit-image
 torch
@@ -29,3 +29,4 @@ tqdm
 transformers
 vega_datasets
 diffusers
+spaces>=0.53.0.dev0

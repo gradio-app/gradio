@@ -22,6 +22,18 @@ import { post_data } from "./utils/post_data";
 import { predict } from "./utils/predict";
 import { duplicate } from "./utils/duplicate";
 import { submit } from "./utils/submit";
+import {
+	forget_session,
+	session_user,
+	get_resumable_events,
+	get_resumable_session_hash,
+	has_session,
+	has_shown_page,
+	page_shown,
+	set_session_in_use,
+	track_session,
+	type ResumableJob
+} from "./utils/session";
 import { RE_SPACE_NAME, process_endpoint } from "./helpers/api_info";
 import {
 	map_names_to_ids,
@@ -32,14 +44,21 @@ import {
 	parse_and_set_cookies
 } from "./helpers/init_helpers";
 import { check_and_wake_space, check_space_status } from "./helpers/spaces";
-import { initialize_zerogpu_handshake } from "./helpers/zerogpu";
+import {
+	get_zerogpu_headers,
+	initialize_zerogpu_handshake,
+	with_timeout,
+	ZEROGPU_HEADERS_TIMEOUT_MS
+} from "./helpers/zerogpu";
 import { initialize_console_forwarding_for_app } from "./helpers/console_forward";
 import { open_stream, readable_stream, close_stream } from "./utils/stream";
-import { clear_run_history } from "./utils/run_history";
+import { clear_run_history, load_run_history } from "./utils/run_history";
+import { SessionStore } from "./utils/session_store";
 import { sign_config_file_urls, sign_file_urls } from "./helpers/data";
 import {
 	API_INFO_ERROR_MSG,
 	APP_ID_URL,
+	CLOSE_URL,
 	CONFIG_ERROR_MSG,
 	HEARTBEAT_URL,
 	COMPONENT_SERVER_URL
@@ -59,24 +78,39 @@ export class Client {
 	session_hash: string = Math.random().toString(36).substring(2);
 	jwt: string | false = false;
 	last_status: Record<string, Status["stage"]> = {};
+	/** The `gr.State` values the server keeps in this client. */
+	session_store: SessionStore = new SessionStore();
 
 	private cookies: string | null = null;
+	// Whether this tab resumed a session it had shown this page in, and so the
+	// outputs and state it saved carry over rather than starting afresh.
+	session_restored = false;
+	// The `gr.render` blocks whose saved values have been put back after a reload
+	restored_renders: Set<number> = new Set();
 
 	// streaming
 	stream_status = { open: false };
 	closed = false;
-	pending_stream_messages: Record<string, any[][]> = {};
+	pending_stream_messages: Record<string, any[]> = {};
 	pending_diff_streams: Record<string, any[][]> = {};
 	event_callbacks: Record<string, (data?: unknown) => Promise<void>> = {};
 	unclosed_events: Set<string> = new Set();
+	// Acknowledged events, whose late messages (e.g. a stopped stream's completion) are dropped
+	acknowledged_events: Set<string> = new Set();
+	events_to_resume: Set<string> = new Set();
+	stream_reconnect_attempts = 0;
+	stream_reconnect_timer: ReturnType<typeof setTimeout> | null = null;
 	heartbeat_event: EventSource | null = null;
 	heartbeat_controller: AbortController | null = null;
+	heartbeat_attempts = 0;
+	heartbeat_retry_timer: ReturnType<typeof setTimeout> | null = null;
 	// Outside a browser (e.g. Node, or SSR) a client is often connected only to
 	// read its config, so the heartbeat waits for the first submit.
 	heartbeat_wanted =
 		typeof window !== "undefined" && typeof document !== "undefined";
 	abort_controller: AbortController | null = null;
 	stream_instance: EventSource | null = null;
+	own_stream_controllers: Set<AbortController> = new Set();
 	current_payload: any;
 
 	get_url_config(url: string | null = null): Config {
@@ -134,7 +168,11 @@ export class Client {
 		return fetch(input, { ...init, headers });
 	}
 
-	stream(url: URL, abort_controller?: AbortController): EventSource {
+	stream(
+		url: URL,
+		abort_controller?: AbortController,
+		on_close?: (error?: unknown) => void
+	): EventSource {
 		const headers = new Headers();
 		if (this && this.cookies) {
 			headers.append("Cookie", this.cookies);
@@ -150,18 +188,28 @@ export class Client {
 			headers.append("Authorization", `Bearer ${this.options.token}`);
 		}
 
+		// A stream with its own controller (the heartbeat) is not the client's
+		// main stream, so it leaves abort_controller and stream_instance alone.
+		const own_controller = !!abort_controller;
 		if (!abort_controller) {
 			abort_controller = new AbortController();
 			this.abort_controller = abort_controller;
 		}
 
-		this.stream_instance = readable_stream(url.toString(), {
-			credentials: this.options.credentials ?? "same-origin",
-			headers: headers,
-			signal: abort_controller.signal
-		});
+		const instance = readable_stream(
+			url.toString(),
+			{
+				credentials: this.options.credentials ?? "same-origin",
+				headers: headers,
+				signal: abort_controller.signal
+			},
+			on_close
+		);
+		if (!own_controller) {
+			this.stream_instance = instance;
+		}
 
-		return this.stream_instance;
+		return instance;
 	}
 
 	view_api: () => Promise<ApiInfo<JsApiData>>;
@@ -184,15 +232,19 @@ export class Client {
 	post_data: (
 		url: string,
 		body: unknown,
-		additional_headers?: any
+		additional_headers?: any,
+		keepalive?: boolean,
+		signal?: AbortSignal
 	) => Promise<unknown[]>;
 	submit: (
 		endpoint: string | number,
 		data: unknown[] | Record<string, unknown> | undefined,
 		event_data?: unknown,
 		trigger_id?: number | null,
-		all_events?: boolean
+		all_events?: boolean,
+		additional_headers?: Record<string, string>
 	) => SubmitIterable<GradioEvent>;
+	resume_jobs: (jobs?: ResumableJob[]) => SubmitIterable<GradioEvent>[];
 	predict: <T = unknown>(
 		endpoint: string | number,
 		data: unknown[] | Record<string, unknown> | undefined,
@@ -228,6 +280,21 @@ export class Client {
 		this.handle_blob = handle_blob.bind(this);
 		this.post_data = post_data.bind(this);
 		this.submit = submit.bind(this);
+		this.resume_jobs = (jobs = this.get_resumable_events()) => {
+			this.options.resume_sessions = true;
+			return jobs.map(({ fn_index, event_id }) =>
+				submit.call(
+					this,
+					fn_index,
+					{},
+					undefined,
+					undefined,
+					undefined,
+					undefined,
+					event_id
+				)
+			);
+		};
 		this.predict = predict.bind(this) as typeof this.predict;
 		this.open_stream = open_stream.bind(this);
 		this.resolve_config = resolve_config.bind(this);
@@ -246,10 +313,63 @@ export class Client {
 			await this.resolve_cookies();
 		}
 
-		await this._resolve_config().then(
-			(res: { config: Config } | undefined) =>
-				res?.config && this._resolve_heartbeat(res.config)
-		);
+		const resolved = (await this._resolve_config()) as
+			| { config: Config }
+			| undefined;
+		if (resolved?.config) {
+			const config = resolved.config;
+			if (config.resume_sessions === false && this.options.resume_sessions) {
+				// The app turned resuming off (`launch(resume_sessions=False)`), so
+				// every page load starts a new session, as before Gradio 7
+				this.options.resume_sessions = false;
+				forget_session();
+			}
+			const resumable =
+				this.options.resume_sessions && typeof sessionStorage !== "undefined"
+					? await this.resume_session(config)
+					: false;
+			await Promise.all([
+				// Without resuming nothing needs to outlive the page, so the
+				// session's state is only held in memory
+				this.options.resume_sessions
+					? this.session_store.attach(
+							config.root,
+							config.app_key,
+							this.session_hash,
+							session_user(config)
+						)
+					: Promise.resolve(),
+				// So that the first submission knows where its run is recorded
+				load_run_history(config)
+			]);
+			// Put back what the session's components were showing, so the page
+			// comes back as it was rather than from the app's initial values.
+			// The page's load events are skipped as well, unless the server no
+			// longer has the session (it restarted, or this is another replica):
+			// then what they set up on the server is gone, so they run again.
+			if (resumable && this.session_store.found) {
+				const status = await this.session_status(config);
+				if (!status.known && !status.state_persists) {
+					// The server restarted (or this is another replica) without a
+					// shared GRADIO_SECRET_KEY, so it can read neither the session
+					// nor its gr.State: start a new session rather than show values
+					// that the next event would silently reset.
+					await this.session_store.forget();
+					this.session_hash = Math.random().toString(36).substring(2);
+					track_session(config, this.session_hash);
+					await this.session_store.attach(
+						config.root,
+						config.app_key,
+						this.session_hash,
+						session_user(config)
+					);
+				} else {
+					this.session_store.restore_into(config.components);
+					this.session_restored = status.known;
+				}
+			}
+			await this._resolve_heartbeat(config);
+		}
 
 		try {
 			this.api_info = await this.view_api();
@@ -260,6 +380,64 @@ export class Client {
 			console.error((e as Error).message);
 		}
 		this.api_map = map_names_to_ids(this.config?.dependencies || []);
+	}
+
+	/**
+	 * Whether the server still has this session, and whether it can read
+	 * gr.State that another process sealed (it shares GRADIO_SECRET_KEY).
+	 */
+	private async session_status(
+		config: Config
+	): Promise<{ known: boolean; state_persists: boolean }> {
+		try {
+			const url = new URL(
+				`${config.root}${config.api_prefix ?? ""}/session_status`
+			);
+			url.searchParams.set("session_hash", this.session_hash);
+			const response = await this.fetch(url, {
+				headers: this.options.token
+					? { Authorization: `Bearer ${this.options.token}` }
+					: {},
+				credentials: this.options.credentials ?? "same-origin"
+			});
+			if (!response.ok) return { known: false, state_persists: true };
+			const status = (await response.json()) as {
+				known?: boolean;
+				state_persists?: boolean;
+			};
+			return {
+				known: Boolean(status.known),
+				// Servers that do not say keep what the browser saved
+				state_persists: status.state_persists !== false
+			};
+		} catch {
+			return { known: false, state_persists: true };
+		}
+	}
+
+	/**
+	 * Carry on with the session this tab was using before it was reloaded.
+	 * Returns whether this tab has shown this page in that session before, so
+	 * that what the session saved for it can be restored.
+	 */
+	private async resume_session(config: Config): Promise<boolean> {
+		await page_shown();
+		const session_hash = this.options.session_hash
+			? null
+			: get_resumable_session_hash();
+		let resumable = false;
+		if (session_hash && has_session(config, session_hash)) {
+			this.session_hash = session_hash;
+			// A page shown for the first time in the session still loads.
+			resumable = has_shown_page(config, session_hash);
+		}
+		track_session(config, this.session_hash);
+		if (typeof document !== "undefined") {
+			document.addEventListener("visibilitychange", () =>
+				set_session_in_use(document.visibilityState === "visible")
+			);
+		}
+		return resumable;
 	}
 
 	async _resolve_heartbeat(_config: Config): Promise<void> {
@@ -285,7 +463,12 @@ export class Client {
 
 	open_heartbeat(): void {
 		this.heartbeat_wanted = true;
-		if (!this.config?.connect_heartbeat || this.heartbeat_event) {
+		if (
+			!this.config?.connect_heartbeat ||
+			this.heartbeat_event ||
+			this.heartbeat_retry_timer ||
+			this.closed
+		) {
 			return;
 		}
 		const heartbeat_url = new URL(
@@ -298,11 +481,54 @@ export class Client {
 
 		// Its own controller, so that close() still reaches it after other
 		// streams have been opened. The response is not parsed. Ref: https://github.com/gradio-app/gradio/pull/7974#discussion_r1557717540
-		this.heartbeat_controller = new AbortController();
-		this.heartbeat_event = this.stream(
-			heartbeat_url,
-			this.heartbeat_controller
+		const controller = new AbortController();
+		const opened_at = Date.now();
+		this.heartbeat_controller = controller;
+		this.heartbeat_event = this.stream(heartbeat_url, controller, (error) =>
+			this.heartbeat_closed(controller, opened_at, error)
 		);
+	}
+
+	// Backoff as in the Python client's heartbeat (#13928), but the first
+	// retries stay under the server's 5 s grace period, after which it unloads.
+	heartbeat_closed(
+		controller: AbortController,
+		opened_at: number,
+		error: unknown
+	): void {
+		if (
+			this.closed ||
+			controller.signal.aborted ||
+			controller !== this.heartbeat_controller
+		) {
+			return;
+		}
+		// A 4xx (e.g. an app without the heartbeat route) won't change on retry.
+		if (
+			error instanceof Response &&
+			error.status >= 400 &&
+			error.status < 500 &&
+			error.status !== 429
+		) {
+			return;
+		}
+		this.heartbeat_event = null;
+		this.heartbeat_controller = null;
+		// Back off on streams that end right away (e.g. cut by a proxy).
+		if (Date.now() - opened_at >= 5_000) {
+			this.heartbeat_attempts = 0;
+		}
+		const delay = Math.min(
+			1000 * 2 ** Math.max(0, this.heartbeat_attempts - 2),
+			60_000
+		);
+		this.heartbeat_attempts += 1;
+		this.heartbeat_retry_timer = setTimeout(() => {
+			this.heartbeat_retry_timer = null;
+			this.open_heartbeat();
+		}, delay);
+		// In Node, let a script that never calls close() exit while it waits.
+		(this.heartbeat_retry_timer as { unref?: () => void }).unref?.();
 	}
 
 	static async connect(
@@ -317,6 +543,11 @@ export class Client {
 		}
 		await client.init();
 		return client;
+	}
+
+	get_resumable_events(): ResumableJob[] {
+		if (!this.options.resume_sessions || !this.config) return [];
+		return get_resumable_events(this.config, this.session_hash);
 	}
 
 	async reconnect(): Promise<"connected" | "broken" | "changed"> {
@@ -339,9 +570,53 @@ export class Client {
 		return "connected";
 	}
 
+	/**
+	 * Clears this tab's session: the outputs and `gr.State` it saved in the
+	 * browser, and the pointer that a reload would resume. The page should be
+	 * reloaded afterwards, which then starts a new session from the app's
+	 * initial values. The server lets the old session go as it does for a
+	 * closed tab.
+	 */
+	async clear_session(): Promise<void> {
+		await this.session_store.forget();
+		forget_session();
+	}
+
 	close(): void {
+		if (
+			!this.closed &&
+			this.options.resume_sessions &&
+			this.config &&
+			typeof window !== "undefined"
+		) {
+			const headers: Record<string, string> = {
+				"Content-Type": "application/json"
+			};
+			if (this.options.token) {
+				headers.Authorization = `Bearer ${this.options.token}`;
+			}
+			void this.fetch(`${this.config.root}${this.api_prefix}/${CLOSE_URL}`, {
+				method: "POST",
+				headers,
+				body: JSON.stringify({ session_hash: this.session_hash }),
+				credentials: this.options.credentials ?? "same-origin",
+				keepalive: true
+			}).catch(() => {});
+			set_session_in_use(false);
+			void this.session_store.flush();
+		}
 		this.closed = true;
+		if (this.stream_reconnect_timer) {
+			clearTimeout(this.stream_reconnect_timer);
+			this.stream_reconnect_timer = null;
+		}
 		close_stream(this.stream_status, this.abort_controller);
+		this.own_stream_controllers.forEach((controller) => controller.abort());
+		this.own_stream_controllers.clear();
+		if (this.heartbeat_retry_timer) {
+			clearTimeout(this.heartbeat_retry_timer);
+			this.heartbeat_retry_timer = null;
+		}
 		this.heartbeat_controller?.abort();
 		this.heartbeat_controller = null;
 		this.heartbeat_event = null;
@@ -440,10 +715,7 @@ export class Client {
 		// Opting out also purges, so an app that turns the feature off does not
 		// leave behind what it stored while it was on.
 		if (_config.run_history === false) {
-			clear_run_history({
-				app_id: _config.app_id,
-				username: _config.username
-			});
+			clear_run_history(_config);
 		}
 
 		if (this.config.auth_required) {
@@ -577,6 +849,58 @@ export class Client {
 		} catch (e) {
 			console.warn(e);
 		}
+	}
+
+	/**
+	 * Sends a WebRTC stream's SDP offer or a trickled ICE candidate (`type: "ice-candidate"`).
+	 * Resolves with the server's answer, or undefined if the request failed.
+	 * @internal Used by `submit()` for endpoints with `transport="webrtc"`.
+	 */
+	public async webrtc_offer(
+		body: Record<string, unknown>
+	): Promise<Record<string, any> | undefined> {
+		// The offer starts the handler, so it carries the visitor's ZeroGPU
+		// headers, but goes out without them if the embedding page is slow.
+		const headers =
+			body.type === "offer"
+				? ((await with_timeout(
+						get_zerogpu_headers(),
+						ZEROGPU_HEADERS_TIMEOUT_MS,
+						null
+					)) ?? {})
+				: {};
+		return this.post_webrtc("offer", body, headers);
+	}
+
+	/**
+	 * ICE server configuration for a WebRTC stream whose queue turn has come;
+	 * `{ error }` if it was not admitted, undefined if the request failed.
+	 * @internal Used by `submit()` for endpoints with `transport="webrtc"`.
+	 */
+	public async webrtc_rtc_configuration(
+		webrtc_id: string
+	): Promise<Record<string, any> | undefined> {
+		return this.post_webrtc("rtc_configuration", { webrtc_id }, {});
+	}
+
+	private async post_webrtc(
+		route: "offer" | "rtc_configuration",
+		body: Record<string, unknown>,
+		extra_headers: Record<string, string>
+	): Promise<Record<string, any> | undefined> {
+		if (!this.config) {
+			throw new Error(CONFIG_ERROR_MSG);
+		}
+		const [output, status] = await this.post_data(
+			`${this.config.root}${this.api_prefix}/webrtc/${route}`,
+			{ ...body, session_hash: this.session_hash },
+			extra_headers
+		);
+		if (status !== 200) {
+			console.warn(`Could not reach the WebRTC ${route} route`, output);
+			return undefined;
+		}
+		return output as Record<string, any>;
 	}
 
 	public set_cookies(raw_cookies: string): void {

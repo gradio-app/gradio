@@ -10,13 +10,8 @@ import type {
 	SubmitIterable
 } from "../types";
 
-import {
-	skip_queue,
-	post_message,
-	handle_payload,
-	sign_file_urls
-} from "../helpers/data";
-import { get_zerogpu_origin } from "../helpers/zerogpu";
+import { skip_queue, handle_payload, sign_file_urls } from "../helpers/data";
+import { get_zerogpu_headers } from "../helpers/zerogpu";
 import {
 	handle_message,
 	map_data_to_params,
@@ -24,15 +19,23 @@ import {
 } from "../helpers/api_info";
 import {
 	BROKEN_CONNECTION_MSG,
+	FRAME_POST_MAX_TIMEOUT_MS,
+	FRAME_POST_TIMEOUT_MS,
 	NO_API_INFO_MSG,
 	QUEUE_FULL_MSG,
+	RATE_LIMITED_MSG,
 	SSE_URL,
 	SSE_DATA_URL,
 	RESET_URL,
 	CANCEL_URL,
 	WS_PROTOCOL_MSG
 } from "../constants";
-import { apply_diff_stream, close_stream } from "./stream";
+import { events } from "fetch-event-stream";
+import { apply_diff_stream, close_stream, streams_per_event } from "./stream";
+import { is_streaming_webcam } from "./browser_storage";
+import { clear_resumable_event, track_resumable_event } from "./session";
+import { submit_over_webrtc } from "./webrtc";
+import type { StatePayload } from "./session_store";
 import { Client } from "../client";
 import {
 	is_automatic_run,
@@ -42,6 +45,9 @@ import {
 	update_run_inputs
 } from "./run_history";
 
+// Late messages come within moments, so the oldest acknowledged events can be forgotten
+const MAX_ACKNOWLEDGED_EVENTS = 1000;
+
 export function submit(
 	this: Client,
 	endpoint: string | number,
@@ -49,7 +55,8 @@ export function submit(
 	event_data?: unknown,
 	trigger_id?: number | null,
 	all_events?: boolean,
-	additional_headers?: Record<string, string>
+	additional_headers?: Record<string, string>,
+	resume_event_id?: string
 ): SubmitIterable<GradioEvent> {
 	try {
 		const { token } = this.options;
@@ -87,8 +94,81 @@ export function submit(
 			config
 		);
 
-		let resolved_data = map_data_to_params(data, endpoint_info);
-		let protocol = config.protocol ?? "ws";
+		// A WebRTC stream sends its media over its own connection. Resuming one
+		// reattaches to its event like any other (the page then ends it)
+		const webrtc =
+			dependency.transport?.type === "webrtc" && !resume_event_id
+				? dependency.transport
+				: null;
+		// Named arguments (a gr.Server endpoint) in the endpoint's order
+		const transport_data =
+			webrtc && !Array.isArray(data)
+				? map_data_to_params(data, endpoint_info)
+				: data;
+		if (
+			webrtc &&
+			Array.isArray(transport_data) &&
+			typeof MediaStream !== "undefined" &&
+			// The job submit_over_webrtc() itself submits carries the stream id
+			!(
+				event_data &&
+				typeof event_data === "object" &&
+				"webrtc_id" in event_data
+			) &&
+			(webrtc.mode === "receive" ||
+				(event_data as any)?.media instanceof MediaStream ||
+				transport_data.some((value) => value instanceof MediaStream))
+		) {
+			return submit_over_webrtc.call(
+				this,
+				endpoint,
+				transport_data,
+				webrtc,
+				event_data,
+				trigger_id,
+				all_events,
+				endpoint_info?.parameters.map((param) => param.parameter_name) ?? [],
+				additional_headers
+			);
+		}
+
+		// The gr.State values the server keeps in this client, for this event
+		const state_ids = new Set([...dependency.inputs, ...dependency.outputs]);
+		const state_payload = (force: number[] = []): StatePayload =>
+			that.session_store.payload(state_ids, force);
+		// Posts an event with its state. A server that has not cached a value
+		// the client referred to answers 409 with the ids it needs in full.
+		const post_with_state = async (
+			url: string,
+			body: Record<string, unknown>,
+			headers: any
+		): Promise<[any, number]> => {
+			const result = (await post_data(
+				url,
+				{ ...body, state: state_payload() },
+				headers
+			)) as [any, number];
+			const missing = result[0]?.detail?.missing_state;
+			if (result[1] === 409 && Array.isArray(missing)) {
+				return (await post_data(
+					url,
+					{ ...body, state: state_payload(missing) },
+					headers
+				)) as [any, number];
+			}
+			return result;
+		};
+
+		let resolved_data = resume_event_id
+			? []
+			: map_data_to_params(data, endpoint_info);
+
+		let protocol: Config["protocol"] | "sse_v4" =
+			config.supported_protocols?.includes("sse_v4")
+				? streams_per_event(config)
+					? "sse_v4"
+					: "sse_v3"
+				: (config.protocol ?? "ws");
 		if (protocol === "ws") {
 			throw new Error(WS_PROTOCOL_MSG);
 		}
@@ -123,17 +203,18 @@ export function submit(
 		const is_documented_endpoint = dependency.api_visibility === "public";
 		// A chunk is not the input of an input stream, so the streamed component
 		// is saved empty; the event's other inputs are kept.
+		const streamed_inputs = new Set(
+			dependency.targets
+				.filter(([, event]) => event === "stream")
+				.map(([id]) => id)
+		);
+		// A password is never saved in the run history either.
 		const passwords = new Set(
 			config.components
 				.filter((c) => c.type === "textbox" && c.props.type === "password")
 				.map((c) => c.id)
 		);
-		const blank_inputs = new Set([
-			...dependency.targets
-				.filter(([, event]) => event === "stream")
-				.map(([id]) => id),
-			...passwords
-		]);
+		const blank_inputs = new Set([...streamed_inputs, ...passwords]);
 		const history_inputs = (values: unknown[]): unknown[] =>
 			values.map((value, index) =>
 				blank_inputs.has(dependency.inputs[index]) ? null : value
@@ -169,7 +250,12 @@ export function submit(
 		// caller for itself.
 		const history_enabled =
 			config.run_history !== false && this.options.record_history !== false;
-		const history_scope = { app_id: config.app_id, username: config.username };
+		const history_scope = {
+			root: config.root,
+			app_key: config.app_key,
+			app_id: config.app_id,
+			username: config.username
+		};
 		const history_storage = read_run_history_storage(history_scope);
 		const addt_headers = {
 			...base_headers,
@@ -178,6 +264,7 @@ export function submit(
 				: {})
 		};
 		const history_run_id =
+			resume_event_id ||
 			!history_enabled ||
 			!is_documented_endpoint ||
 			is_automatic_run(config.dependencies, dependency, trigger_id)
@@ -207,6 +294,19 @@ export function submit(
 		let stream: EventSource | null;
 		let event_id_final = "";
 		let event_id_cb: () => string = () => event_id_final;
+		let own_stream_controller: AbortController | null = null;
+		let own_stream_callback: ((data: unknown) => Promise<void>) | null = null;
+		let own_stream_active = false;
+		let own_stream_cancelled = false;
+		let own_stream_finished = false;
+		let own_stream_completion_delivered = false;
+		let resolve_own_stream_started: () => void = () => {};
+		const own_stream_started = new Promise<void>((resolve) => {
+			resolve_own_stream_started = resolve;
+		});
+		const abort_own_stream = (): void => {
+			own_stream_controller?.abort();
+		};
 
 		const _endpoint = typeof endpoint === "number" ? "/predict" : endpoint;
 		let payload: Payload;
@@ -239,6 +339,23 @@ export function submit(
 		}
 
 		async function cancel(): Promise<void> {
+			if (own_stream_active && !own_stream_cancelled) {
+				own_stream_cancelled = true;
+				if (!own_stream_callback) {
+					await own_stream_started;
+				}
+				abort_own_stream();
+				if (!own_stream_callback) close();
+				if (own_stream_callback && !own_stream_completion_delivered) {
+					await own_stream_callback({
+						msg: "process_completed",
+						output: {},
+						success: true,
+						event_id
+					});
+					await new Promise((resolve) => setTimeout(resolve, 0));
+				}
+			}
 			let reset_request = {};
 			let cancel_request = {};
 			reset_request = { event_id };
@@ -249,12 +366,19 @@ export function submit(
 					throw new Error("Could not resolve app config");
 				}
 
-				if ("event_id" in cancel_request) {
-					await fetch(`${config.root}${api_prefix}/${CANCEL_URL}`, {
-						headers: { "Content-Type": "application/json" },
-						method: "POST",
-						body: JSON.stringify(cancel_request)
-					});
+				const attempts =
+					own_stream_cancelled && options.resume_sessions ? 32 : 1;
+				for (let attempt = 0; attempt < attempts; attempt++) {
+					const response = await fetch(
+						`${config.root}${api_prefix}/${CANCEL_URL}`,
+						{
+							headers: { "Content-Type": "application/json" },
+							method: "POST",
+							body: JSON.stringify(cancel_request)
+						}
+					);
+					const result = await response.json().catch(() => null);
+					if (result?.found !== false) break;
 				}
 
 				await fetch(`${config.root}${api_prefix}/${RESET_URL}`, {
@@ -267,6 +391,32 @@ export function submit(
 					"The `/reset` endpoint could not be called. Subsequent endpoint results may be unreliable."
 				);
 			}
+			await acknowledge();
+		}
+
+		async function acknowledge(): Promise<void> {
+			if (!event_id_final) return;
+			if (!options.resume_sessions) return;
+			// The server drops the rest of an acknowledged event, so stop waiting:
+			// an event left open makes every close of the message stream reopen it.
+			unclosed_events.delete(event_id_final);
+			delete event_callbacks[event_id_final];
+			delete pending_diff_streams[event_id_final];
+			close();
+			const acknowledged = that.acknowledged_events;
+			acknowledged.add(event_id_final);
+			delete pending_stream_messages[event_id_final];
+			if (acknowledged.size > MAX_ACKNOWLEDGED_EVENTS) {
+				acknowledged.delete(acknowledged.values().next().value as string);
+			}
+			const response = await that
+				.fetch(`${config!.root}${api_prefix}/${RESET_URL}`, {
+					headers: { "Content-Type": "application/json" },
+					method: "POST",
+					body: JSON.stringify({ event_id: event_id_final })
+				})
+				.catch(() => null);
+			if (response?.ok) clear_resumable_event(event_id_final);
 		}
 
 		const resolve_heartbeat = async (config: Config): Promise<void> => {
@@ -276,6 +426,14 @@ export function submit(
 		async function handle_render_config(render_config: any): Promise<void> {
 			if (!config) return;
 			let render_id: number = render_config.render_id;
+			// After a reload, the first time a `gr.render` block is built again
+			// (when its render function reruns on load), put back the values its
+			// components had, as for the rest of the page. Later renders are the
+			// app's own doing and are left alone.
+			if (that.session_restored && !that.restored_renders.has(render_id)) {
+				that.restored_renders.add(render_id);
+				that.session_store.restore_into(render_config.components);
+			}
 			config.components = [
 				...config.components.filter((c) => c.props.rendered_in !== render_id),
 				...render_config.components
@@ -298,11 +456,428 @@ export function submit(
 			});
 		}
 
+		function create_queue_callback(
+			queue_event_id: string
+		): (data: unknown) => Promise<void> {
+			return async function (_data: unknown): Promise<void> {
+				try {
+					const { type, status, data, original_msg } = handle_message(
+						_data,
+						last_status[fn_index]
+					);
+
+					if (type == "heartbeat") {
+						return;
+					}
+
+					if (type === "update" && status && !complete) {
+						fire_event({
+							type: "status",
+							endpoint: _endpoint,
+							fn_index,
+							time: new Date(),
+							original_msg,
+							...status
+						});
+					} else if (type === "complete") {
+						complete = status;
+					} else if (
+						type == "unexpected_error" ||
+						type == "broken_connection"
+					) {
+						if (type === "unexpected_error") {
+							unclosed_events.delete(queue_event_id);
+							if (status?.session_not_found) {
+								clear_resumable_event(queue_event_id);
+							}
+						}
+						console.error("Unexpected error", status?.message);
+						const broken = type === "broken_connection";
+						fire_event({
+							type: "status",
+							stage: "error",
+							message: status?.message || "An Unexpected Error Occurred!",
+							queue: true,
+							endpoint: _endpoint,
+							broken,
+							session_not_found: status?.session_not_found,
+							fn_index,
+							time: new Date()
+						});
+					} else if (type === "log") {
+						fire_event({
+							type: "log",
+							title: data.title,
+							log: data.log,
+							level: data.level,
+							endpoint: _endpoint,
+							duration: data.duration,
+							visible: data.visible,
+							fn_index
+						});
+						return;
+					} else if (type === "generating" || type === "streaming") {
+						fire_event({
+							type: "status",
+							time: new Date(),
+							...status,
+							stage: status?.stage!,
+							queue: true,
+							endpoint: _endpoint,
+							fn_index
+						});
+						if (
+							data &&
+							dependency.connection !== "stream" &&
+							["sse_v2", "sse_v2.1", "sse_v3", "sse_v4"].includes(protocol)
+						) {
+							apply_diff_stream(pending_diff_streams, event_id!, data);
+						}
+					}
+					if (data) {
+						// Before the data event, so that events that follow this one
+						// (and resumed jobs) send the new state
+						that.session_store.apply(data.state);
+						that.session_store.record(
+							dependency.outputs,
+							data.data || [],
+							config!.components
+						);
+						fire_event({
+							type: "data",
+							time: new Date(),
+							data: data.data
+								? handle_payload(
+										data.data,
+										dependency,
+										config!.components,
+										"output",
+										options.with_null_state
+									)
+								: data.data,
+							endpoint: _endpoint,
+							fn_index
+						});
+						if (data.render_config) {
+							await handle_render_config(data.render_config);
+						}
+
+						if (complete) {
+							fire_event({
+								type: "status",
+								time: new Date(),
+								...complete,
+								stage: status?.stage!,
+								queue: true,
+								endpoint: _endpoint,
+								fn_index
+							});
+							close();
+						}
+					}
+
+					if (status?.stage === "complete" || status?.stage === "error") {
+						delete event_callbacks[queue_event_id];
+						delete pending_diff_streams[queue_event_id];
+						close();
+					}
+				} catch (e) {
+					console.error("Unexpected client exception", e);
+					fire_event({
+						type: "status",
+						stage: "error",
+						message: "An Unexpected Error Occurred!",
+						queue: true,
+						endpoint: _endpoint,
+						fn_index,
+						time: new Date()
+					});
+					if (own_stream_active) {
+						abort_own_stream();
+						close();
+					} else if (
+						["sse_v2", "sse_v2.1", "sse_v3", "sse_v4"].includes(protocol)
+					) {
+						close_stream(stream_status, that.abort_controller);
+						stream_status.open = false;
+						close();
+					}
+				}
+			};
+		}
+
+		async function register_queue_event(queue_event_id: string): Promise<void> {
+			event_id = queue_event_id;
+			event_id_final = queue_event_id;
+			const callback = create_queue_callback(queue_event_id);
+			event_callbacks[queue_event_id] = callback;
+			unclosed_events.add(queue_event_id);
+			if (queue_event_id in pending_stream_messages) {
+				for (const msg of pending_stream_messages[queue_event_id]) {
+					if (
+						msg.msg === "process_completed" &&
+						[
+							"sse",
+							"sse_v1",
+							"sse_v2",
+							"sse_v2.1",
+							"sse_v3",
+							"sse_v4"
+						].includes(protocol)
+					) {
+						unclosed_events.delete(queue_event_id);
+					}
+					await callback(msg);
+				}
+				delete pending_stream_messages[queue_event_id];
+			}
+			if (!stream_status.open && unclosed_events.has(queue_event_id)) {
+				await that.open_stream();
+			}
+		}
+
+		if (resume_event_id) {
+			event_id = resume_event_id;
+			event_id_final = resume_event_id;
+			this.events_to_resume.add(resume_event_id);
+		}
+
+		async function get_join_headers(): Promise<Record<string, string>> {
+			const headers = await get_zerogpu_headers();
+			return { ...addt_headers, ...(headers || {}) } as Record<string, string>;
+		}
+
+		function report_join_error(response: any, status: number): boolean {
+			if (status === 429) {
+				fire_event({
+					type: "status",
+					stage: "error",
+					message: RATE_LIMITED_MSG,
+					// Otherwise a streaming input would join again on its next chunk
+					stream_ended: true,
+					queue: true,
+					endpoint: _endpoint,
+					fn_index,
+					time: new Date(),
+					visible: true
+				});
+			} else if (status === 503) {
+				fire_event({
+					type: "status",
+					stage: "error",
+					message: QUEUE_FULL_MSG,
+					queue: true,
+					endpoint: _endpoint,
+					fn_index,
+					time: new Date(),
+					visible: true
+				});
+			} else if (status === 422) {
+				fire_event({
+					type: "status",
+					stage: "error",
+					message: response.detail,
+					queue: true,
+					endpoint: _endpoint,
+					fn_index,
+					code: "validation_error",
+					time: new Date(),
+					visible: true
+				});
+			} else if (status !== 200) {
+				const is_connection_error = response?.error === BROKEN_CONNECTION_MSG;
+				fire_event({
+					type: "status",
+					stage: "error",
+					broken: is_connection_error,
+					message: is_connection_error
+						? BROKEN_CONNECTION_MSG
+						: response.detail || response.error,
+					queue: true,
+					endpoint: _endpoint,
+					fn_index,
+					time: new Date(),
+					visible: true
+				});
+			} else {
+				return false;
+			}
+			close();
+			return true;
+		}
+
+		async function stream_own_event(
+			headers: Record<string, string>,
+			on_event_id: () => void
+		): Promise<void> {
+			if (!config) throw new Error("Could not resolve app config");
+			const controller = new AbortController();
+			own_stream_controller = controller;
+			own_stream_active = true;
+			that.own_stream_controllers.add(controller);
+			const deliver = (message: any): void => {
+				const callback = own_stream_callback;
+				if (own_stream_cancelled || !callback) return;
+				if (
+					message?.msg === "process_completed" ||
+					message?.msg === "unexpected_error"
+				) {
+					own_stream_completion_delivered = true;
+				}
+				if (
+					typeof window !== "undefined" &&
+					typeof document !== "undefined" &&
+					document.visibilityState !== "hidden"
+				) {
+					setTimeout(callback, 0, message);
+				} else {
+					callback(message);
+				}
+			};
+			try {
+				const url = new URL(
+					`${config.root}${api_prefix}/${SSE_DATA_URL}?${url_params}`
+				);
+				if (options.resume_sessions) {
+					url.searchParams.set("acknowledgements", "true");
+				}
+				if (that.jwt) {
+					url.searchParams.set("__sign", that.jwt);
+				}
+				const post = (state: StatePayload): Promise<Response> =>
+					that.fetch(url, {
+						method: "POST",
+						headers: {
+							"Content-Type": "application/json",
+							...(options.token
+								? { Authorization: `Bearer ${options.token}` }
+								: {}),
+							...Object.fromEntries(
+								Object.entries(headers).filter(
+									([key]) => key.toLowerCase() !== "accept"
+								)
+							),
+							Accept: "text/event-stream"
+						},
+						body: JSON.stringify({ ...payload, session_hash, state }),
+						credentials: options.credentials ?? "same-origin",
+						signal: controller.signal
+					});
+				let response: Response;
+				try {
+					response = await post(state_payload());
+					if (response.status === 409) {
+						const missing = (await response.json().catch(() => null))?.detail
+							?.missing_state;
+						if (Array.isArray(missing)) {
+							response = await post(state_payload(missing));
+						}
+					}
+				} catch (e) {
+					if (controller.signal.aborted) {
+						if (!own_stream_cancelled && !options.resume_sessions) close();
+					} else {
+						report_join_error({ error: BROKEN_CONNECTION_MSG }, 500);
+					}
+					return;
+				}
+				if (!response.ok) {
+					let body: unknown;
+					try {
+						body = await response.json();
+					} catch (e) {
+						body = { error: `Could not parse server response: ${e}` };
+					}
+					report_join_error(body, response.status);
+					return;
+				}
+				const messages = events(response, controller.signal);
+				const next_message = (): Promise<IteratorResult<{ data?: string }>> =>
+					new Promise((resolve, reject) => {
+						const on_abort = (): void => reject(new Error("aborted"));
+						if (controller.signal.aborted) return on_abort();
+						controller.signal.addEventListener("abort", on_abort, {
+							once: true
+						});
+						messages
+							.next()
+							.then(resolve, reject)
+							.finally(() =>
+								controller.signal.removeEventListener("abort", on_abort)
+							);
+					});
+				try {
+					while (true) {
+						const { value: message, done } = await next_message();
+						if (done) break;
+						if (!message.data) continue;
+						const data = JSON.parse(message.data);
+						if (!own_stream_callback && data.event_id) {
+							event_id = data.event_id as string;
+							event_id_final = event_id;
+							if (options.resume_sessions) {
+								track_resumable_event(config, session_hash, {
+									event_id,
+									fn_index
+								});
+							}
+							own_stream_callback = create_queue_callback(event_id);
+							on_event_id();
+							resolve_own_stream_started();
+						}
+						if (
+							data.msg === "process_completed" ||
+							data.msg === "unexpected_error"
+						) {
+							own_stream_finished = true;
+						}
+						deliver(data);
+					}
+				} catch (e) {}
+				if (own_stream_finished) return;
+				if (controller.signal.aborted) {
+					if (!own_stream_cancelled && !options.resume_sessions) close();
+				} else if (!own_stream_callback || !event_id) {
+					report_join_error({ error: BROKEN_CONNECTION_MSG }, 500);
+				} else if (options.resume_sessions) {
+					own_stream_active = false;
+					delete pending_diff_streams[event_id];
+					that.events_to_resume.add(event_id);
+					if (stream_status.open) {
+						close_stream(stream_status, that.abort_controller);
+						unclosed_events.forEach((id) => {
+							that.events_to_resume.add(id);
+							delete pending_diff_streams[id];
+						});
+					}
+					await register_queue_event(event_id);
+				} else {
+					deliver({ msg: "broken_connection", message: BROKEN_CONNECTION_MSG });
+				}
+			} finally {
+				own_stream_active = false;
+				that.own_stream_controllers.delete(controller);
+				resolve_own_stream_started();
+			}
+		}
+
 		const job = this.handle_blob(
 			config.root,
 			resolved_data,
 			endpoint_info
 		).then(async (_payload) => {
+			if (resume_event_id) {
+				fire_event({
+					type: "status",
+					stage: "pending",
+					queue: true,
+					endpoint: _endpoint,
+					fn_index,
+					time: new Date()
+				});
+				await register_queue_event(resume_event_id);
+				return;
+			}
 			let input_data = handle_payload(
 				_payload,
 				dependency,
@@ -314,6 +889,17 @@ export function submit(
 				history_scope,
 				history_run_id,
 				history_inputs(input_data || [])
+			);
+			that.session_store.record(
+				dependency.inputs,
+				(input_data || []).map((value, index) => {
+					const id = dependency.inputs[index];
+					const component = config.components.find((c) => c.id === id);
+					return streamed_inputs.has(id) || is_streaming_webcam(component)
+						? undefined
+						: value;
+				}),
+				config.components
 			);
 			payload = {
 				data: input_data || [],
@@ -334,7 +920,7 @@ export function submit(
 					time: new Date()
 				});
 
-				post_data(
+				post_with_state(
 					`${config.root}${api_prefix}/run${
 						_endpoint.startsWith("/") ? _endpoint : `/${_endpoint}`
 					}${url_params ? "?" + url_params : ""}`,
@@ -348,6 +934,12 @@ export function submit(
 						const data = output.data;
 
 						if (status_code == 200) {
+							that.session_store.apply(output.state);
+							that.session_store.record(
+								dependency.outputs,
+								data || [],
+								config.components
+							);
 							fire_event({
 								type: "data",
 								endpoint: _endpoint,
@@ -548,226 +1140,52 @@ export function submit(
 					fn_index,
 					time: new Date()
 				});
-				let hostname = "";
-				if (typeof window !== "undefined" && typeof document !== "undefined") {
-					hostname = window?.location?.hostname;
-				}
-
-				const origin = get_zerogpu_origin(hostname);
-
-				const is_zerogpu_iframe =
-					typeof window !== "undefined" &&
-					typeof document !== "undefined" &&
-					window.parent != window &&
-					!!origin &&
-					window.supports_zerogpu_headers;
-				const zerogpu_auth_promise = is_zerogpu_iframe
-					? post_message<Map<string, string>>("zerogpu-headers", origin)
-					: Promise.resolve(null);
-				const post_data_promise = zerogpu_auth_promise.then((headers) => {
-					const combined_headers = { ...addt_headers, ...(headers || {}) };
-					return post_data(
+				const post_data_promise = get_join_headers().then((combined_headers) =>
+					post_with_state(
 						`${config.root}${api_prefix}/${SSE_DATA_URL}?${url_params}`,
 						{
 							...payload,
 							session_hash
 						},
 						combined_headers
-					);
-				});
+					)
+				);
 
 				return post_data_promise.then(async ([response, status]: any) => {
 					if (response.event_id) {
 						event_id_final = response.event_id as string;
 					}
 
-					if (status === 503) {
-						fire_event({
-							type: "status",
-							stage: "error",
-							message: QUEUE_FULL_MSG,
-							queue: true,
-							endpoint: _endpoint,
-							fn_index,
-							time: new Date(),
-							visible: true
-						});
-						close();
-					} else if (status === 422) {
-						fire_event({
-							type: "status",
-							stage: "error",
-							message: response.detail,
-							queue: true,
-							endpoint: _endpoint,
-							fn_index,
-							code: "validation_error",
-							time: new Date(),
-							visible: true
-						});
-						close();
-					} else if (status !== 200) {
-						const is_connection_error =
-							response?.error === BROKEN_CONNECTION_MSG;
-						fire_event({
-							type: "status",
-							stage: "error",
-							broken: is_connection_error,
-							message: is_connection_error
-								? BROKEN_CONNECTION_MSG
-								: response.detail || response.error,
-							queue: true,
-							endpoint: _endpoint,
-							fn_index,
-							time: new Date(),
-							visible: true
-						});
-						close();
-					} else {
+					if (!report_join_error(response, status)) {
 						event_id = response.event_id as string;
 						event_id_final = event_id;
-						let callback = async function (_data: object): Promise<void> {
-							try {
-								const { type, status, data, original_msg } = handle_message(
-									_data,
-									last_status[fn_index]
-								);
-
-								if (type == "heartbeat") {
-									return;
-								}
-
-								if (type === "update" && status && !complete) {
-									// call 'status' listeners
-									fire_event({
-										type: "status",
-										endpoint: _endpoint,
-										fn_index,
-										time: new Date(),
-										original_msg: original_msg,
-										...status
-									});
-								} else if (type === "complete") {
-									complete = status;
-								} else if (
-									type == "unexpected_error" ||
-									type == "broken_connection"
-								) {
-									console.error("Unexpected error", status?.message);
-									const broken = type === "broken_connection";
-									fire_event({
-										type: "status",
-										stage: "error",
-										message: status?.message || "An Unexpected Error Occurred!",
-										queue: true,
-										endpoint: _endpoint,
-										broken,
-										session_not_found: status?.session_not_found,
-										fn_index,
-										time: new Date()
-									});
-								} else if (type === "log") {
-									fire_event({
-										type: "log",
-										title: data.title,
-										log: data.log,
-										level: data.level,
-										endpoint: _endpoint,
-										duration: data.duration,
-										visible: data.visible,
-										fn_index
-									});
-									return;
-								} else if (type === "generating" || type === "streaming") {
-									fire_event({
-										type: "status",
-										time: new Date(),
-										...status,
-										stage: status?.stage!,
-										queue: true,
-										endpoint: _endpoint,
-										fn_index
-									});
-									if (
-										data &&
-										dependency.connection !== "stream" &&
-										["sse_v2", "sse_v2.1", "sse_v3"].includes(protocol)
-									) {
-										apply_diff_stream(pending_diff_streams, event_id!, data);
-									}
-								}
-								if (data) {
-									fire_event({
-										type: "data",
-										time: new Date(),
-										data: handle_payload(
-											data.data,
-											dependency,
-											config.components,
-											"output",
-											options.with_null_state
-										),
-										endpoint: _endpoint,
-										fn_index
-									});
-									if (data.render_config) {
-										await handle_render_config(data.render_config);
-									}
-
-									if (complete) {
-										fire_event({
-											type: "status",
-											time: new Date(),
-											...complete,
-											stage: status?.stage!,
-											queue: true,
-											endpoint: _endpoint,
-											fn_index
-										});
-										close();
-									}
-								}
-
-								if (status?.stage === "complete" || status?.stage === "error") {
-									if (event_callbacks[event_id!]) {
-										delete event_callbacks[event_id!];
-									}
-									if (event_id! in pending_diff_streams) {
-										delete pending_diff_streams[event_id!];
-									}
-									close();
-								}
-							} catch (e) {
-								console.error("Unexpected client exception", e);
-								fire_event({
-									type: "status",
-									stage: "error",
-									message: "An Unexpected Error Occurred!",
-									queue: true,
-									endpoint: _endpoint,
-									fn_index,
-									time: new Date()
-								});
-								if (["sse_v2", "sse_v2.1", "sse_v3"].includes(protocol)) {
-									close_stream(stream_status, that.abort_controller);
-									stream_status.open = false;
-									close();
-								}
-							}
-						};
-
-						if (event_id in pending_stream_messages) {
-							pending_stream_messages[event_id].forEach((msg) => callback(msg));
-							delete pending_stream_messages[event_id];
+						if (options.resume_sessions) {
+							track_resumable_event(config, session_hash, {
+								event_id,
+								fn_index
+							});
 						}
-						// @ts-ignore
-						event_callbacks[event_id] = callback;
-						unclosed_events.add(event_id);
-						if (!stream_status.open) {
-							await this.open_stream();
-						}
+						await register_queue_event(event_id);
 					}
 				});
+			} else if (protocol == "sse_v4") {
+				fire_event({
+					type: "status",
+					stage: "pending",
+					queue: true,
+					endpoint: _endpoint,
+					fn_index,
+					time: new Date()
+				});
+				return get_join_headers().then(
+					(combined_headers) =>
+						new Promise<void>((resolve_id, reject) => {
+							stream_own_event(combined_headers, resolve_id).then(
+								resolve_id,
+								reject
+							);
+						})
+				);
 			}
 		});
 
@@ -831,18 +1249,90 @@ export function submit(
 			return new Promise((resolve) => resolvers.push(resolve));
 		}
 
-		// The event id is only known once queue/join has responded.
-		const post_to_event = (suffix: string, body: unknown): void => {
+		let rate_limited = false;
+		// The event id is only known once queue/join has responded. Resolves to
+		// how long the POST took in ms, or null when, with timeout_ms, it was
+		// still going after that long and was aborted.
+		const post_to_event = (
+			suffix: string,
+			body: unknown,
+			keepalive = false,
+			timeout_ms?: number
+		): Promise<number | null> =>
 			job.then(
-				() => {
-					if (!event_id_final) return;
-					this.post_data(
+				async () => {
+					if (!event_id_final || (!suffix && rate_limited)) return 0;
+					const started = Date.now();
+					const controller = timeout_ms ? new AbortController() : null;
+					const timer = controller
+						? setTimeout(() => controller.abort(), timeout_ms)
+						: null;
+					const [, status] = await this.post_data(
 						`${config.root}${api_prefix}/stream/${event_id_final}${suffix}`,
-						body
+						body,
+						undefined,
+						keepalive,
+						controller?.signal
 					);
+					if (timer !== null) clearTimeout(timer);
+					if (controller?.signal.aborted) return null;
+					const took = Date.now() - started;
+					// A rate limiter in front of the app (e.g. on Spaces) drops chunks
+					// before the server sees them, so the stream would only go quiet
+					if (suffix || status !== 429 || rate_limited) return took;
+					rate_limited = true;
+					fire_event({
+						type: "status",
+						stage: "error",
+						message: RATE_LIMITED_MSG,
+						stream_ended: true,
+						queue: !skip_queue(fn_index, config),
+						endpoint: _endpoint,
+						fn_index,
+						time: new Date(),
+						visible: true
+					});
+					close();
+					return took;
 				},
-				() => {}
+				() => 0
 			);
+
+		// The server reads only a stream's newest chunk, so for camera frames,
+		// one at a time is sent and of those taken meanwhile only the latest
+		// waits. Otherwise an upload slower than the camera queues them up and
+		// the output falls further and further behind. Other chunks (audio) all go.
+		const latest_frame_only =
+			streamed_inputs.size > 0 &&
+			[...streamed_inputs].every((id) =>
+				is_streaming_webcam(config.components.find((c) => c.id === id))
+			);
+		let frame_in_flight = false;
+		let waiting_frame: unknown = null;
+		// A frame whose POST hangs (a stalled connection) is given up on, so
+		// that it does not hold back the ones after it. Each frame given up on
+		// doubles the wait for the next, so that a link too slow for the first
+		// wait still gets frames through; one that arrives sets it to twice
+		// what it took, so that such a link keeps the longer wait.
+		let frame_timeout = FRAME_POST_TIMEOUT_MS;
+		const send_frame = (body: unknown): void => {
+			if (frame_in_flight) {
+				waiting_frame = body;
+				return;
+			}
+			frame_in_flight = true;
+			post_to_event("", body, false, frame_timeout).then((took) => {
+				frame_timeout = Math.min(
+					took === null
+						? frame_timeout * 2
+						: Math.max(2 * took, FRAME_POST_TIMEOUT_MS),
+					FRAME_POST_MAX_TIMEOUT_MS
+				);
+				frame_in_flight = false;
+				const next = waiting_frame;
+				waiting_frame = null;
+				if (next !== null) send_frame(next);
+			});
 		};
 
 		const iterator: SubmitIterable<GradioEvent> = {
@@ -858,7 +1348,9 @@ export function submit(
 			},
 			cancel,
 			send_chunk: (payload: Record<string, unknown>) => {
-				post_to_event("", { ...payload, session_hash: this.session_hash });
+				const body = { ...payload, session_hash: this.session_hash };
+				if (latest_frame_only) send_frame(body);
+				else post_to_event("", body);
 				// The saved output is the last one, so keep the other inputs in step,
 				// after the job has written the first ones.
 				job.then(
@@ -885,15 +1377,22 @@ export function submit(
 					() => {}
 				);
 			},
-			close_stream: () => {
-				close();
-				post_to_event("/close", {});
+			close_stream: (options?: {
+				read_to_end?: boolean;
+				keepalive?: boolean;
+			}) => {
+				// With read_to_end, messages keep coming until the event is over;
+				// keepalive lets the request outlive a page being unloaded
+				if (!options?.read_to_end) close();
+				waiting_frame = null;
+				post_to_event("/close", {}, options?.keepalive);
 			},
 			event_id: () => event_id_final,
 			wait_for_id: async () => {
 				await job;
 				return event_id;
-			}
+			},
+			acknowledge
 		};
 
 		return iterator;
