@@ -211,6 +211,15 @@ def test_a_cap_that_falls_in_a_pause_does_not_make_the_next_speech_a_continuatio
     assert closed == [1]
 
 
+def test_the_reply_is_sent_at_the_output_sample_rate():
+    def reply(audio, name):
+        yield audio
+
+    assert start(reply).output_sample_rate == 24000
+    # e.g. a TTS model that speaks at 48 kHz
+    assert start(reply, output_sample_rate=48000).output_sample_rate == 48000
+
+
 def test_a_subclass_serves_each_stream():
     # Each stream gets a copy(), which must keep the subclass's overrides:
     # here, the pause comes from the stream's other input

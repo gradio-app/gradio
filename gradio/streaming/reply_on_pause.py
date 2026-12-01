@@ -155,6 +155,7 @@ class ReplyOnPause(StreamHandler):
         max_speech_seconds: float | None = None,
         vad: VoiceActivityDetector | None = None,
         input_sample_rate: int = 16000,
+        output_sample_rate: int = 24000,
     ) -> None:
         """
         Parameters:
@@ -165,6 +166,7 @@ class ReplyOnPause(StreamHandler):
             max_speech_seconds: if set, an utterance that goes on this long gets a reply without waiting for a pause.
             vad: the voice activity detector; a `SileroVAD` by default. Any object with the methods of `SileroVAD` (`is_speech`, `reset`, `copy`) and its `sample_rate` and `window_size` attributes works.
             input_sample_rate: the sample rate of the audio `fn` gets.
+            output_sample_rate: the sample rate the reply is sent at; audio `fn` yields at another rate is resampled to it. A multiple of 50.
         """
         if not (inspect.isgeneratorfunction(fn) or inspect.isasyncgenfunction(fn)):
             raise TypeError(
@@ -175,7 +177,9 @@ class ReplyOnPause(StreamHandler):
             # Every silent window would end an utterance, and the silence
             # kept before the next one would never be trimmed
             raise ValueError(f"pause_seconds must be above 0, not {pause_seconds!r}.")
-        super().__init__(input_sample_rate=input_sample_rate)
+        super().__init__(
+            input_sample_rate=input_sample_rate, output_sample_rate=output_sample_rate
+        )
         self.fn = fn
         self.can_interrupt = can_interrupt
         self.pause_seconds = pause_seconds
@@ -219,6 +223,7 @@ class ReplyOnPause(StreamHandler):
             max_speech_seconds=self.max_speech_seconds,
             vad=self.vad.copy(),
             input_sample_rate=self.input_sample_rate,
+            output_sample_rate=self.output_sample_rate,
         )
 
     def start_up(self, request: Any = None) -> None:
