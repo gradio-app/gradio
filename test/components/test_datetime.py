@@ -121,7 +121,9 @@ class TestDateTimePreprocess:
             @classmethod
             def now(cls, tz=None):
                 # 2026-11-01 04:00 PST, a few hours after the US fall-back
-                return datetime(2026, 11, 1, 12, 0, tzinfo=UTC).astimezone(tz)
+                now = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
+                # naive without tz, like the real datetime.now()
+                return now.astimezone(tz) if tz else now.replace(tzinfo=None)
 
         monkeypatch.setattr(gradio_components.datetime, "datetime", FixedDatetime)
         dt = gr.DateTime(type="datetime", timezone="US/Pacific")
