@@ -915,6 +915,7 @@ async def forward_event(
         outputs=output.get("data"),
         started_at=started_at,
         fns=session_state.blocks_config.fns,
+        blocks=session_state.blocks_config.blocks,
         trigger_id=body.trigger_id,
         is_final=record_history and not output.get("is_generating"),
         batched=bool(body.batched and fn.batch),

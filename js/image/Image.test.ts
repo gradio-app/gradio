@@ -1423,6 +1423,29 @@ describe("Events: upload via file input", () => {
 		expect(change).toHaveBeenCalledTimes(1);
 	});
 
+	test("dropping a file onto an existing image replaces it", async () => {
+		const { listen, getByAltText, get_data } = await render(Image, {
+			...upload_props,
+			value: fake_value,
+			alt_text: "existing image"
+		});
+
+		const upload = listen("upload");
+
+		const dt = new DataTransfer();
+		dt.items.add(new File(["png"], "new.png", { type: "image/png" }));
+		getByAltText("existing image").dispatchEvent(
+			new DragEvent("drop", { dataTransfer: dt, bubbles: true })
+		);
+		// Browsers empty a drop's DataTransfer once the event has been dispatched.
+		dt.items.clear();
+
+		await waitFor(() => {
+			expect(upload).toHaveBeenCalledTimes(1);
+		});
+		expect((await get_data()).value.orig_name).toBe("new.png");
+	});
+
 	test("upload failure dispatches error event with the message", async () => {
 		const failing_upload = vi
 			.fn()
