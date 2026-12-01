@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from "svelte";
 	import type { SelectData } from "@gradio/utils";
 	import { uploadToHuggingFace } from "@gradio/utils";
 	import {
@@ -20,6 +21,7 @@
 
 	let {
 		value,
+		live_stream = null,
 		alt_text = null,
 		label = undefined,
 		show_label,
@@ -37,6 +39,7 @@
 		onload
 	}: {
 		value: null | FileData;
+		live_stream?: MediaStream | null;
 		alt_text?: string | null;
 		label?: string;
 		show_label: boolean;
@@ -62,6 +65,62 @@
 	};
 
 	let image_container: HTMLElement;
+
+	// A stream's next output can arrive before its image has loaded, and a new
+	// src drops the load in flight, so far from the server the image would
+	// never update. Each image loads off screen and shows once loaded; of
+	// those that arrive meanwhile, only the latest is kept.
+	let shown_url: string | null = $state(null);
+	let loading_url: string | null = null;
+	let queued_url: string | null = null;
+
+	function load(url: string): void {
+		loading_url = url;
+		const img = new window.Image();
+		img.onload = img.onerror = () => {
+			if (loading_url !== url) return;
+			shown_url = url;
+			loading_url = null;
+			const next = queued_url;
+			queued_url = null;
+			if (next) load(next);
+		};
+		img.src = url;
+	}
+
+	$effect(() => {
+		const url = value?.url ?? null;
+		untrack(() => {
+			if (!url) {
+				shown_url = loading_url = queued_url = null;
+			} else if (url === shown_url) {
+				loading_url = queued_url = null;
+			} else if (url === loading_url) {
+				queued_url = null;
+			} else if (shown_url === null && loading_url === null) {
+				shown_url = url;
+			} else if (loading_url) {
+				queued_url = url;
+			} else {
+				load(url);
+			}
+		});
+	});
+
+	// The live media of a WebRTC stream
+	const live = $derived(live_stream);
+	function play_live(node: HTMLVideoElement, stream: MediaStream) {
+		node.srcObject = stream;
+		node.play().catch(() => {});
+		return {
+			update(next: MediaStream) {
+				if (node.srcObject !== next) {
+					node.srcObject = next;
+					node.play().catch(() => {});
+				}
+			}
+		};
+	}
 </script>
 
 <BlockLabel
@@ -69,7 +128,17 @@
 	Icon={ImageIcon}
 	label={!show_label ? "" : label || i18n("image.image")}
 />
-{#if value == null || !value?.url}
+{#if live}
+	<!-- svelte-ignore a11y-media-has-caption -->
+	<video
+		class="live"
+		data-testid="live-video"
+		autoplay
+		muted
+		playsinline
+		use:play_live={live}
+	/>
+{:else if value == null || !value?.url}
 	<Empty unpadded_box={true} size="large"><ImageIcon /></Empty>
 {:else}
 	<div class="image-container" bind:this={image_container}>
@@ -110,7 +179,7 @@
 		<button onclick={handle_click}>
 			<div class:selectable class="image-frame">
 				<Image
-					src={value.url}
+					src={shown_url ?? value.url}
 					restProps={{ loading: "lazy", alt: alt_text ?? "" }}
 					{onload}
 				/>
@@ -120,6 +189,12 @@
 {/if}
 
 <style>
+	.live {
+		width: var(--size-full);
+		height: var(--size-full);
+		object-fit: contain;
+	}
+
 	.image-container {
 		height: 100%;
 		position: relative;
