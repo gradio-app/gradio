@@ -1213,3 +1213,36 @@ def test_call_space_relays_the_spaces_queue_messages():
 
     assert logs == [("Waiting for a GPU to become available", "info")]
     assert json.loads(out) == ["ok"]
+
+
+def test_another_site_cannot_read_the_token_with_the_visitors_cookies(
+    tmp_path, monkeypatch
+):
+    """get_token returns the HF token of whoever the cookies identify, so a
+    request another site's page makes with those cookies must not count."""
+    from fastapi.testclient import TestClient
+
+    monkeypatch.delenv("SPACE_ID", raising=False)
+    monkeypatch.setattr(
+        workflow_module, "_get_locally_saved_hf_token", lambda: "hf_secret"
+    )
+    wf = gr.Workflow(graph=str(tmp_path / "workflow.json"))
+    assert wf._canvas is not None
+    body = {
+        "session_hash": "s",
+        "component_id": wf._canvas._id,
+        "fn_name": "get_token",
+        "data": [],
+    }
+    app = gr.routes.App.create_app(wf)
+    with TestClient(app, base_url="https://app.example") as client:
+        client.cookies.set("gradio_workflow_write_token_7860", WRITE_TOKEN)
+
+        def get_token(headers):
+            return client.post(
+                "/gradio_api/component_server/", json=body, headers=headers
+            ).json()
+
+        assert get_token({"Sec-Fetch-Site": "same-origin"}) == "hf_secret"
+        assert get_token({"Sec-Fetch-Site": "cross-site"}) == ""
+    wf.close()

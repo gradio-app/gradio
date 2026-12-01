@@ -3895,3 +3895,127 @@ def test_a_failed_flush_still_ends_the_runs_other_streams(monkeypatch):
         assert "direct" not in demo.pending_diff_streams
     finally:
         demo.close()
+
+
+def test_requests_from_other_sites_are_logged_out():
+    """Other origins may call the app, and browsers send the visitor's login
+    cookies along, so those requests must be treated as logged out unless the
+    origin is trusted."""
+    demo = gr.Interface(lambda x: x, "text", "text")
+    demo.auth = [("admin", "password")]
+    demo.auth_message = None
+    app = routes.App.create_app(demo, trusted_origins=["https://*.partner.example"])
+    with TestClient(app, base_url="https://app.example") as client:
+        client.post("/login", data={"username": "admin", "password": "password"})
+
+        def user(method="GET", **headers):
+            r = client.request(method, "/gradio_api/user", headers=headers)
+            return r.json() if r.status_code == 200 else r.status_code
+
+        other = {"Origin": "https://evil.example"}
+        assert user() == "admin"  # not a browser
+        assert user(**{"Sec-Fetch-Site": "same-origin"}) == "admin"
+        assert user(**{"Sec-Fetch-Site": "cross-site"}, **other) is None
+        # A sibling subdomain is another origin too.
+        assert user(**{"Sec-Fetch-Site": "same-site"}) is None
+        # Browsers that send no Sec-Fetch-Site: Origin is compared with Host, or
+        # with X-Forwarded-Host when a proxy replaced Host.
+        assert user(Origin="https://app.example") == "admin"
+        assert user(**other) is None
+        # The app's plain-HTTP origin is not the app.
+        assert user(Origin="http://app.example") is None
+        proxied = {"Host": "127.0.0.1:7860", "X-Forwarded-Host": "app.example"}
+        assert user(Origin="https://app.example", **proxied) == "admin"
+        assert user(**other, **proxied) is None
+        # Another site's page cannot send X-Forwarded-Host: the preflight refuses it.
+        preflight = client.options(
+            "/gradio_api/user",
+            headers={
+                **other,
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "content-type, x-forwarded-host",
+            },
+        )
+        assert preflight.headers["access-control-allow-headers"] == "content-type"
+        # Following a link to the app, or loading it in an iframe, keeps the login.
+        navigation = {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"}
+        assert user(**navigation) == "admin"
+        assert (
+            user(
+                **{"Sec-Fetch-Site": "cross-site"},
+                Origin="https://docs.partner.example",
+            )
+            == "admin"
+        )
+
+
+def test_origins_the_apps_own_cors_allows_credentials_for_are_trusted():
+    """A gr.Server (or the app Gradio is mounted in) that already allow-lists a
+    frontend on another origin with CORSMiddleware keeps working."""
+    from starlette.middleware.cors import CORSMiddleware
+
+    server = gr.Server()
+    server.add_middleware(
+        CORSMiddleware,  # type: ignore
+        allow_origins=["https://frontend.example"],
+        allow_credentials=True,
+    )
+
+    @server.get("/me")
+    def me(request: Request):
+        return request.cookies.get("who")
+
+    app = routes.App.create_app(gr.Blocks(), app=server)
+    with TestClient(app, base_url="https://api.example") as client:
+        client.cookies.set("who", "alice")
+        cross_site = {"Sec-Fetch-Site": "cross-site"}
+        allowed = client.get(
+            "/me", headers={**cross_site, "Origin": "https://frontend.example"}
+        )
+        other = client.get(
+            "/me", headers={**cross_site, "Origin": "https://evil.example"}
+        )
+    assert allowed.json() == "alice"
+    assert other.json() is None
+
+
+def test_a_parent_apps_session_is_not_used_for_requests_from_other_sites():
+    """Mounted in an app with its own SessionMiddleware, the session is read
+    before Gradio sees the request, so dropping the cookie is not enough. Nor
+    may a parent CORS policy that lets any origin send X-Forwarded-Host be a
+    way to pass for the app's own pages."""
+    from starlette.middleware.cors import CORSMiddleware
+    from starlette.middleware.sessions import SessionMiddleware
+
+    parent = FastAPI()
+    parent.add_middleware(SessionMiddleware, secret_key="test")  # type: ignore
+    parent.add_middleware(
+        CORSMiddleware,  # type: ignore
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_headers=["*"],
+    )
+
+    @parent.get("/login")
+    def login(request: Request):
+        request.session["user"] = "alice"
+
+    app = gr.mount_gradio_app(
+        parent,
+        gr.Interface(lambda x: x, "text", "text"),
+        path="/gradio",
+        auth_dependency=lambda request: request.session.get("user"),
+    )
+    with TestClient(app, base_url="http://app.example") as client:
+        client.get("/login")
+
+        def user(**headers):
+            r = client.get("/gradio/gradio_api/user", headers=headers)
+            return r.json() if r.status_code == 200 else r.status_code
+
+        assert user(Origin="http://app.example") == "alice"
+        assert user(Origin="http://evil.example") != "alice"
+        spoofed = {"X-Forwarded-Host": "evil.example"}
+        assert user(Origin="http://evil.example", **spoofed) != "alice"
+        # The parent's own session cookie is left alone.
+        assert user(Origin="http://app.example") == "alice"

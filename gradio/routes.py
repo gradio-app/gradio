@@ -109,6 +109,7 @@ from gradio.route_utils import (  # noqa: F401
     STATIC_TEMPLATE_LIB,
     VERSION,
     XSS_SAFE_MIMETYPES,
+    CrossOriginCredentialsMiddleware,
     CustomCORSMiddleware,
     FileUploadProgress,
     FileUploadProgressNotQueuedError,
@@ -402,6 +403,7 @@ class App(FastAPI):
         mcp_server: bool | None = None,
         debug: bool = False,
         parent_app: fastapi.FastAPI | None = None,
+        trusted_origins: Sequence[str] | str | None = None,
     ) -> App:
         app_kwargs = app_kwargs or {}
         app_kwargs.setdefault("default_response_class", ORJSONResponse)
@@ -2710,6 +2712,16 @@ Existing code:
                 return ORJSONResponse({"status": "cleared"})
 
         app.include_router(router)
+
+        # Added last so that it is the outermost middleware: cookies have to be
+        # dropped before the session middleware (added above for OAuth) reads them.
+        app.add_middleware(
+            CrossOriginCredentialsMiddleware,  # type: ignore
+            trusted_origins=trusted_origins,
+            strict_cors=strict_cors,
+            gradio_app=app,
+            parent_app=parent_app,
+        )
         return app
 
 
@@ -2840,6 +2852,7 @@ def mount_gradio_app(
     pwa: bool | None = None,
     i18n: I18n | None = None,
     mcp_server: bool | None = None,
+    trusted_origins: Sequence[str] | str | None = None,
     theme: Theme | str | None = None,
     css: str | None = None,
     css_paths: str | Path | Sequence[str | Path] | None = None,
@@ -2872,6 +2885,7 @@ def mount_gradio_app(
         i18n: If provided, the i18n instance to use for this gradio app.
         node_port: The port on which the Node server should run. If None, will use GRADIO_NODE_SERVER_PORT environment variable or find a free port.
         mcp_server: If True, the MCP server will be launched on the gradio app. If None, will use GRADIO_MCP_SERVER environment variable or default to False.
+        trusted_origins: Origins of other websites whose pages may use a visitor's login in this app, e.g. ["https://example.com", "https://*.example.org"]. By default, a request that a browser sends to this app from another site's page is treated as coming from a logged-out visitor (its cookies are ignored), so that a website cannot act in the app as a visitor who is signed in with `auth` or OAuth. Add an origin here if a site of your own on that origin needs to call this app as the signed-in visitor (e.g. a separate frontend using `@gradio/client` with `credentials: "include"`). "*" trusts every origin, which is not recommended. If None, the comma-separated GRADIO_TRUSTED_ORIGINS environment variable is used.
         theme: A Theme object or a string representing a theme. If a string, will look for a built-in theme with that name (e.g. "soft" or "default"), or will attempt to load a theme from the Hugging Face Hub (e.g. "gradio/monochrome"). If None, will use the Default theme.
         css: Custom css as a code string. This css will be included in the demo webpage.
         css_paths: Custom css as a pathlib.Path to a css file or a list of such paths. This css files will be read, concatenated, and included in the demo webpage. If the `css` parameter is also set, the css from `css` will be included first.
@@ -2991,6 +3005,7 @@ def mount_gradio_app(
         auth_dependency=auth_dependency,
         mcp_server=mcp_server,
         parent_app=app,
+        trusted_origins=trusted_origins,
     )
     old_lifespan = app.router.lifespan_context
 
