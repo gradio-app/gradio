@@ -137,6 +137,10 @@ class BlockFunction:
         # Whether a client without the page's media can also call it once with
         # a file (see webrtc.transport)
         self.callable_once = False
+        # The parameters the API info documents, as get_function_params() gives
+        # them, when `fn` is a wrapper with another signature (a gr.Server
+        # endpoint with transport=)
+        self.api_params: list[tuple[str, bool, Any, Any]] | None = None
         self.event_specific_args = event_specific_args
         self.component_prop_inputs = component_prop_inputs or []
         self.input_keyword_names = input_keyword_names or []

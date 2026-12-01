@@ -6806,6 +6806,82 @@ def test_a_server_stream_called_once_with_a_file(tmp_path):
         gr.close_all()
 
 
+def test_a_server_stream_keeps_the_defaults_of_its_parameters(tmp_path):
+    from gradio_client import Client, handle_file
+
+    from gradio.streaming import ReplyOnPause
+
+    image, _ = _image_and_wav(tmp_path)
+    server = gr.Server()
+
+    @server.api(name="flip", transport="webrtc")
+    def flip(
+        frame: gr.VideoFrame, brightness: float = 1.0, note: str | None = None
+    ) -> tuple[gr.VideoFrame, str]:
+        return frame, f"{brightness} {note}"
+
+    class Inputs(NamedTuple):
+        frame: gr.VideoFrame
+        x: float = 2.0
+
+    @server.api(name="total", transport="webrtc")
+    def total() -> Generator[float, Inputs, None]:
+        value = yield 0.0
+        while True:
+            value = yield value.x
+
+    class SilentVAD:
+        sample_rate = 16000
+        window_size = 512
+
+        def is_speech(self, window) -> bool:
+            return False
+
+        def reset(self) -> None:
+            pass
+
+        def copy(self):
+            return self
+
+    def reply(
+        audio: gr.AudioChunk, temperature: float = 0.7
+    ) -> Generator[gr.AudioChunk, None, None]:
+        yield audio
+
+    server.api(ReplyOnPause(reply, vad=SilentVAD()), name="reply", transport="webrtc")
+
+    _, local_url, _ = server.launch(prevent_thread_lock=True)
+    try:
+        client = Client(local_url, verbose=False)
+        info = cast(dict, client.view_api(print_info=False, return_format="dict"))
+        defaults = {
+            name: [
+                (
+                    p["parameter_name"],
+                    p["parameter_has_default"],
+                    p["parameter_default"],
+                )
+                for p in endpoint["parameters"]
+            ]
+            for name, endpoint in info["named_endpoints"].items()
+        }
+        assert defaults["/flip"] == [
+            ("frame", False, None),
+            ("brightness", True, 1.0),
+            ("note", True, None),
+        ]
+        assert defaults["/total"] == [("frame", False, None), ("x", True, 2.0)]
+        assert defaults["/reply"] == [
+            ("audio", False, None),
+            ("temperature", True, 0.7),
+        ]
+
+        _, said = client.predict(handle_file(str(image)), api_name="/flip")
+        assert said == "1.0 None"
+    finally:
+        gr.close_all()
+
+
 @pytest.mark.parametrize("kind", ["blocks", "server"])
 def test_a_stream_called_once_reads_only_uploaded_files(kind, tmp_path_factory):
     import httpx

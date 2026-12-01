@@ -373,8 +373,10 @@ def api_stream(
         # A generator sent the inputs' values: they are named and typed by
         # what it is sent, `Generator[outputs, inputs, None]`
         names, hints, pack_sent = sent
+        defaults = getattr(pack_sent, "_field_defaults", {})
         params = [
-            (name, False, None, hint) for name, hint in zip(names, hints, strict=True)
+            (name, name in defaults, defaults.get(name), hint)
+            for name, hint in zip(names, hints, strict=True)
         ]
         returns = _return_types(fn)
     else:
@@ -416,13 +418,18 @@ def api_stream(
         }
     else:
         media_schema = {"type": "object", "description": live}
+    # The media has no default: the client sends it (or a file)
+    params = [
+        (name, False, None, hint) if i == media_in else (name, has_default, d, hint)
+        for i, (name, has_default, d, hint) in enumerate(params)
+    ]
     inputs = [
         Api(
-            None,
+            default if has_default else None,
             media_schema if i == media_in else python_type_to_json_schema(hint),
             name,
         )
-        for i, (name, _, _, hint) in enumerate(params)
+        for i, (name, has_default, default, hint) in enumerate(params)
     ]
     outputs = [
         Api(
@@ -458,6 +465,7 @@ def api_stream(
         pack_sent=pack_sent,
     )
     stream_fn.input_parameter_names = [p[0] for p in params]
+    stream_fn.api_params = params
     return stream_fn, index
 
 
