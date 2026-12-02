@@ -249,37 +249,52 @@ def bind_special_args(fn: Callable, request: Any, token: Any = None) -> Callable
     the stream passes the other arguments. The values are computed on the
     first call, inside the handler, so that e.g. a missing sign-in is reported
     like any other handler error. `token` is a `gr.OAuthToken` an API client
-    sent, for when the request has no signed-in session.
+    sent, for when the request has no signed-in session. A `gr.Progress` gets a
+    tracker of its own on each call, as an event's does.
     """
-    from gradio.helpers import special_args
+    from gradio.helpers import create_tracker, special_args
 
-    # Where to insert what, by the number of arguments the stream passes
-    inserts: dict[int, list[tuple[int, Any]]] = {}
+    # Where to insert what, and where gr.Progress goes, by the number of
+    # arguments the stream passes
+    inserts: dict[int, tuple[list[tuple[int, Any]], int | None]] = {}
 
-    def with_specials(args: tuple) -> list:
+    def prepared(args: tuple) -> tuple[Callable, list]:
         if len(args) not in inserts:
             marks = [object() for _ in args]
-            filled, *_ = special_args(fn, list(marks), request, token=token)
-            inserts[len(args)] = [
-                (i, value)
-                for i, value in enumerate(filled)
-                if not any(value is mark for mark in marks)
-            ]
+            filled, progress_index, *_ = special_args(
+                fn, list(marks), request, token=token
+            )
+            inserts[len(args)] = (
+                [
+                    (i, value)
+                    for i, value in enumerate(filled)
+                    if not any(value is mark for mark in marks)
+                ],
+                progress_index,
+            )
+        values, progress_index = inserts[len(args)]
         call = list(args)
-        for i, value in inserts[len(args)]:
+        for i, value in values:
             call.insert(i, value)
-        return call
+        if progress_index is None:
+            return fn, call
+        call[progress_index], target = create_tracker(
+            fn, call[progress_index].track_tqdm
+        )
+        return target, call
 
     if inspect.iscoroutinefunction(fn):
 
         @functools.wraps(fn)
         async def async_bound(*args):
-            return await fn(*with_specials(args))
+            target, call = prepared(args)
+            return await target(*call)
 
         return async_bound
 
     @functools.wraps(fn)
     def bound(*args):
-        return fn(*with_specials(args))
+        target, call = prepared(args)
+        return target(*call)
 
     return bound
