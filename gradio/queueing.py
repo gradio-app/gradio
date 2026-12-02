@@ -104,6 +104,9 @@ class Event:
         # A WebRTC stream that a client called once with a file instead of
         # streaming to it: an ordinary event (see webrtc.transport)
         self.called_once = False
+        # Such a call whose time limit ran out while an event waits for its
+        # slot: its run ends with its next step (see Queue.ending)
+        self.ending = False
         self.eta_hint: float | None = None
 
     @property
@@ -402,7 +405,7 @@ class Queue:
         if (worker := self.blocks._process_worker) is not None:
             return worker.ending(event_id)
         event = self.event_ids_to_events.get(event_id or "")
-        return event is not None and event.called_once and event.closed
+        return event is not None and event.ending
 
     def create_event_queue_for_fn(self, block_fn: BlockFunction):
         concurrency_id = block_fn.concurrency_id
@@ -1550,7 +1553,7 @@ class Queue:
                         response["is_generating"] = (
                             not event.is_finished and self._stream_goes_on(fn, event)
                         )
-                    elif fn.lease and event.closed and not event.called_once:
+                    elif fn.lease and event.closed:
                         response["is_generating"] = False
                 # The page's countdown starts now, with the whole time limit
                 if fn.time_limit:
@@ -1694,10 +1697,11 @@ class Queue:
                                     not event.is_finished
                                     and self._stream_goes_on(fn, event)
                                 )
-                            elif fn.lease and event.closed and not event.called_once:
+                            elif fn.lease and event.closed:
                                 response["is_generating"] = False
                             elif (
                                 event.called_once
+                                and not event.ending
                                 and fn.on_time_limit == "rejoin"
                                 and event.out_of_time
                             ):
@@ -1707,7 +1711,7 @@ class Queue:
                                 # `ending`; "stop" ends it in webrtc.transport)
                                 self._extend_if_idle(fn, event)
                                 if event.out_of_time:
-                                    event.closed = True
+                                    event.ending = True
                     except Exception as e:
                         if not isinstance(e, Error) or e.print_exception:
                             traceback.print_exc()
