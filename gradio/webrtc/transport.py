@@ -1212,10 +1212,13 @@ def transport_event(
 
     if not is_handler_class and not sends_to_generator:
         wrapper = cast(Any, handler)
+        rest = "inputs"
+        while any(p.name == rest for p in fixed):
+            rest = f"_{rest}"
         wrapper.__signature__ = inspect.Signature(
             [p.replace(kind=p.POSITIONAL_ONLY, default=p.empty) for p in fixed]
             + (
-                [inspect.Parameter("inputs", inspect.Parameter.VAR_POSITIONAL)]
+                [inspect.Parameter(rest, inspect.Parameter.VAR_POSITIONAL)]
                 if sends_to_receiver
                 else var_args
             )

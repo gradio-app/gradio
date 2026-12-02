@@ -6906,9 +6906,9 @@ def test_a_server_receive_generator_called_once_is_sent_its_inputs():
 
     @server.api(name="world", transport="webrtc")
     def world() -> Generator[tuple[gr.VideoFrame, str], Controls, None]:
-        controls = yield
+        controls = yield  # ty: ignore[invalid-yield]
         for step in range(2):
-            frame = np.zeros((4, 6, 3), dtype=np.uint8)
+            frame = cast(Any, np.zeros((4, 6, 3), dtype=np.uint8))
             controls = yield frame, f"{controls.keys} {controls.speed} {step}"
 
     _, local_url, _ = server.launch(prevent_thread_lock=True)
