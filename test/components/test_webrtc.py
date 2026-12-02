@@ -6832,6 +6832,118 @@ def test_a_stream_called_once_ends_where_its_generator_closes_it():
         demo.close()
 
 
+def _endless_frames(closed):
+    """A generator function that yields frames until it is closed, which it
+    notes in the file `closed`."""
+    import numpy as np
+
+    def frames():
+        i = 0
+        try:
+            while True:
+                time.sleep(0.05)
+                i += 1
+                yield np.zeros((4, 6, 3), dtype=np.uint8), f"frame {i}"
+        finally:
+            closed.write_text("closed")
+
+    return frames
+
+
+def _eventually(check, timeout=10.0):
+    deadline = time.monotonic() + timeout
+    while not check() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    return check()
+
+
+@pytest.mark.parametrize("executor", ["thread", "process"])
+def test_a_stream_called_once_stops_at_its_time_limit(executor, tmp_path):
+    import numpy as np
+    from gradio_client import Client
+
+    closed = tmp_path / "closed"
+
+    def speak():
+        while True:
+            time.sleep(0.05)
+            yield (16000, np.full(800, 1000, dtype=np.int16))
+
+    with gr.Blocks() as demo:
+        screen = gr.Image()
+        note = gr.Textbox()
+        cast(Any, gr.Button()).click(
+            _endless_frames(closed),
+            None,
+            [screen, note],
+            transport="webrtc",
+            time_limit=1,
+            on_time_limit="stop",
+            api_name="frames",
+        )
+        speaker = gr.Audio(streaming=True)
+        cast(Any, gr.Button()).click(
+            speak,
+            None,
+            [speaker],
+            transport="webrtc",
+            time_limit=1,
+            on_time_limit="stop",
+        )
+
+    _, local_url, _ = demo.launch(prevent_thread_lock=True, executor=executor)
+    try:
+        # Not downloading the frames: the cache rewrites a file whose content
+        # comes again, which would break a download of it
+        client = Client(local_url, verbose=False, download_files=False)
+        _, last_note = client.submit(api_name="/frames").result(timeout=10)
+        assert last_note.startswith("frame ")
+        assert _eventually(closed.exists)
+        # The result is all the audio of the time limit, not its last chunk
+        speech = client.submit(api_name="/speak").result(timeout=10)
+        assert _wav_frames(speech["path"]) > 800
+    finally:
+        demo.close()
+
+
+@pytest.mark.parametrize("executor", ["thread", "process"])
+def test_a_stream_called_once_makes_way_at_its_time_limit(executor, tmp_path):
+    from gradio_client import Client
+
+    closed = tmp_path / "closed"
+    with gr.Blocks() as demo:
+        screen = gr.Image()
+        note = gr.Textbox()
+        cast(Any, gr.Button()).click(
+            _endless_frames(closed),
+            None,
+            [screen, note],
+            transport="webrtc",
+            time_limit=1,
+            concurrency_limit=1,
+            api_name="frames",
+        )
+
+    _, local_url, _ = demo.launch(prevent_thread_lock=True, executor=executor)
+    try:
+        first = Client(local_url, verbose=False, download_files=False).submit(
+            api_name="/frames"
+        )
+        # Nobody waits, so it goes on past its time limit
+        time.sleep(2.5)
+        assert not first.done()
+        second = Client(local_url, verbose=False, download_files=False).submit(
+            api_name="/frames"
+        )
+        # Then it ends, as a page makes way, and the waiting call starts
+        first.result(timeout=10)
+        assert _eventually(closed.exists)
+        assert _eventually(lambda: bool(second.outputs()))
+        second.cancel()
+    finally:
+        demo.close()
+
+
 def test_a_server_stream_called_once_with_a_file(tmp_path):
     from pathlib import Path
 

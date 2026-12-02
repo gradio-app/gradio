@@ -119,8 +119,8 @@ class Event:
     @property
     def out_of_time(self) -> bool:
         """Whether the queue ends a stream because its time limit ran out (a
-        lease enforces its own)."""
-        if self.fn.time_limit is None or self.fn.lease:
+        lease enforces its own, but a stream called once has no lease)."""
+        if self.fn.time_limit is None or (self.fn.lease and not self.called_once):
             return False
         return self.run_time - self.uncounted_time >= self.fn.time_limit
 
@@ -1528,7 +1528,9 @@ class Queue:
                 # (A lease keeps its own clock; this only sets the countdown
                 # that the page shows)
                 uncounted = (
-                    first_iteration if events[0].streaming and fn.time_limit else 0.0
+                    first_iteration
+                    if (events[0].streaming or events[0].called_once) and fn.time_limit
+                    else 0.0
                 )
                 err = None
                 for event in awake_events:
@@ -1685,6 +1687,17 @@ class Queue:
                                 )
                             elif fn.lease and event.closed:
                                 response["is_generating"] = False
+                            elif (
+                                event.called_once
+                                and fn.on_time_limit == "rejoin"
+                                and event.out_of_time
+                            ):
+                                # It cannot join the queue again: it ends if
+                                # an event waits for its slot ("stop" ends it
+                                # in webrtc.transport)
+                                self._extend_if_idle(fn, event)
+                                if event.out_of_time:
+                                    response["is_generating"] = False
                     except Exception as e:
                         if not isinstance(e, Error) or e.print_exception:
                             traceback.print_exc()

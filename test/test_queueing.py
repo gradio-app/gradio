@@ -2332,10 +2332,19 @@ def test_a_lease_is_not_finished_by_its_time_limit():
     fn = SimpleNamespace(connection="stream", time_limit=1, lease=True)
     # Its calls add up past its time limit; the stream keeps that limit itself
     event = SimpleNamespace(
-        fn=fn, closed=False, run_time=5.0, uncounted_time=0.0, streaming=True
+        fn=fn,
+        closed=False,
+        run_time=5.0,
+        uncounted_time=0.0,
+        streaming=True,
+        called_once=False,
     )
     out_of_time = cast(Any, queueing.Event.out_of_time).fget
     assert out_of_time(event) is False
+    # Called once without the page, it has no stream to keep the limit
+    event.called_once = True
+    assert out_of_time(event) is True
+    event.called_once = False
     fn.lease = False
     assert out_of_time(event) is True
 
