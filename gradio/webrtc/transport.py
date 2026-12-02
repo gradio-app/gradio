@@ -1258,10 +1258,12 @@ def transport_event(
             # the page would have played it
             chunks: list[tuple[int, Any]] = []
             last: list[Any] = [skip()] * len(outputs)
-            # With on_time_limit="stop", the time limit ends the run here, as
-            # on a page, so that audio still comes back whole. The queue makes
-            # a run with "rejoin" give way (see `Event.out_of_time`)
+            # The time limit ends the run here, as on a page, so that audio
+            # still comes back whole: at the limit with on_time_limit="stop",
+            # and with "rejoin" when the queue says so (`Queue.ending`)
             stops_at = None
+            event_queue = launched()._queue
+            event_id = LocalContext.event_id.get(None)
             try:
                 async for item in items:
                     if isinstance(item, CloseStream):
@@ -1279,7 +1281,9 @@ def transport_event(
                         if chunk is not None and not is_skip(chunk):
                             chunks.append(chunk)
                     yield outputs_once(out)
-                    if stops_at is not None and time.monotonic() >= stops_at:
+                    if (
+                        stops_at is not None and time.monotonic() >= stops_at
+                    ) or event_queue.ending(event_id):
                         break
             finally:
                 await items.aclose()

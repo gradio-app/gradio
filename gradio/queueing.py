@@ -395,6 +395,15 @@ class Queue:
         event = self.event_ids_to_events.get(event_id or "")
         return EventHandle(event, self) if event is not None else None
 
+    def ending(self, event_id: str | None) -> bool:
+        """Whether the run of event `event_id`, a stream called once without
+        the page, is to end with this step: its time limit ran out while an
+        event waits for its slot (see `process_events`)."""
+        if (worker := self.blocks._process_worker) is not None:
+            return worker.ending(event_id)
+        event = self.event_ids_to_events.get(event_id or "")
+        return event is not None and event.called_once and event.closed
+
     def create_event_queue_for_fn(self, block_fn: BlockFunction):
         concurrency_id = block_fn.concurrency_id
         concurrency_limit: int | None
@@ -1693,11 +1702,12 @@ class Queue:
                                 and event.out_of_time
                             ):
                                 # It cannot join the queue again: it ends if
-                                # an event waits for its slot ("stop" ends it
-                                # in webrtc.transport)
+                                # an event waits for its slot, with its next
+                                # step, so that its outputs come whole (see
+                                # `ending`; "stop" ends it in webrtc.transport)
                                 self._extend_if_idle(fn, event)
                                 if event.out_of_time:
-                                    response["is_generating"] = False
+                                    event.closed = True
                     except Exception as e:
                         if not isinstance(e, Error) or e.print_exception:
                             traceback.print_exc()
@@ -1918,7 +1928,11 @@ class Queue:
             if frees:
                 return True
         could_start = self.could_start
-        return self.streams_waiting_for_worker > 0 and any(
+        # A stream called once keeps its worker slot between steps
+        waits_for_worker = self.streams_waiting_for_worker > 0 or (
+            event.called_once and None not in self.active_jobs
+        )
+        return waits_for_worker and any(
             (
                 group.concurrency_limit is None
                 or group.current_concurrency < group.concurrency_limit

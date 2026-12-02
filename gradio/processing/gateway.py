@@ -844,6 +844,7 @@ async def forward_event(
                 "root_path": root_path,
                 "probe_cache": probing,
                 "concurrency_limit": pool.process_limit(fn),
+                "ending": pool.blocks._queue.ending(queue_event_id),
             },
         )
         actions = output.pop("event_actions", None)

@@ -3342,7 +3342,10 @@ class TestGatewayPlacements:
     def pool(*events) -> Any:
         from gradio.processing.gateway import Pool
 
-        queue = SimpleNamespace(event_ids_to_events={e._id: e for e in events})
+        queue = SimpleNamespace(
+            event_ids_to_events={e._id: e for e in events},
+            ending=lambda event_id: False,
+        )
         return Pool(cast(Any, SimpleNamespace(_queue=queue)), "fingerprint", 10)
 
     @staticmethod
@@ -6935,8 +6938,10 @@ def test_a_stream_called_once_makes_way_at_its_time_limit(executor, tmp_path):
         second = Client(local_url, verbose=False, download_files=False).submit(
             api_name="/frames"
         )
-        # Then it ends, as a page makes way, and the waiting call starts
-        first.result(timeout=10)
+        # Then it ends, as a page makes way, with its last outputs whole, and
+        # the waiting call starts
+        _, last_note = first.result(timeout=10)
+        assert last_note.startswith("frame ")
         assert _eventually(closed.exists)
         assert _eventually(lambda: bool(second.outputs()))
         second.cancel()
