@@ -150,6 +150,26 @@ def needs_request(frame, value, request: gr.Request):
     return frame, gr.skip()
 
 
+seen_defaults: list = []
+
+
+def takes_defaults(
+    frame, value, scale=2, progress=gr.Progress(), cache=gr.Cache(), *, flip=False
+):
+    seen_defaults.append((value, scale, progress, cache, flip))
+    return frame, gr.skip()
+
+
+def yields_with_defaults(
+    value, scale=2, progress=gr.Progress(), cache=gr.Cache(), *, flip=False
+):
+    import numpy as np
+
+    while True:
+        seen_defaults.append((value, scale, progress, cache, flip))
+        yield np.zeros((16, 16, 3), dtype=np.uint8)
+
+
 def fail_with_gr_error(frame, *args):
     raise gr.Error("Bad frame", title="Oops")
 
@@ -646,6 +666,25 @@ class TestWebRTC:
                     [camera],
                     transport="webrtc",
                 )
+            # Its own default is dropped, as the frames always come
+            camera.stream(
+                lambda x, frame=None: frame,
+                [slider, camera],
+                [camera],
+                transport="webrtc",
+            )
+
+            # The page starts a stream with its id only, not the trigger's data
+            def flip_at(frame, evt: gr.EventData):
+                return frame
+
+            def frames_from(evt: gr.SelectData):
+                yield None
+
+            with pytest.raises(ValueError, match="gr.EventData"):
+                camera.stream(flip_at, [camera], [camera], transport="webrtc")
+            with pytest.raises(ValueError, match="gr.EventData"):
+                button.click(frames_from, None, [camera], transport="webrtc")
             # Nothing comes from the page for a stream it only receives
             with pytest.raises(ValueError, match="handler classes take media"):
                 button.click(
@@ -1730,6 +1769,36 @@ class TestStreams:
         await h.wait_until(lambda: bool(seen_requests))
         assert isinstance(seen_requests[0], gr.Request)
         assert seen_requests[0].headers["host"]
+        await pc.close()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "launched, tracks",
+        [
+            ({"handler": takes_defaults}, {"video": True}),
+            (
+                {"mode": "receive", "handler": yields_with_defaults},
+                {"receive": "video"},
+            ),
+        ],
+        indirect=["launched"],
+    )
+    async def test_parameters_without_an_input_keep_their_defaults(
+        self, launched, tracks
+    ):
+        h = launched
+        seen_defaults.clear()
+        await h.start("one")
+        pc = await make_offer(**tracks)
+        await h.connect(pc, "one")
+        await h.wait_until(lambda: stream_of(h.manager, "one").connected)
+        await h.push_inputs("one", 0.2)
+        await h.wait_until(lambda: bool(seen_defaults))
+        value, scale, progress, cache, flip = seen_defaults[0]
+        # gr.Progress and gr.Cache are known by their defaults, as in events
+        assert (value, scale, flip) == (0.2, 2, False)
+        assert isinstance(progress, gr.Progress)
+        assert isinstance(cache, gr.Cache)
         await pc.close()
 
     @pytest.mark.asyncio
@@ -6198,6 +6267,18 @@ def test_a_server_webrtc_endpoint_marks_its_media_with_a_type_hint():
         for fn in (unmarked, mixed, CaptionVideo):
             with pytest.raises(ValueError, match="one type hint"):
                 api_stream(fn, **kwargs)
+
+        # A keyword-only parameter would be an input passed by position
+        def scaled(frame: gr.VideoFrame, *, scale: float = 1.0) -> gr.VideoFrame:
+            return frame
+
+        def tapped(frame: gr.VideoFrame, evt: gr.EventData) -> gr.VideoFrame:
+            return frame
+
+        with pytest.raises(ValueError, match="keyword-only"):
+            api_stream(scaled, **kwargs)
+        with pytest.raises(ValueError, match="gr.EventData"):
+            api_stream(tapped, **kwargs)
         # Audio and video together, from an AudioVideoStreamHandler
         stream_fn, _ = api_stream(Both, **kwargs)
         assert stream_fn.transport is not None

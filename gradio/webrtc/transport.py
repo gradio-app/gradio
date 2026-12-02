@@ -76,8 +76,26 @@ def _is_a(fn: Any, classes: tuple[type, ...]) -> bool:
 
 
 def _check_fn(fn: Any, mode: str, modality: Modality) -> None:
+    from gradio.events import EventData
+    from gradio.streaming.reply_on_pause import ReplyOnPause
+
     av = _is_a(fn, (AudioVideoStreamHandler, AsyncAudioVideoStreamHandler))
     handler = _is_a(fn, (StreamHandlerBase,))
+    called = fn.fn if isinstance(fn, ReplyOnPause) else None if handler else fn
+    if called is not None:
+        hints = utils.get_type_hints(called)
+        takes_event = [
+            name
+            for name in inspect.signature(called).parameters
+            if inspect.isclass(hints.get(name)) and issubclass(hints[name], EventData)
+        ]
+        if takes_event:
+            raise ValueError(
+                f"{getattr(called, '__name__', 'The function')}() takes "
+                f"{', '.join(takes_event)}: gr.EventData, which a stream with "
+                "transport= cannot fill, as the page starts the stream with its "
+                "id only. Pass what the function needs as an input instead."
+            )
     if modality == "audio-video" and not av:
         raise ValueError(
             "An audio and video stream takes an AudioVideoStreamHandler or "
@@ -327,6 +345,21 @@ def _return_types(fn: Callable) -> list:
     return [hint]
 
 
+def _check_keyword_only(fn: Callable, params: list) -> None:
+    """Each parameter of a gr.Server endpoint is an input, which the stream
+    passes by position."""
+    kinds = inspect.signature(fn).parameters
+    names = [
+        name for name, *_ in params if kinds[name].kind is kinds[name].KEYWORD_ONLY
+    ]
+    if names:
+        raise ValueError(
+            f"{getattr(fn, '__name__', 'The function')}() takes "
+            f"{', '.join(names)} as keyword-only, but a WebRTC endpoint passes "
+            "its inputs by position. Make them ordinary parameters."
+        )
+
+
 def api_stream(
     fn: Callable,
     *,
@@ -356,6 +389,7 @@ def api_stream(
     if isinstance(fn, ReplyOnPause):
         # Its generator function takes the audio, then the other inputs
         params = utils.get_function_params(fn.fn)
+        _check_keyword_only(fn.fn, params)
         returns = _return_types(fn.fn)
     elif _is_a(fn, (StreamHandlerBase,)):
         # A handler class: the media is the parameter of receive() /
@@ -381,6 +415,7 @@ def api_stream(
         returns = _return_types(fn)
     else:
         params = utils.get_function_params(fn)
+        _check_keyword_only(fn, params)
         returns = _return_types(fn)
     # Optional too, as special_args takes `gr.Request | None`: returning None
     # sends the frame back as it came
@@ -1046,11 +1081,18 @@ def transport_event(
         ordered = [p for p in params if p.name == names[media_in]] + [
             p for p in params if p.name != names[media_in]
         ]
+        # Moved first, where a default could make the signature invalid; the
+        # frames always come
+        media_param = ordered[0]
     else:
         ordered = params
+        media_param = None
 
     var_args = [p for p in params if p.kind is p.VAR_POSITIONAL]
-    fixed = [p for p in ordered if p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)]
+    # Keyword-only parameters keep their defaults, as in an event
+    fixed = [
+        p for p in ordered if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+    ]
 
     def in_fn_order(args: list[Any] | tuple[Any, ...]) -> list:
         by_name = dict(zip((p.name for p in fixed), args, strict=False))
@@ -1149,7 +1191,15 @@ def transport_event(
     if not is_handler_class and not sends_to_generator:
         wrapper = cast(Any, handler)
         wrapper.__signature__ = inspect.Signature(
-            [p.replace(kind=p.POSITIONAL_ONLY, default=p.empty) for p in fixed]
+            [
+                # special_args knows gr.Progress and gr.Cache by their defaults
+                # and fills in the defaults of parameters without an input
+                p.replace(
+                    kind=p.POSITIONAL_ONLY,
+                    default=p.empty if p is media_param else p.default,
+                )
+                for p in fixed
+            ]
             + var_args
         )
         wrapper.__annotations__ = utils.get_type_hints(fn)
