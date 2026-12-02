@@ -345,9 +345,19 @@ def _return_types(fn: Callable) -> list:
     return [hint]
 
 
-def _check_keyword_only(fn: Callable, params: list) -> None:
-    """Each parameter of a gr.Server endpoint is an input, which the stream
-    passes by position."""
+def _input_params(fn: Callable) -> list:
+    """The parameters of a gr.Server endpoint's function (or handler method)
+    that are its inputs, as `utils.get_function_params` gives them. gr.Progress
+    and gr.Cache, known by their defaults, are filled in like gr.Request. The
+    stream passes the inputs by position, so a keyword-only one is refused."""
+    from gradio.caching import Cache
+    from gradio.helpers import Progress
+
+    params = [
+        p
+        for p in utils.get_function_params(fn)
+        if p[0] != "self" and not isinstance(p[2], Progress | Cache)
+    ]
     kinds = inspect.signature(fn).parameters
     names = [
         name for name, *_ in params if kinds[name].kind is kinds[name].KEYWORD_ONLY
@@ -358,6 +368,7 @@ def _check_keyword_only(fn: Callable, params: list) -> None:
             f"{', '.join(names)} as keyword-only, but a WebRTC endpoint passes "
             "its inputs by position. Make them ordinary parameters."
         )
+    return params
 
 
 def api_stream(
@@ -388,8 +399,7 @@ def api_stream(
     hinted = fn.fn if isinstance(fn, ReplyOnPause) else fn
     if isinstance(fn, ReplyOnPause):
         # Its generator function takes the audio, then the other inputs
-        params = utils.get_function_params(fn.fn)
-        _check_keyword_only(fn.fn, params)
+        params = _input_params(fn.fn)
         returns = _return_types(fn.fn)
     elif _is_a(fn, (StreamHandlerBase,)):
         # A handler class: the media is the parameter of receive() /
@@ -401,7 +411,7 @@ def api_stream(
             # Audio and video together: the audio methods' hints place the
             # media, which carries both
             receive, emit = cls.receive, cls.emit
-        params = [p for p in utils.get_function_params(receive) if p[0] != "self"]
+        params = _input_params(receive)
         returns = _return_types(emit)
     elif (sent := _sent_inputs(fn)) is not None:
         # A generator sent the inputs' values: they are named and typed by
@@ -414,8 +424,7 @@ def api_stream(
         ]
         returns = _return_types(fn)
     else:
-        params = utils.get_function_params(fn)
-        _check_keyword_only(fn, params)
+        params = _input_params(fn)
         returns = _return_types(fn)
     # Optional too, as special_args takes `gr.Request | None`: returning None
     # sends the frame back as it came
@@ -1070,8 +1079,21 @@ def transport_event(
         if is_handler_class or sends_to_generator
         else list(inspect.signature(fn).parameters.values())
     )
+    # The parameters the inputs go to, in order
+    names = (
+        [p.name for p in utils.get_positional_input_parameters(fn)] if params else []
+    )
+    if (
+        params
+        and len(inputs) > len(names)
+        and not any(p.kind is p.VAR_POSITIONAL for p in params)
+    ):
+        raise ValueError(
+            f"{getattr(fn, '__name__', 'The function')}() takes {len(names)} of "
+            f"the stream's {len(inputs)} inputs as parameters, and keyword-only "
+            "parameters are not passed inputs. Give each input a parameter."
+        )
     if params and media_in and modality == "video":
-        names = [p[0] for p in utils.get_function_params(fn)]
         if media_in >= len(names):
             raise ValueError(
                 f"{getattr(fn, '__name__', 'The function')}() gets the stream's "
