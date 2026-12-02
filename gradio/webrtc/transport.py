@@ -864,7 +864,8 @@ def transport_event(
             for p in inspect.signature(fn).parameters.values()
         )
     )
-    if sends_to_receiver:
+    # A gr.Server endpoint with Generator[Y, S, R] is sent its inputs anyway
+    if sends_to_receiver or (mode == "receive" and pack_sent is not None):
         utils.check_stream_generator(fn)
     if (
         not options.skip_frames
@@ -1135,9 +1136,11 @@ def transport_event(
                 values[j] = _Carried(values[j], out)
         generator = fn(*args[: len(fixed)])
         try:
-            # Its first item is shown like the others: a bare first `yield`,
-            # where it waits for the inputs, gives None, which shows nothing
             item = next(generator)
+            if item is None:
+                # Its bare first `yield`, where it waits for the inputs. Any
+                # other first item is shown like the rest
+                item = generator.send(_packed(_unboxed(values), pack_sent))
             while True:
                 write_back(values, item)
                 sent = yield item
@@ -1157,13 +1160,10 @@ def transport_event(
         def generate(*args: Any) -> Any:
             steps = receiver_steps(args)
             try:
+                # Its first step with the inputs, after any wait for a GPU
                 item = next(steps)
+                first_step_done()
                 while True:
-                    if item is not None:
-                        # Not the bare `yield` it waits for its inputs at: the
-                        # time limit counts from its first output (it may have
-                        # waited for a GPU before that)
-                        first_step_done()
                     item = steps.send((yield to_stream_output(item)))
             except StopIteration:
                 return
@@ -1323,14 +1323,14 @@ def transport_event(
         from gradio.helpers import special_args
 
         if mode == "receive":
-            inputs = await args_once(request, values, None)
+            input_values = await args_once(request, values, None)
             if sends_to_receiver:
                 # Its parameters are all special: a gr.Header would take the
                 # place of an input instead of being inserted
                 args, *_ = special_args(fn, [], request, token=token)
-                args += inputs
+                args += input_values
             else:
-                args, *_ = special_args(fn, inputs, request, token=token)
+                args, *_ = special_args(fn, input_values, request, token=token)
             items: Any = (
                 fn(*args)
                 if inspect.isasyncgenfunction(fn)

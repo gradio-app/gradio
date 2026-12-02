@@ -335,6 +335,8 @@ def world() -> Generator[gr.VideoFrame, Controls, None]:
         controls = yield session.next_frame(controls.keys)
 ```
 
+Called once without the page (from the Python client, curl or MCP), it is sent the inputs of the call at every step and runs until it returns, so a loop like this one never ends there: give it an end if clients may call it that way.
+
 A plain `tuple[...]` works too, with parameters named `input_0`, `input_1`, and so on. For full-duplex audio, decorate a handler class from `gradio.streaming` (such as `AsyncStreamHandler`) instead of a function: the hints on its `receive()` and `emit()` mark the media. An `AudioVideoStreamHandler` streams the camera and microphone together, with the same hints on its audio methods. This needs the `webrtc` extra: `pip install "gradio[webrtc]"`.
 
 ```python

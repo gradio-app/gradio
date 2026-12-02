@@ -6598,8 +6598,12 @@ class TestGeneratorStreams:
                 await h.start("one")
                 await h.connect(pc, "one")
                 await h.wait_until(lambda: stream_of(h.manager, "one").connected)
-                # The page sends no value for the State
-                await h.push_inputs("one", "w", None)
+                # Over the data channel, as the page sends them: the track
+                # waits for the first inputs on the server's loop, which a
+                # value set from this test's loop would not wake. The page
+                # sends no value for the State
+                await h.wait_until(lambda: pc.channel.readyState == "open")
+                pc.channel.send(json.dumps({"type": "input", "data": ["w", None]}))
                 await h.wait_until(lambda: any(k == "w" for k, _ in log[1:]))
                 await h.push_inputs("one", "a", None)
                 await h.wait_until(lambda: any(k == "a" for k, _ in log[1:]))
@@ -6916,10 +6920,11 @@ def test_a_server_receive_generator_called_once_is_sent_its_inputs():
         client = Client(local_url, verbose=False)
         # Named by the fields of what it is sent, and sent the same values at
         # each step, as nothing changes them without a page
-        _, text = client.submit(keys="w", speed=2.0, api_name="/world").result(
-            timeout=10
-        )
+        job = client.submit(keys="w", speed=2.0, api_name="/world")
+        _, text = job.result(timeout=10)
         assert text == "w 2.0 1"
+        # Its bare first `yield` is no output
+        assert len(job.outputs()) == 2
     finally:
         gr.close_all()
 
