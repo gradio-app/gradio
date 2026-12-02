@@ -1550,7 +1550,7 @@ class Queue:
                         response["is_generating"] = (
                             not event.is_finished and self._stream_goes_on(fn, event)
                         )
-                    elif fn.lease and event.closed:
+                    elif fn.lease and event.closed and not event.called_once:
                         response["is_generating"] = False
                 # The page's countdown starts now, with the whole time limit
                 if fn.time_limit:
@@ -1928,11 +1928,12 @@ class Queue:
             if frees:
                 return True
         could_start = self.could_start
-        # A stream called once keeps its worker slot between steps
-        waits_for_worker = self.streams_waiting_for_worker > 0 or (
-            event.called_once and None not in self.active_jobs
-        )
-        return waits_for_worker and any(
+        # A stream called once keeps its worker slot between its steps, so
+        # ending it gives a stream that waits for one its worker back
+        holds_a_worker = event.called_once and None not in self.active_jobs
+        if holds_a_worker and self.streams_waiting_for_worker > 0:
+            return True
+        return (self.streams_waiting_for_worker > 0 or holds_a_worker) and any(
             (
                 group.concurrency_limit is None
                 or group.current_concurrency < group.concurrency_limit

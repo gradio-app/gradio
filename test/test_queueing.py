@@ -2034,6 +2034,7 @@ def test_a_lease_hands_over_at_its_time_limit_when_streams_hold_the_workers():
         closed=False,
         concurrency_id="streams",
         told_it_goes_on=False,
+        called_once=False,
     )
     waiting = queueing.EventQueue("click", 1)
     waiting.queue.append(cast(queueing.Event, object()))
@@ -2071,6 +2072,11 @@ def test_a_stream_called_once_makes_way_for_an_event_waiting_for_a_worker():
     # A free worker would start the waiting event anyway
     queue.active_jobs = [None]
     assert not queue._slot_wanted(cast(queueing.Event, event))
+    # A stream waiting to take a worker back needs no queued event
+    waiting.queue.clear()
+    queue.active_jobs = [cast(Any, [event])]
+    queue.streams_waiting_for_worker = 1
+    assert queue._slot_wanted(cast(queueing.Event, event))
 
 
 @pytest.mark.asyncio

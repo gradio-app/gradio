@@ -3666,7 +3666,10 @@ class TestGatewayPlacements:
         pool.end_event(event)
         assert drained == [True]
 
-    def test_a_stream_frees_its_slot_for_an_event_that_can_only_start_there(self):
+    @pytest.mark.parametrize("called_once", [False, True])
+    def test_a_stream_frees_its_slot_for_an_event_that_can_only_start_there(
+        self, called_once
+    ):
         from gradio.processing.gateway import Pool
 
         busy, other = FakeLink(), FakeLink()
@@ -3680,7 +3683,11 @@ class TestGatewayPlacements:
         pool.group_limits["talk"] = 1
         fn = SimpleNamespace(concurrency_id="talk")
         stream = SimpleNamespace(_id="stream", fn=fn, concurrency_id="talk")
-        pool.place("stream", cast(Any, busy), True, "a")
+        if called_once:
+            # Not placed: its process holds its slot between its steps
+            busy.held["stream"] = asyncio.Semaphore(0)
+        else:
+            pool.place("stream", cast(Any, busy), True, "a")
         busy.slots["talk"] = asyncio.Semaphore(0)
 
         def wait(session_hash, link=None):
