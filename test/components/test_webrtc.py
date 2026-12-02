@@ -6928,7 +6928,8 @@ def test_a_receive_generator_called_once_carries_its_state():
     import numpy as np
     from gradio_client import Client
 
-    def world():
+    # The header is passed besides the inputs, not in place of one
+    def world(user_agent: gr.Header):
         keys, steps = yield
         for _ in range(3):
             frame = np.zeros((4, 6, 3), dtype=np.uint8)

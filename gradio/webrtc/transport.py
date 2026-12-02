@@ -1216,7 +1216,14 @@ def transport_event(
         while any(p.name == rest for p in fixed):
             rest = f"_{rest}"
         wrapper.__signature__ = inspect.Signature(
-            [p.replace(kind=p.POSITIONAL_ONLY, default=p.empty) for p in fixed]
+            [
+                # gr.Progress and gr.Cache are known by their defaults
+                p.replace(
+                    kind=p.POSITIONAL_ONLY,
+                    default=p.default if sends_to_receiver else p.empty,
+                )
+                for p in fixed
+            ]
             + (
                 [inspect.Parameter(rest, inspect.Parameter.VAR_POSITIONAL)]
                 if sends_to_receiver
@@ -1316,9 +1323,14 @@ def transport_event(
         from gradio.helpers import special_args
 
         if mode == "receive":
-            args, *_ = special_args(
-                fn, await args_once(request, values, None), request, token=token
-            )
+            inputs = await args_once(request, values, None)
+            if sends_to_receiver:
+                # Its parameters are all special: a gr.Header would take the
+                # place of an input instead of being inserted
+                args, *_ = special_args(fn, [], request, token=token)
+                args += inputs
+            else:
+                args, *_ = special_args(fn, inputs, request, token=token)
             items: Any = (
                 fn(*args)
                 if inspect.isasyncgenfunction(fn)
