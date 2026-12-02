@@ -852,7 +852,6 @@ def transport_event(
     sends_to_generator = (
         not is_handler_class and mode != "receive" and utils.is_generator_function(fn)
     )
-    # A receive generator that takes no inputs as arguments is sent them each step
     sends_to_receiver = (
         mode == "receive"
         and not is_handler_class
@@ -1120,13 +1119,11 @@ def transport_event(
         return step, generator.aclose
 
     def receiver_steps(args: tuple | list) -> Generator[Any, Any, None]:
-        """What a receive-mode generator that is sent its inputs yields, step
-        by step. `args` are its special arguments (gr.Request and the like),
-        then the inputs; each value sent in replaces the inputs (None keeps
-        them), and they go to the generator before its next step."""
+        """The steps of a receive generator that is sent its inputs. `args` are
+        its special arguments, then the inputs; a value sent in replaces the
+        inputs (None keeps them)."""
         values = list(args[len(fixed) :])
-        # A call without the page gets the gr.State values themselves; kept
-        # here as a stream keeps them, each step gets what the last yielded
+        # Without a page, gr.State values come unboxed: carry them as a stream does
         for _, j, out in carried_states:
             if (
                 out is not None
@@ -1138,8 +1135,7 @@ def transport_event(
         try:
             item = next(generator)
             if item is None:
-                # Its bare first `yield`, where it waits for the inputs. Any
-                # other first item is shown like the rest
+                # Its bare first `yield`, waiting for the inputs
                 item = generator.send(_packed(_unboxed(values), pack_sent))
             while True:
                 write_back(values, item)
@@ -1160,7 +1156,6 @@ def transport_event(
         def generate(*args: Any) -> Any:
             steps = receiver_steps(args)
             try:
-                # Its first step with the inputs, after any wait for a GPU
                 item = next(steps)
                 first_step_done()
                 while True:
@@ -1325,8 +1320,7 @@ def transport_event(
         if mode == "receive":
             input_values = await args_once(request, values, None)
             if sends_to_receiver:
-                # Its parameters are all special: a gr.Header would take the
-                # place of an input instead of being inserted
+                # A gr.Header would replace an input instead of being inserted
                 args, *_ = special_args(fn, [], request, token=token)
                 args += input_values
             else:

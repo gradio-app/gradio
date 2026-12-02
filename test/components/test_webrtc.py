@@ -6598,10 +6598,8 @@ class TestGeneratorStreams:
                 await h.start("one")
                 await h.connect(pc, "one")
                 await h.wait_until(lambda: stream_of(h.manager, "one").connected)
-                # Over the data channel, as the page sends them: the track
-                # waits for the first inputs on the server's loop, which a
-                # value set from this test's loop would not wake. The page
-                # sends no value for the State
+                # Over the data channel, as the page does: set from this test's
+                # loop, they would not wake the track. No value for the State
                 await h.wait_until(lambda: pc.channel.readyState == "open")
                 pc.channel.send(json.dumps({"type": "input", "data": ["w", None]}))
                 await h.wait_until(lambda: any(k == "w" for k, _ in log[1:]))
@@ -6610,7 +6608,6 @@ class TestGeneratorStreams:
                 # Created once, then sent the inputs as they were at each step,
                 # with the State it last yielded
                 assert log[0] == ("created", "one")
-                # Its time limit counts from its first output
                 assert stream_of(h.manager, "one").lease.started_at is not None
                 sent = log[1:]
                 switch = [k for k, _ in sent].index("a")
@@ -6918,8 +6915,7 @@ def test_a_server_receive_generator_called_once_is_sent_its_inputs():
     _, local_url, _ = server.launch(prevent_thread_lock=True)
     try:
         client = Client(local_url, verbose=False)
-        # Named by the fields of what it is sent, and sent the same values at
-        # each step, as nothing changes them without a page
+        # Named by the NamedTuple's fields, and sent the same values each step
         job = client.submit(keys="w", speed=2.0, api_name="/world")
         _, text = job.result(timeout=10)
         assert text == "w 2.0 1"
