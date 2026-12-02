@@ -372,6 +372,7 @@ def api_stream(
     elif (sent := _sent_inputs(fn)) is not None:
         # A generator sent the inputs' values: they are named and typed by
         # what it is sent, `Generator[outputs, inputs, None]`
+        utils.check_stream_generator(fn)
         names, hints, pack_sent = sent
         defaults = getattr(pack_sent, "_field_defaults", {})
         params = [
@@ -863,8 +864,7 @@ def transport_event(
             for p in inspect.signature(fn).parameters.values()
         )
     )
-    # A gr.Server endpoint with Generator[Y, S, R] is sent its inputs anyway
-    if sends_to_receiver or (mode == "receive" and pack_sent is not None):
+    if sends_to_receiver:
         utils.check_stream_generator(fn)
     if (
         not options.skip_frames
