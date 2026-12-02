@@ -75,27 +75,60 @@ def _is_a(fn: Any, classes: tuple[type, ...]) -> bool:
     return (inspect.isclass(fn) and issubclass(fn, classes)) or isinstance(fn, classes)
 
 
-def _check_fn(fn: Any, mode: str, modality: Modality) -> None:
+def _check_params(fn: Any, inputs: list) -> None:
+    """Refuses the parameters of a stream's function (or of a ReplyOnPause's)
+    that the stream cannot fill: gr.EventData, as the page starts the stream
+    with its id only, keyword-only ones without a default, and fewer input
+    parameters than inputs, whose extra values would be lost."""
     from gradio.events import EventData
     from gradio.streaming.reply_on_pause import ReplyOnPause
 
+    if isinstance(fn, ReplyOnPause):
+        fn = fn.fn
+    elif _is_a(fn, (StreamHandlerBase,)) or fn is None:
+        return
+    name = getattr(fn, "__name__", "The function")
+    parameters = list(inspect.signature(fn).parameters.values())
+    hints = utils.get_type_hints(fn)
+    takes_event = [
+        p.name
+        for p in parameters
+        if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+        and inspect.isclass(hints.get(p.name))
+        and issubclass(hints[p.name], EventData)
+    ]
+    if takes_event:
+        raise ValueError(
+            f"{name}() takes {', '.join(takes_event)}: gr.EventData, which a "
+            "stream with transport= cannot fill, as the page starts the stream "
+            "with its id only. Pass what the function needs as an input instead."
+        )
+    keyword_only = [p for p in parameters if p.kind is p.KEYWORD_ONLY]
+    required = [p.name for p in keyword_only if p.default is p.empty]
+    if required:
+        raise ValueError(
+            f"{name}() takes {', '.join(required)} as keyword-only without a "
+            "default, which a stream cannot fill. Give it a default, or make it "
+            "an ordinary parameter."
+        )
+    takes = len(utils.get_positional_input_parameters(fn))
+    # A function that takes none of the inputs as parameters is not passed them
+    if (
+        takes
+        and len(inputs) > takes
+        and not any(p.kind is p.VAR_POSITIONAL for p in parameters)
+    ):
+        also = ", and keyword-only parameters are not passed inputs"
+        raise ValueError(
+            f"{name}() takes {takes} of the stream's {len(inputs)} inputs as "
+            f"parameters{also if keyword_only else ''}. Give each input a "
+            "parameter."
+        )
+
+
+def _check_fn(fn: Any, mode: str, modality: Modality) -> None:
     av = _is_a(fn, (AudioVideoStreamHandler, AsyncAudioVideoStreamHandler))
     handler = _is_a(fn, (StreamHandlerBase,))
-    called = fn.fn if isinstance(fn, ReplyOnPause) else None if handler else fn
-    if called is not None:
-        hints = utils.get_type_hints(called)
-        takes_event = [
-            name
-            for name in inspect.signature(called).parameters
-            if inspect.isclass(hints.get(name)) and issubclass(hints[name], EventData)
-        ]
-        if takes_event:
-            raise ValueError(
-                f"{getattr(called, '__name__', 'The function')}() takes "
-                f"{', '.join(takes_event)}: gr.EventData, which a stream with "
-                "transport= cannot fill, as the page starts the stream with its "
-                "id only. Pass what the function needs as an input instead."
-            )
     if modality == "audio-video" and not av:
         raise ValueError(
             "An audio and video stream takes an AudioVideoStreamHandler or "
@@ -882,6 +915,7 @@ def transport_event(
         raise AttributeError("Cannot add a WebRTC stream outside of a Blocks.")
     mode = _mode(media_in, media_out)
     _check_fn(fn, mode, modality)
+    _check_params(fn, inputs)
     check_turn(options.rtc_configuration, "gr.WebRTCOptions")
     check_video_bitrate(options.video_bitrate)
     output_every = options.output_every
@@ -1085,16 +1119,6 @@ def transport_event(
     names = (
         [p.name for p in utils.get_positional_input_parameters(fn)] if params else []
     )
-    if (
-        params
-        and len(inputs) > len(names)
-        and not any(p.kind is p.VAR_POSITIONAL for p in params)
-    ):
-        raise ValueError(
-            f"{getattr(fn, '__name__', 'The function')}() takes {len(names)} of "
-            f"the stream's {len(inputs)} inputs as parameters, and keyword-only "
-            "parameters are not passed inputs. Give each input a parameter."
-        )
     if params and media_in and modality == "video":
         if media_in >= len(names):
             raise ValueError(
@@ -1316,16 +1340,15 @@ def transport_event(
         event's do."""
         import anyio
 
-        from gradio.helpers import special_args
+        from gradio.streaming.utils import bind_special_args
 
+        bound = bind_special_args(fn, request, token)
         if mode == "receive":
-            args, *_ = special_args(
-                fn, await args_once(request, values, None), request, token=token
-            )
+            args = await args_once(request, values, None)
             items: Any = (
-                fn(*args)
+                bound(*args)
                 if inspect.isasyncgenfunction(fn)
-                else utils.SyncToAsyncIterator(fn(*args), limiter=launched().limiter)
+                else utils.SyncToAsyncIterator(bound(*args), limiter=launched().limiter)
             )
             # Audio comes chunk by chunk; the last output is all of it, as
             # the page would have played it
@@ -1375,9 +1398,6 @@ def transport_event(
         args = await args_once(request, values, media)
         if sends_to_generator:
             # Created, sent this one value and closed, as a stream's would be
-            from gradio.streaming.utils import bind_special_args
-
-            bound = bind_special_args(fn, request, token)
             generator = utils.StreamGenerator(
                 lambda: bound(), is_async=inspect.isasyncgenfunction(fn)
             )
@@ -1387,14 +1407,12 @@ def transport_event(
                 await generator.aclose()
             if result is utils.StreamGenerator.ENDED:
                 result = None
+        elif is_async(fn):
+            result = await bound(*args)
         else:
-            args, *_ = special_args(fn, args, request, token=token)
-            if is_async(fn):
-                result = await fn(*args)
-            else:
-                result = await anyio.to_thread.run_sync(
-                    lambda: fn(*args), limiter=launched().limiter
-                )
+            result = await anyio.to_thread.run_sync(
+                lambda: bound(*args), limiter=launched().limiter
+            )
         yield outputs_once(values_once(result))
 
     async def run_stream(evt: Any, request: Any, *_inputs: Any) -> AsyncIterator[Any]:

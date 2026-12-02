@@ -673,6 +673,21 @@ class TestWebRTC:
                 [camera],
                 transport="webrtc",
             )
+            # Nothing fills a keyword-only parameter without a default
+            with pytest.raises(ValueError, match="keyword-only without a default"):
+                camera.stream(
+                    lambda frame, *, strength: frame,
+                    [camera],
+                    [camera],
+                    transport="webrtc",
+                )
+
+            # A function that takes none of the inputs as parameters is not
+            # passed them (and is not refused for it)
+            def watch(request: gr.Request):
+                yield None
+
+            button.click(watch, [slider], [camera], transport="webrtc")
             # An input for a keyword-only parameter would be lost
             with pytest.raises(ValueError, match="keyword-only"):
                 camera.stream(
@@ -6851,8 +6866,16 @@ def test_a_client_calls_a_stream_once_with_a_file(executor, tmp_path):
     image, wav = _image_and_wav(tmp_path)
     closed = tmp_path / "closed"
 
-    def flip(frame, dim):
-        return (frame * dim).astype(np.uint8)[::-1], str(frame.shape)
+    # Each call gets a tracker of its own, not this default
+    class Shared(gr.Progress):
+        pass
+
+    def own(progress):
+        return type(progress) is gr.Progress
+
+    def flip(frame, dim, progress=Shared()):
+        shape = str(frame.shape) if own(progress) else "shared progress"
+        return (frame * dim).astype(np.uint8)[::-1], shape
 
     def level(chunk):
         rate, data = chunk
@@ -6868,9 +6891,10 @@ def test_a_client_calls_a_stream_once_with_a_file(executor, tmp_path):
         finally:
             closed.write_text("closed")
 
-    def frames(count):
+    def frames(count, progress=Shared()):
         for i in range(int(count)):
-            yield np.full((4, 6, 3), i * 10, dtype=np.uint8), f"frame {i}"
+            note = f"frame {i}" if own(progress) else "shared progress"
+            yield np.full((4, 6, 3), i * 10, dtype=np.uint8), note
 
     def speak(text):
         for i in range(3):
