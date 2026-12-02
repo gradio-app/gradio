@@ -345,18 +345,21 @@ def _return_types(fn: Callable) -> list:
     return [hint]
 
 
-def _input_params(fn: Callable) -> list:
+def _input_params(fn: Callable, fills_specials: bool = True) -> list:
     """The parameters of a gr.Server endpoint's function (or handler method)
-    that are its inputs, as `utils.get_function_params` gives them. gr.Progress
-    and gr.Cache, known by their defaults, are filled in like gr.Request. The
-    stream passes the inputs by position, so a keyword-only one is refused."""
+    that are its inputs, as `utils.get_function_params` gives them. Where the
+    stream fills in special parameters (`fills_specials`, not for a handler's
+    receive()), gr.Progress and gr.Cache, known by their defaults, are filled
+    in like gr.Request. The stream passes the inputs by position, so a
+    keyword-only one is refused."""
     from gradio.caching import Cache
     from gradio.helpers import Progress
 
     params = [
         p
         for p in utils.get_function_params(fn)
-        if p[0] != "self" and not isinstance(p[2], Progress | Cache)
+        if p[0] != "self"
+        and not (fills_specials and isinstance(p[2], Progress | Cache))
     ]
     kinds = inspect.signature(fn).parameters
     names = [
@@ -411,7 +414,8 @@ def api_stream(
             # Audio and video together: the audio methods' hints place the
             # media, which carries both
             receive, emit = cls.receive, cls.emit
-        params = _input_params(receive)
+        # receive() gets the inputs by position, without special parameters
+        params = _input_params(receive, fills_specials=False)
         returns = _return_types(emit)
     elif (sent := _sent_inputs(fn)) is not None:
         # A generator sent the inputs' values: they are named and typed by

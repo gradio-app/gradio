@@ -6316,7 +6316,9 @@ def test_a_server_webrtc_endpoint_marks_its_media_with_a_type_hint():
             return frame
 
         class ScaledHandler(VideoStreamHandler):
-            def video_receive(self, frame: gr.VideoFrame, *, scale: float = 1.0):
+            def video_receive(  # ty: ignore[incompatible-method-override]
+                self, frame: gr.VideoFrame, *, scale: float = 1.0
+            ):
                 pass
 
             def video_emit(self) -> gr.VideoFrame | None:
@@ -6342,12 +6344,23 @@ def test_a_server_webrtc_endpoint_marks_its_media_with_a_type_hint():
 
         stream_fn, _ = api_stream(cached, **kwargs)
         assert stream_fn.input_parameter_names == ["frame", "scale"]
+        assert stream_fn.fn is not None
         manager = inspect.getclosurevars(stream_fn.fn).nonlocals["manager"]
         bind_special_args(manager.handler.callable, None)(
             np.zeros((16, 16, 3), dtype=np.uint8), 3.0
         )
         ((cache, scale),) = received
         assert isinstance(cache, gr.Cache) and scale == 3.0
+
+        # A handler's receive() is passed its inputs by position, as they are
+        class CachedHandler(ScaledHandler):
+            def video_receive(
+                self, frame: gr.VideoFrame, cache=gr.Cache(), scale: float = 1.0
+            ):
+                pass
+
+        stream_fn, _ = api_stream(CachedHandler, **kwargs)
+        assert stream_fn.input_parameter_names == ["frame", "cache", "scale"]
         # Audio and video together, from an AudioVideoStreamHandler
         stream_fn, _ = api_stream(Both, **kwargs)
         assert stream_fn.transport is not None
