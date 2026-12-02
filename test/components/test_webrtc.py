@@ -6557,6 +6557,69 @@ class TestGeneratorStreams:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("kind", ["video", "audio"])
+    async def test_a_receive_generator_is_sent_the_newest_inputs(
+        self, kind, monkeypatch
+    ):
+        import numpy as np
+
+        monkeypatch.setattr(webrtc_connection, "ADMISSION_WAIT", 0.5)
+        forget_earlier_streams()
+        log = []
+
+        def world(request: gr.Request):
+            log.append(("created", request.session_hash))
+            keys, steps = yield
+            while True:
+                log.append((keys, steps))
+                if kind == "audio":
+                    media = (24000, np.zeros(480, dtype=np.int16))
+                else:
+                    media = np.zeros((16, 16, 3), dtype=np.uint8)
+                keys, steps = yield media, steps + 1
+
+        with gr.Blocks() as demo:
+            if kind == "audio":
+                media = gr.Audio(sources=["microphone"], streaming=True)
+            else:
+                media = webcam()
+            keys = gr.Textbox()
+            steps = gr.State(0)
+            gr.Button().click(
+                world,
+                inputs=[keys, steps],
+                outputs=[media, steps],
+                transport="webrtc",
+            )
+        with closing(demo):
+            _, local_url, _ = demo.launch(prevent_thread_lock=True)
+            h = Harness(demo, local_url, media)
+            pc = await make_offer(receive=kind)
+            try:
+                await h.start("one")
+                await h.connect(pc, "one")
+                await h.wait_until(lambda: stream_of(h.manager, "one").connected)
+                # Over the data channel, as the page does: set from this test's
+                # loop, they would not wake the track. No value for the State
+                await h.wait_until(lambda: pc.channel.readyState == "open")
+                pc.channel.send(json.dumps({"type": "input", "data": ["w", None]}))
+                await h.wait_until(lambda: any(k == "w" for k, _ in log[1:]))
+                await h.push_inputs("one", "a", None)
+                await h.wait_until(lambda: any(k == "a" for k, _ in log[1:]))
+                # Created once, then sent the inputs as they were at each step,
+                # with the State it last yielded
+                assert log[0] == ("created", "one")
+                assert stream_of(h.manager, "one").lease.started_at is not None
+                sent = log[1:]
+                switch = [k for k, _ in sent].index("a")
+                assert {k for k, _ in sent[:switch]} == {"w"}
+                assert {k for k, _ in sent[switch:]} == {"a"}
+                assert [s for _, s in sent] == list(range(len(sent)))
+            finally:
+                await pc.close()
+                await h.http.aclose()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("kind", ["video", "audio"])
     async def test_a_generator_that_returns_ends_its_stream(self, kind, monkeypatch):
         monkeypatch.setattr(webrtc_connection, "ADMISSION_WAIT", 0.5)
         forget_earlier_streams()
@@ -6828,6 +6891,65 @@ def test_a_stream_called_once_ends_where_its_generator_closes_it():
         client = Client(local_url, verbose=False)
         _, last_note = client.submit(api_name="/frames").result(timeout=10)
         assert last_note == "frame 1"
+    finally:
+        demo.close()
+
+
+def test_a_server_receive_generator_called_once_is_sent_its_inputs():
+    import numpy as np
+    from gradio_client import Client
+
+    class Controls(NamedTuple):
+        keys: str
+        speed: float
+
+    server = gr.Server()
+
+    @server.api(name="world", transport="webrtc")
+    def world() -> Generator[tuple[gr.VideoFrame, str], Controls, None]:
+        controls = yield  # ty: ignore[invalid-yield]
+        for step in range(2):
+            frame = cast(Any, np.zeros((4, 6, 3), dtype=np.uint8))
+            controls = yield frame, f"{controls.keys} {controls.speed} {step}"
+
+    _, local_url, _ = server.launch(prevent_thread_lock=True)
+    try:
+        client = Client(local_url, verbose=False)
+        # Named by the NamedTuple's fields, and sent the same values each step
+        job = client.submit(keys="w", speed=2.0, api_name="/world")
+        _, text = job.result(timeout=10)
+        assert text == "w 2.0 1"
+        # Its bare first `yield` is no output
+        assert len(job.outputs()) == 2
+    finally:
+        gr.close_all()
+
+
+def test_a_receive_generator_called_once_carries_its_state():
+    import numpy as np
+    from gradio_client import Client
+
+    # The header is passed besides the inputs, not in place of one
+    def world(user_agent: gr.Header):
+        keys, steps = yield
+        for _ in range(3):
+            frame = np.zeros((4, 6, 3), dtype=np.uint8)
+            keys, steps = yield frame, f"{keys} {steps}", steps + 1
+
+    with gr.Blocks() as demo:
+        screen = gr.Image()
+        keys = gr.Textbox()
+        note = gr.Textbox()
+        steps = gr.State(0)
+        gr.Button().click(
+            world, [keys, steps], [screen, note, steps], transport="webrtc"
+        )
+
+    _, local_url, _ = demo.launch(prevent_thread_lock=True)
+    try:
+        client = Client(local_url, verbose=False)
+        _, last_note = client.submit("w", api_name="/world").result(timeout=10)
+        assert last_note == "w 2"
     finally:
         demo.close()
 

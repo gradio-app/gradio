@@ -320,6 +320,23 @@ def track(request: gr.Request) -> Generator[gr.VideoFrame, Inputs, None]:
         inputs = yield model(inputs.frame, inputs.prompt)
 ```
 
+Without a media parameter, the generator only sends media to the page, and it is sent the inputs as they are at each frame it yields, so it follows the page while the page changes them (with `job.send_chunk()`, see below). An interactive world model, for example, turns the keys the visitor holds into its next frames:
+
+```python
+class Controls(NamedTuple):
+    keys: list[str]
+
+
+@app.api(name="world", transport="webrtc")
+def world() -> Generator[gr.VideoFrame, Controls, None]:
+    session = start_world()  # once, when the stream starts
+    controls = yield
+    while True:
+        controls = yield session.next_frame(controls.keys)
+```
+
+Called once without the page (from the Python client, curl or MCP), it is sent the inputs of the call at every step and runs until it returns, so a loop like this one never ends there: give it an end if clients may call it that way.
+
 A plain `tuple[...]` works too, with parameters named `input_0`, `input_1`, and so on. For full-duplex audio, decorate a handler class from `gradio.streaming` (such as `AsyncStreamHandler`) instead of a function: the hints on its `receive()` and `emit()` mark the media. An `AudioVideoStreamHandler` streams the camera and microphone together, with the same hints on its audio methods. This needs the `webrtc` extra: `pip install "gradio[webrtc]"`.
 
 ```python
