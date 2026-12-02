@@ -10,9 +10,6 @@
 # - deploy-s3: S3 behind CloudFront (gradio AWS account). The deploy role
 #   trusts the deploy_website_aws environment only, and the environment allows
 #   main only. Infrastructure: huggingface-internal/infra, projects/gradio/00-aws.
-# - deploy-cloudflare: transitional. gradio.app is served by the Cloudflare
-#   Worker until its name servers move to AWS. Delete this job, and the
-#   Cloudflare secrets of the deploy_website environment, after the switch.
 
 name: "website-deploy-production"
 
@@ -105,25 +102,3 @@ jobs:
             --paths '/*' --query Invalidation.Id --output text)
           aws cloudfront wait invalidation-completed --distribution-id EPI6UBGVEERLY --id "$id" ||
             echo "::warning::Invalidation $id is still in progress after 10 min. CloudFront completes it on its own."
-
-  deploy-cloudflare:
-    name: "website-deploy-cloudflare"
-    needs: build
-    runs-on: ubuntu-latest
-    environment: deploy_website
-    permissions:
-      contents: read
-    steps:
-      - name: download website artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: website-production
-          path: js/_website
-      - name: Deploy Production Worker to Cloudflare
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: js/_website
-          wranglerVersion: "4"
-          command: deploy
