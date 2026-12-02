@@ -1694,7 +1694,7 @@ class Queue:
                                     not event.is_finished
                                     and self._stream_goes_on(fn, event)
                                 )
-                            elif fn.lease and event.closed:
+                            elif fn.lease and event.closed and not event.called_once:
                                 response["is_generating"] = False
                             elif (
                                 event.called_once
