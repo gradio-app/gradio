@@ -186,7 +186,7 @@ export interface Config {
 	enable_queue: boolean;
 	show_error: boolean;
 	layout: any;
-	mode: "blocks" | "interface" | "chat_interface";
+	mode: "blocks" | "interface" | "chat_interface" | "server";
 	root: string;
 	root_url?: string;
 	theme: string;
@@ -374,6 +374,14 @@ export interface ClientOptions {
 	 * everyone with `run_history=False` on `launch()`, which takes precedence.
 	 */
 	record_history?: boolean;
+	/**
+	 * Whether to show the Gradio launcher, the tab in the bottom-right corner
+	 * that shows this page's running events and the code for the last run.
+	 * Defaults to true, and only applies on a gr.Server app's own page in a
+	 * browser. false removes it from the page, including when the server added
+	 * it. The app can turn it off for everyone with `footer_links=[]`.
+	 */
+	launcher?: boolean;
 }
 
 export interface FileData {

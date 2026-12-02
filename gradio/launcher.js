@@ -5,18 +5,24 @@
  * MCP tool call, followed by the footer's links.
  *
  * Gradio serves this file at /gradio_api/launcher.js, after a line that sets
- * window.__GRADIO_LAUNCHER__ to { links, root, mode }, and adds its <script>
- * tag to the <head> of the Blocks page and of the HTML pages a gr.Server
- * serves from a StaticFiles mount at "/". It works on any page that talks to
- * the app through @gradio/client: it watches the client's requests to
- * /queue/join and the /queue/data event stream, so it has to load before the
- * page's own scripts.
+ * window.__GRADIO_LAUNCHER__ to { links, root, mode }. The Blocks page loads
+ * it with a <script> tag. On a gr.Server's own page, @gradio/client loads it
+ * when it connects and reports each event to window.__gradio_launcher (events
+ * reported before it loads wait in window.__gradio_launcher_queue). Gradio
+ * also adds the tag to the HTML pages a gr.Server serves from a StaticFiles
+ * mount at "/", for pages that call the API without @gradio/client: until the
+ * client reports an event, the launcher watches the page's requests to
+ * /queue/join and the /queue/data event stream instead.
+ *
+ * Turn it off with footer_links=[] on the app, or for one page with
+ * Client.connect(url, { launcher: false }), which removes it.
  *
  * In a Blocks app, the API docs and settings are panels of the Blocks page:
  * the launcher opens them with a "gradio:launcher" window event.
  */
 (() => {
-  if (window.__gradio_launcher_loaded) return;
+  if (window.__gradio_launcher_loaded || window.__GRADIO_LAUNCHER_DISABLED__)
+    return;
   window.__gradio_launcher_loaded = true;
   const OPTIONS = window.__GRADIO_LAUNCHER__ || {};
   const LINKS = OPTIONS.links || ["api", "gradio", "settings", "runs"];
@@ -43,13 +49,14 @@
         : "",
     copied: false,
     enter: false, // play the panel's opening animation on the next render
+    client: false, // @gradio/client reports this page's events
   };
 
   // ------------------------------------------------------------------
   // Watching the queue
   // ------------------------------------------------------------------
   const nativeFetch = window.fetch.bind(window);
-  window.fetch = async function (input, init) {
+  const launcher_fetch = async function (input, init) {
     const url =
       typeof input === "string"
         ? input
@@ -62,6 +69,7 @@
       "GET"
     ).toUpperCase();
     let join = null;
+    if (state.client) return nativeFetch(input, init);
     if (
       url &&
       /\/queue\/join(\?|$)/.test(url) &&
@@ -80,7 +88,9 @@
           .json()
           .then(
             (body) =>
-              body && body.event_id && on_join(url, join, body.event_id),
+              body &&
+              body.event_id &&
+              on_join(root_from(url), join, body.event_id),
           )
           .catch(() => {});
       } else if (
@@ -95,6 +105,7 @@
     } catch (e) {}
     return res;
   };
+  window.fetch = launcher_fetch;
 
   function root_from(url) {
     const u = new URL(url, location.href);
@@ -128,8 +139,8 @@
     return ev;
   }
 
-  function on_join(url, body, event_id) {
-    state.root = state.root || root_from(url);
+  function on_join(root, body, event_id) {
+    state.root = state.root || root;
     const ev = event_for(event_id);
     ev.fn = body.fn_index;
     ev.data = body.data || [];
@@ -218,6 +229,30 @@
     }
     render();
   }
+
+  // What @gradio/client reports: the same join and queue messages
+  function from_client() {
+    if (!state.client) {
+      state.client = true;
+      if (window.fetch === launcher_fetch) window.fetch = nativeFetch;
+    }
+  }
+  const api = {
+    join(root, body, event_id) {
+      from_client();
+      if (root && event_id) on_join(root.replace(/\/?$/, "/"), body || {}, event_id);
+    },
+    message(msg) {
+      from_client();
+      on_message(msg);
+    },
+    destroy() {
+      window.__GRADIO_LAUNCHER_DISABLED__ = true;
+      if (window.fetch === launcher_fetch) window.fetch = nativeFetch;
+      host.remove();
+      delete window.__gradio_launcher;
+    },
+  };
 
   addEventListener("online", () => ((state.offline = false), render()));
   addEventListener("offline", () => ((state.offline = true), render()));
@@ -915,4 +950,8 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
   }, 1000);
 
   render();
+  window.__gradio_launcher = api;
+  const queued = window.__gradio_launcher_queue || [];
+  delete window.__gradio_launcher_queue;
+  for (const [kind, ...args] of queued) api[kind] && api[kind](...args);
 })();
