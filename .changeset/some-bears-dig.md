@@ -1,5 +1,5 @@
 ---
-"gradio": minor
+"gradio": patch
 ---
 
-feat:Apply time_limit to WebRTC streams called without the page
+fix:Apply time_limit to WebRTC streams called without the page
