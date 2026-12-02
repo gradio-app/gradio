@@ -2034,6 +2034,7 @@ def test_a_lease_hands_over_at_its_time_limit_when_streams_hold_the_workers():
         closed=False,
         concurrency_id="streams",
         told_it_goes_on=False,
+        called_once=False,
     )
     waiting = queueing.EventQueue("click", 1)
     waiting.queue.append(cast(queueing.Event, object()))
@@ -2049,6 +2050,33 @@ def test_a_lease_hands_over_at_its_time_limit_when_streams_hold_the_workers():
     queue.could_start = None
     queue.time_up(cast(queueing.Event, event))
     assert closed == ["lease"]
+
+
+def test_a_stream_called_once_makes_way_for_an_event_waiting_for_a_worker():
+    from types import SimpleNamespace
+
+    with gr.Blocks() as demo:
+        gr.Textbox()
+    demo.queue()
+    queue = demo._queue
+    # Unlike a page's stream, it keeps its worker slot between its steps
+    event = SimpleNamespace(concurrency_id="streams", called_once=True)
+    waiting = queueing.EventQueue("click", 1)
+    waiting.queue.append(cast(queueing.Event, object()))
+    queue.event_queue_per_concurrency_id = {
+        "streams": queueing.EventQueue("streams", None),
+        "click": waiting,
+    }
+    queue.active_jobs = [cast(Any, [event])]
+    assert queue._slot_wanted(cast(queueing.Event, event))
+    # A free worker would start the waiting event anyway
+    queue.active_jobs = [None]
+    assert not queue._slot_wanted(cast(queueing.Event, event))
+    # A stream waiting to take a worker back needs no queued event
+    waiting.queue.clear()
+    queue.active_jobs = [cast(Any, [event])]
+    queue.streams_waiting_for_worker = 1
+    assert queue._slot_wanted(cast(queueing.Event, event))
 
 
 @pytest.mark.asyncio
@@ -2332,10 +2360,19 @@ def test_a_lease_is_not_finished_by_its_time_limit():
     fn = SimpleNamespace(connection="stream", time_limit=1, lease=True)
     # Its calls add up past its time limit; the stream keeps that limit itself
     event = SimpleNamespace(
-        fn=fn, closed=False, run_time=5.0, uncounted_time=0.0, streaming=True
+        fn=fn,
+        closed=False,
+        run_time=5.0,
+        uncounted_time=0.0,
+        streaming=True,
+        called_once=False,
     )
     out_of_time = cast(Any, queueing.Event.out_of_time).fget
     assert out_of_time(event) is False
+    # Called once without the page, it has no stream to keep the limit
+    event.called_once = True
+    assert out_of_time(event) is True
+    event.called_once = False
     fn.lease = False
     assert out_of_time(event) is True
 
