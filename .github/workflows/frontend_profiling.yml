@@ -56,8 +56,8 @@ jobs:
         if: steps.changes.outputs.should_run == 'true'
         uses: actions/setup-node@v4
         with:
-          # SSR needs a patched Node (24.22.1+ on the 24 line), and a bare `24` can resolve to an older cached release.
-          node-version: 24.22.1
+          # SSR needs a patched Node, so use the repository's exact CI version.
+          node-version-file: .node-version
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 

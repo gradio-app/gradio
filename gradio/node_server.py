@@ -13,6 +13,7 @@ import warnings
 from collections import deque
 from concurrent.futures import TimeoutError
 from contextlib import closing
+from dataclasses import dataclass
 from http.client import HTTPConnection
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -144,15 +145,37 @@ MIN_NODE_VERSIONS_STR = ", ".join(
 )
 
 
-def is_supported_node_version(version: tuple[int, ...]) -> bool:
+@dataclass(frozen=True)
+class NodeVersion:
+    major: int
+    minor: int
+    patch: int
+    prerelease: str | None = None
+
+    @property
+    def release(self) -> tuple[int, int, int]:
+        return self.major, self.minor, self.patch
+
+    def __str__(self) -> str:
+        version = ".".join(str(part) for part in self.release)
+        return f"{version}-{self.prerelease}" if self.prerelease else version
+
+
+def is_supported_node_version(version: NodeVersion | tuple[int, ...]) -> bool:
     """Returns whether SSR may run on this Node version (see MIN_NODE_VERSIONS)."""
-    if version[0] > max(MIN_NODE_VERSIONS):
+    if isinstance(version, NodeVersion):
+        if version.prerelease is not None:
+            return False
+        release = version.release
+    else:
+        release = version
+    if release[0] > max(MIN_NODE_VERSIONS):
         return True
-    minimum = MIN_NODE_VERSIONS.get(version[0])
-    return minimum is not None and version >= minimum
+    minimum = MIN_NODE_VERSIONS.get(release[0])
+    return minimum is not None and release >= minimum
 
 
-def get_node_version(node_path: str) -> tuple[int, ...] | None:
+def get_node_version(node_path: str) -> NodeVersion | None:
     """Returns the version of the Node executable at node_path, or None if it isn't one."""
     try:
         output = subprocess.check_output(
@@ -160,10 +183,14 @@ def get_node_version(node_path: str) -> tuple[int, ...] | None:
         )
     except (OSError, subprocess.SubprocessError):
         return None
-    match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", output.decode().strip())
+    match = re.fullmatch(
+        r"v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?",
+        output.decode().strip(),
+    )
     if match is None:
         return None
-    return tuple(int(part) for part in match.groups())
+    major, minor, patch, prerelease = match.groups()
+    return NodeVersion(int(major), int(minor), int(patch), prerelease)
 
 
 def get_ssr_unavailable_reason(
@@ -182,10 +209,9 @@ def get_ssr_unavailable_reason(
             "was found. Install Node or set the GRADIO_NODE_PATH environment variable."
         )
     if check_version and not is_supported_node_version(version):
-        found = ".".join(str(part) for part in version)
         return (
             f"SSR mode requires a Node release with the latest security fixes "
-            f"({MIN_NODE_VERSIONS_STR}), but found Node {found} at {node_path}."
+            f"({MIN_NODE_VERSIONS_STR}), but found Node {version} at {node_path}."
         )
     return None
 

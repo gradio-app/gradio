@@ -39,8 +39,12 @@ class TestGetNodeVersion:
     @pytest.mark.parametrize(
         "output,expected",
         [
-            (b"v24.22.0\n", (24, 22, 0)),
-            (b"v25.1.3", (25, 1, 3)),
+            (b"v24.22.0\n", node_server.NodeVersion(24, 22, 0)),
+            (b"v25.1.3", node_server.NodeVersion(25, 1, 3)),
+            (
+                b"v24.22.1-rc.1",
+                node_server.NodeVersion(24, 22, 1, "rc.1"),
+            ),
             (b"Python 3.11.9", None),
             (b"", None),
         ],
@@ -91,7 +95,14 @@ class TestGetSsrUnavailableReason:
         self.set_version(monkeypatch, version)
         reason = node_server.get_ssr_unavailable_reason("node")
         assert reason is not None
-        assert "22.23.4+, 24.22.1+, 26.12.1+" in reason
+        assert node_server.MIN_NODE_VERSIONS_STR in reason
+
+    def test_prerelease_is_reported_as_unsupported_not_missing(self, monkeypatch):
+        self.set_version(monkeypatch, node_server.NodeVersion(24, 22, 1, "rc.1"))
+        reason = node_server.get_ssr_unavailable_reason("/path/to/node")
+        assert reason is not None
+        assert "found Node 24.22.1-rc.1 at /path/to/node" in reason
+        assert "no Node executable" not in reason
 
     def test_version_check_can_be_skipped(self, monkeypatch):
         self.set_version(monkeypatch, (20, 20, 2))
@@ -145,6 +156,12 @@ class TestResolveSsrMode:
         set_ssr_available(monkeypatch, None)
         monkeypatch.setenv("GRADIO_SSR_MODE", value)
         assert demo._resolve_ssr_mode(None) is expected
+
+    @pytest.mark.parametrize("value", ["", "   "])
+    def test_empty_env_var_is_treated_as_unset(self, monkeypatch, demo, value):
+        set_ssr_available(monkeypatch, None)
+        monkeypatch.setenv("GRADIO_SSR_MODE", value)
+        assert demo._resolve_ssr_mode(None) is True
 
     def test_explicit_arg_beats_env_var(self, monkeypatch, demo):
         set_ssr_available(monkeypatch, None)

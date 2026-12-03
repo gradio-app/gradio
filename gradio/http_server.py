@@ -189,6 +189,12 @@ def start_server(
             else:
                 server = Server(config=config)
             server.run_in_thread()
+            if port == 0:
+                # Port 0 asks the OS to bind an available ephemeral port. Read
+                # back the assigned port after uvicorn is listening so callers
+                # can pass the real address to a front proxy without a
+                # check-then-bind race.
+                port = server.servers[0].sockets[0].getsockname()[1]
             break
         except (OSError, ServerFailedToStartError) as e:
             if _is_windows_reserved_port_error(e):
