@@ -14,6 +14,7 @@ import type {
 	SubmitIterable,
 	GradioEvent
 } from "./types";
+import { mount_launcher } from "./utils/launcher";
 import { view_api } from "./utils/view_api";
 import { upload_files } from "./utils/upload_files";
 import { upload, FileData } from "./upload";
@@ -318,6 +319,7 @@ export class Client {
 			| undefined;
 		if (resolved?.config) {
 			const config = resolved.config;
+			mount_launcher(config, this.options.launcher !== false);
 			if (config.resume_sessions === false && this.options.resume_sessions) {
 				// The app turned resuming off (`launch(resume_sessions=False)`), so
 				// every page load starts a new session, as before Gradio 7

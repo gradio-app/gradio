@@ -1,4 +1,11 @@
 import { test, expect } from "@self/tootils";
+import type { Page } from "@playwright/test";
+
+async function open_settings(page: Page): Promise<void> {
+	const launcher = page.locator("gradio-launcher");
+	await launcher.getByRole("button", { name: "Gradio", exact: true }).click();
+	await launcher.getByRole("button", { name: "Settings", exact: true }).click();
+}
 
 test("i18n labels render correctly", async ({ page }) => {
 	await expect(page.getByLabel("Your Name")).toBeVisible();
@@ -23,7 +30,7 @@ test("changing language via settings updates UI and persists selection", async (
 }) => {
 	await expect(page.getByLabel("Your Name")).toBeVisible();
 
-	await page.locator("footer").getByText("Settings").click();
+	await open_settings(page);
 	await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
 
 	const languageInput = page.locator('input[aria-label="Language"]');
@@ -38,7 +45,7 @@ test("changing language via settings updates UI and persists selection", async (
 	await page.locator(".backdrop").click();
 	await expect(page.getByLabel("Tu Nombre")).toBeVisible();
 
-	await page.locator("footer").getByText("Configuración").click();
+	await open_settings(page);
 	await expect(
 		page.getByRole("dialog", { name: "Configuración" })
 	).toBeVisible();
@@ -55,7 +62,7 @@ test("changing language via settings updates UI and persists selection", async (
 	await page.locator(".backdrop").click();
 	await expect(page.getByLabel("Dein Name")).toBeVisible();
 
-	await page.locator("footer").getByText("Einstellungen").click();
+	await open_settings(page);
 	await expect(
 		page.getByRole("dialog", { name: "Einstellungen" })
 	).toBeVisible();
@@ -65,7 +72,7 @@ test("changing language via settings updates UI and persists selection", async (
 });
 
 test("settings exposes the run history storage controls", async ({ page }) => {
-	await page.locator("footer").getByText("Settings").click();
+	await open_settings(page);
 	const settings = page.getByRole("dialog", { name: "Settings" });
 
 	await expect(
@@ -90,7 +97,7 @@ test("choice display names re-translate when the language is switched at runtime
 	await expect(page.getByRole("radio", { name: "Bold" })).toBeChecked();
 	await expect(page.getByRole("radio", { name: "Italic" })).toBeVisible();
 
-	await page.locator("footer").getByText("Settings").click();
+	await open_settings(page);
 	await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
 
 	const languageInput = page.locator('input[aria-label="Language"]');

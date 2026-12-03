@@ -10,11 +10,15 @@ test("renders the correct elements", async ({ page }) => {
 	);
 });
 
-test("renders the footer text", async ({ page }) => {
-	const footer = page.locator("footer");
+test("renders the launcher without flashing the legacy footer", async ({
+	page
+}) => {
+	const response = await page.request.get(page.url());
+	const initial_html = await response.text();
 
-	await expect(footer).toBeVisible();
+	expect(initial_html).not.toContain('aria-label="Gradio footer navigation"');
+	await expect(page.locator("footer")).toHaveCount(0);
 	await expect(
-		footer.getByText("Use via API  · Built with Gradio ")
+		page.locator("gradio-launcher").getByRole("button", { name: "Gradio" })
 	).toBeVisible();
 });

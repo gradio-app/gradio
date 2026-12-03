@@ -81,6 +81,15 @@ class Server(App):
     while your functions run. Gradio keeps the paths of its API (/gradio_api,
     /config, /login, /logout and /monitoring).
 
+    Pages that connect to the app with @gradio/client get the Gradio launcher
+    (/gradio_api/launcher.js): a tab docked in the bottom-right corner that
+    shows the page's running events, the code for the last run, and the
+    "api", "gradio" and "runs" items of `footer_links`. The client loads it and
+    reports each event to it. HTML pages served from a StaticFiles mount at "/"
+    also get its `<script>` tag, for pages that call the API another way. Pass
+    `footer_links=[]` to launch() to turn it off, or
+    `Client.connect(url, { launcher: false })` to remove it from one page.
+
     Example:
         import gradio as gr
         from fastapi.staticfiles import StaticFiles

@@ -32,6 +32,7 @@ import {
 } from "../constants";
 import { events } from "fetch-event-stream";
 import { apply_diff_stream, close_stream, streams_per_event } from "./stream";
+import { report_launcher_join, report_launcher_message } from "./launcher";
 import { is_streaming_webcam } from "./browser_storage";
 import { clear_resumable_event, track_resumable_event } from "./session";
 import { submit_over_webrtc } from "./webrtc";
@@ -459,7 +460,13 @@ export function submit(
 		function create_queue_callback(
 			queue_event_id: string
 		): (data: unknown) => Promise<void> {
+			report_launcher_join(
+				config?.root ?? "",
+				{ fn_index, data: payload?.data ?? [], session_hash },
+				queue_event_id
+			);
 			return async function (_data: unknown): Promise<void> {
+				report_launcher_message(_data);
 				try {
 					const { type, status, data, original_msg } = handle_message(
 						_data,
