@@ -107,6 +107,8 @@ include = [
 
 [tool.ty]
 environment.extra-paths = ["gradio/stubs"]
+environment.python-platform = "all"
+analysis.allowed-unresolved-imports = ["pydub"]
 
 [tool.ty.src]
 include = [
@@ -129,7 +131,7 @@ exclude = [
 
 [tool.uv]
 exclude-newer = "7 days"
-exclude-newer-package = {gradio-client = false, gradio-components = false, spaces = false, starlette = false, safehttpx = false, pillow = false, brotli = false}
+exclude-newer-package = {gradio-client = false, gradio-components = false, spaces = false, starlette = false, safehttpx = false, pillow = false, brotli = false, ty = false}
 
 # Use the in-repo client for development. An unpacked sdist has no
 # client/python, so pass --no-sources when installing from one with uv.

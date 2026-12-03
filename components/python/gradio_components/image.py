@@ -151,10 +151,10 @@ class Image(StreamingInput, Component):
                 ["webcam"] if streaming else ["upload", "webcam", "clipboard"]
             )
         elif isinstance(sources, str):
-            self.sources = [sources]  # type: ignore
+            self.sources = [sources]
         else:
             self.sources = sources
-        for source in self.sources:  # type: ignore
+        for source in self.sources:
             if source not in valid_sources:
                 raise ValueError(
                     f"`sources` must a list consisting of elements in {valid_sources}"

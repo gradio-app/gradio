@@ -40,7 +40,7 @@ def outbreak(plot_type, r, month, countries, social_distancing):
         import altair
 
         df = df.melt(id_vars="day").rename(columns={"variable": "country"})
-        fig = altair.Chart(df).mark_line().encode(x="day", y="value", color="country")
+        fig = altair.Chart(df).mark_line().encode(x="day", y="value", color="country")  # ty: ignore[missing-attribute]
         return fig
     elif plot_type == "Bokeh":
         from bokeh.plotting import figure  # type: ignore

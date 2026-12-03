@@ -311,7 +311,7 @@ def watchfn_spaces(reloader: SpacesReloader):
     if version.parse(spaces_version) < min_version:
         raise RuntimeError(f"Spaces hot-reloading requires `spaces>{min_version}`")
 
-    from spaces.reloading import (  # ty: ignore[unresolved-import] # noqa: I001
+    from spaces.reloading import (  # noqa: I001
         start_reload_server,
     )
 
@@ -549,7 +549,7 @@ def colab_check() -> bool:
     """
     is_colab = False
     try:  # Check if running interactively using ipython.
-        from IPython.core.getipython import get_ipython  # ty: ignore[unresolved-import]
+        from IPython.core.getipython import get_ipython
 
         from_ipynb = get_ipython()
         if "google.colab" in str(from_ipynb):
@@ -599,7 +599,7 @@ def ipython_check() -> bool:
     """
     is_ipython = False
     try:  # Check if running interactively using ipython.
-        from IPython.core.getipython import get_ipython  # ty: ignore[unresolved-import]
+        from IPython.core.getipython import get_ipython
 
         if get_ipython() is not None:
             is_ipython = True
@@ -654,7 +654,7 @@ def download_if_url(article: str) -> str:
     return article
 
 
-HASH_SEED_PATH = os.path.join(os.path.dirname(gradio.__file__), "hash_seed.txt")  # type: ignore
+HASH_SEED_PATH = os.path.join(os.path.dirname(gradio.__file__), "hash_seed.txt")
 
 
 def get_hash_seed() -> str:
@@ -806,7 +806,7 @@ def get_all_components() -> "list[type[Component] | type[BlockContext]]":
 
     classes_to_check = (
         gr.components.Component.__subclasses__()
-        + gr.blocks.BlockContext.__subclasses__()  # type: ignore
+        + gr.blocks.BlockContext.__subclasses__()
     )
     subclasses = []
     seen = set()
@@ -1582,7 +1582,7 @@ def tex2svg(formula, *_args):
         fig = plt.figure(figsize=(0.01, 0.01))
         fig.text(0, 0, rf"${formula}$", fontsize=fontsize)
         output = BytesIO()
-        fig.savefig(  # type: ignore
+        fig.savefig(
             output,
             dpi=dpi,
             transparent=True,
@@ -1772,7 +1772,7 @@ def diff(old, new):
     def compare_objects(obj1, obj2, path=None):
         if path is None:
             path = []
-        edits = []
+        edits: list[list[Any]] = []
 
         if obj1 == obj2:
             return edits

@@ -10,8 +10,8 @@ class TestChatbot:
         Postprocess, get_config
         """
         chatbot = gr.Chatbot()
-        assert chatbot.postprocess(  # type: ignore
-            [  # type: ignore
+        assert chatbot.postprocess(
+            [
                 {"role": "user", "content": "You are **cool**\nand fun"},
                 {"role": "assistant", "content": "so are *you*"},
             ]
@@ -137,8 +137,8 @@ class TestChatbot:
         message = gr.ChatMessage(
             role="assistant", content=gr.Image("test/test_files/bus.png")
         )
-        first = chatbot.postprocess([message]).model_dump()  # type: ignore
-        second = chatbot.postprocess([message]).model_dump()  # type: ignore
+        first = chatbot.postprocess([message]).model_dump()
+        second = chatbot.postprocess([message]).model_dump()
         assert first == second
         assert first[0]["content"][0]["value"] is not None
 

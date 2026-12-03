@@ -4,6 +4,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import patch
 
@@ -899,7 +900,7 @@ def test_the_line_moves_up_when_someone_leaves_it(leave):
 
     def ranks(session_hash):
         # Peeks at the messages waiting for the page, without taking them
-        waiting = queue.pending_messages_per_session[session_hash]._queue  # type: ignore
+        waiting = queue.pending_messages_per_session[session_hash]._queue
         return [m.rank for m in waiting if isinstance(m, EstimationMessage)]
 
     try:
@@ -998,7 +999,7 @@ def test_a_streams_logs_skip_the_history_but_reach_a_reconnecting_page():
         assert len([m for m in resumable.history if m.event_id == "other"]) == 6
         # The page reconnects and resumes its running events
         queue.resume_session("s", ["stream", "other"])
-        waiting = queue.pending_messages_per_session["s"]._queue  # type: ignore
+        waiting = queue.pending_messages_per_session["s"]._queue
         # A stream's logs are not in the history (they would pile up), so
         # the ones waiting for the page are still delivered: each is a toast
         assert [(m.event_id, m.msg) for m in waiting] == [
@@ -1026,7 +1027,7 @@ def test_a_stream_with_its_own_message_stream_keeps_waiting_logs_when_it_moves()
         queue.send_message(stream, LogMessage(log="careful", level="warning", title=""))
         queue.move_to_session_stream("stream", "s")
         queue.resume_session("s", ["stream"])
-        waiting = queue.pending_messages_per_session["s"]._queue  # type: ignore
+        waiting = queue.pending_messages_per_session["s"]._queue
         assert [(m.event_id, m.msg) for m in waiting] == [("stream", ServerMessage.log)]
     finally:
         queue.event_ids_to_events.pop("stream", None)
@@ -1103,7 +1104,7 @@ def test_history_of_a_stream_keeps_outputs_that_later_calls_skip():
         assert len(resumable.history) == len(sent) - 2
         # The messages still waiting for the client are not changed
         waiting = queue.pending_messages_per_session["s"]
-        assert [m.output for m in waiting._queue] == [m.output for m in sent]  # type: ignore
+        assert [m.output for m in waiting._queue] == [m.output for m in sent]
         # Every output of a generator event is kept
         generating = event("generating", True)
         for i in range(3):
@@ -1309,8 +1310,7 @@ def _join(http, api, session_hash):
 
 @pytest.mark.asyncio
 async def test_waking_a_stream_leaves_no_timer_behind():
-    event = type("E", (), {})()
-    event.signal = asyncio.Event()
+    event = cast(queueing.Event, SimpleNamespace(signal=asyncio.Event()))
     event.signal.set()
     assert await queueing.Queue.wait_for_event_or_timeout(event, 60) == "signal"
     await asyncio.sleep(0)
@@ -1321,8 +1321,7 @@ async def test_waking_a_stream_leaves_no_timer_behind():
 
 @pytest.mark.asyncio
 async def test_cancelling_a_stream_wait_leaves_no_timer_behind():
-    event = type("E", (), {})()
-    event.signal = asyncio.Event()
+    event = cast(queueing.Event, SimpleNamespace(signal=asyncio.Event()))
     waiting = asyncio.create_task(queueing.Queue.wait_for_batch([event], [3600]))
     await asyncio.sleep(0.01)
     # As /cancel does to the event's task
@@ -1341,7 +1340,7 @@ async def test_cancelling_a_stream_wait_leaves_no_timer_behind():
 @pytest.mark.asyncio
 async def test_a_wait_woken_as_it_times_out_counts_as_woken():
     for _ in range(20):
-        event = type("E", (), {"signal": asyncio.Event()})()
+        event = cast(queueing.Event, SimpleNamespace(signal=asyncio.Event()))
         event.signal.set()
         # Both the wake and the timeout are done by the time the wait returns
         assert await queueing.Queue.wait_for_event_or_timeout(event, 0) == "signal"
@@ -1350,7 +1349,10 @@ async def test_a_wait_woken_as_it_times_out_counts_as_woken():
 @pytest.mark.asyncio
 async def test_a_batch_wait_tells_which_events_woke():
     for _ in range(20):
-        events = [type("E", (), {"signal": asyncio.Event()})() for _ in range(4)]
+        events = [
+            cast(queueing.Event, SimpleNamespace(signal=asyncio.Event()))
+            for _ in range(4)
+        ]
         events[2].signal.set()
         awake, closed = await queueing.Queue.wait_for_batch(events, [0.01] * 4)
         assert awake == [events[2]]
@@ -1598,7 +1600,7 @@ def test_a_close_just_after_a_stream_left_the_line_ends_it():
             event.signal.set()
         return await process_events(events, *args, **kwargs)
 
-    queue.process_events = closed_on_the_way  # type: ignore[method-assign]
+    queue.process_events = closed_on_the_way
     try:
         with httpx2.Client(timeout=10) as http:
             http.post(
@@ -2086,7 +2088,7 @@ def test_on_time_limit_takes_rejoin_or_stop():
                 audio,
                 heard,
                 time_limit=1,
-                on_time_limit="restart",  # type: ignore[arg-type]
+                on_time_limit="restart",  # ty: ignore[invalid-argument-type]
             )
 
 
@@ -2274,7 +2276,7 @@ def test_a_log_reaches_a_running_event_between_its_calls():
     event = SimpleNamespace(_id="stream-event")
     queue.event_ids_to_events["stream-event"] = cast(queueing.Event, event)
     sent = []
-    queue.send_message = lambda event, message: sent.append((event, message))  # type: ignore[method-assign]
+    queue.send_message = lambda event, message: sent.append((event, message))
 
     queue.log_message("stream-event", "Careful", "Warning", "warning")
     queue.log_message("unknown-event", "Lost", "Info", "info")
@@ -2303,7 +2305,7 @@ def test_a_lease_runs_past_its_time_limit_until_it_ends_itself():
         audio = gr.Audio(sources=["microphone"], streaming=True)
         heard = gr.Textbox()
         # As add_stream_event registers a WebRTC stream's runner
-        lease.runs_a_stream = True  # type: ignore[attr-defined]
+        lease.runs_a_stream = True  # ty: ignore[missing-attribute]
         audio.stream(lease, audio, heard, time_limit=0.5)
     # As add_stream_event makes a WebRTC stream's event
     demo.fns[0].lease = True
@@ -2356,7 +2358,7 @@ def test_a_lease_completes_with_the_outputs_of_its_last_step():
     with gr.Blocks() as demo:
         audio = gr.Audio(sources=["microphone"], streaming=True)
         heard = gr.Textbox()
-        lease.runs_a_stream = True  # type: ignore[attr-defined]
+        lease.runs_a_stream = True  # ty: ignore[missing-attribute]
         audio.stream(lease, audio, heard)
     # As add_stream_event makes a WebRTC stream's event
     demo.fns[0].lease = True

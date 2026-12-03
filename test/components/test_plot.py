@@ -48,7 +48,7 @@ class TestPlot:
         chart = (
             alt.Chart(cars)
             .mark_point()
-            .encode(
+            .encode(  # ty: ignore[missing-attribute]
                 x="Horsepower",
                 y="Miles_per_Gallon",
                 color="Origin",

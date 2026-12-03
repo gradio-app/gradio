@@ -29,7 +29,7 @@ def main(
         base_url=base_url,
         model=model,
         token=resolved_token,
-        file_types=list(file_types),  # type: ignore
+        file_types=list(file_types),
         system_message=system_message,
         streaming=stream,
     )

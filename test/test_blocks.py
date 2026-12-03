@@ -127,7 +127,7 @@ class TestBlocksMethods:
         loaded_gallery = next(
             block for block in loaded.blocks.values() if isinstance(block, gr.Gallery)
         )
-        image = loaded_gallery.value[0]["image"]  # type: ignore
+        image = loaded_gallery.value[0]["image"]
         assert image["path"] == remote_path
         assert image["url"] == (
             f"{API_PREFIX}/proxy={proxy_url}{API_PREFIX}/file={remote_path}"
@@ -451,7 +451,7 @@ class TestBlocksMethods:
             io.close()
             io.launch(server_port=9441, prevent_thread_lock=True)
         finally:
-            io.close()  # type: ignore
+            io.close()
 
     def test_function_types_documented_in_config(self):
         def continuous_fn():
@@ -622,7 +622,7 @@ class TestComponentsInBlocks:
             )
         for component in demo.blocks.values():
             if isinstance(component, gr.components.Component):
-                if "Non-random" in component.label:  # type: ignore
+                if "Non-random" in component.label:
                     assert not component.load_event_to_attach
                 else:
                     assert component.load_event_to_attach
@@ -909,7 +909,7 @@ class TestBlocksPostprocessing:
             )
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            await demo.postprocess_data(demo.fns[0], predictions=None, state=None)  # type: ignore
+            await demo.postprocess_data(demo.fns[0], predictions=None, state=None)
 
     @pytest.mark.asyncio
     async def test_error_raised_if_num_outputs_mismatch_with_function_name(self):
@@ -1617,14 +1617,14 @@ class TestCallFunction:
             with pytest.raises(ValueError, match="use `inputs_kwargs` instead"):
                 gr.Button().click(
                     lambda last_name: last_name,
-                    inputs={"last_name": tb},  # type: ignore[arg-type]
+                    inputs={"last_name": tb},  # ty: ignore[invalid-argument-type]
                 )
             # gr.on() infers its triggers from `inputs` before set_event_trigger runs,
             # so it needs the same guard.
             with pytest.raises(ValueError, match="use `inputs_kwargs` instead"):
                 gr.on(
                     fn=lambda last_name: last_name,
-                    inputs={"last_name": tb},  # type: ignore[arg-type]
+                    inputs={"last_name": tb},
                 )
 
     def test_invalid_keyword_input_configurations_raise_at_definition_time(self):
@@ -1657,7 +1657,7 @@ class TestCallFunction:
                 button.click(
                     named,
                     inputs=[first],
-                    inputs_kwargs={"second": "not a component"},  # type: ignore[dict-item]
+                    inputs_kwargs={"second": "not a component"},  # ty: ignore[invalid-argument-type]
                 )
 
             with pytest.raises(ValueError, match="Unexpected keyword arguments"):
@@ -2822,7 +2822,7 @@ def test_time_to_live_and_delete_callback_for_state(capsys, monkeypatch):
         assert "deleted 3" in captured.out
         for client in [client_1, client_2]:
             assert (
-                len(app.state_holder.session_data[client.session_hash].state_data) == 0  # type: ignore
+                len(app.state_holder.session_data[client.session_hash].state_data) == 0
             )
     finally:
         demo.close()
@@ -3042,7 +3042,7 @@ def test_render_apply_does_not_raise_keyerror_when_fns_are_popped():
         _id = max(blocks_config.fns.keys(), default=-1) + 1_000
 
     stub = _StubBlockFn()
-    blocks_config.fns[stub._id] = stub  # type: ignore[assignment]
+    blocks_config.fns[stub._id] = stub
 
     token = LocalContext.blocks_config.set(blocks_config)
     try:

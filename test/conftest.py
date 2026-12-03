@@ -78,7 +78,7 @@ def connect():
             client = Client(local_url)
             yield client
         finally:
-            client.close()  # type: ignore
+            client.close()
             demo.close()
 
     return _connect

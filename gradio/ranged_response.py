@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
-from starlette.responses import Response, guess_type  # type: ignore
+from starlette.responses import Response, guess_type
 from starlette.staticfiles import StaticFiles
 from starlette.types import Receive, Scope, Send
 
@@ -24,7 +24,7 @@ class ClosedRange(NamedTuple):
     start: int
     end: int
 
-    def __len__(self) -> int:  # type: ignore[override]
+    def __len__(self) -> int:  # ty: ignore[incompatible-method-override]
         return self.end - self.start + 1
 
     def __bool__(self) -> bool:

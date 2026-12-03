@@ -208,13 +208,13 @@ class Audio(
         if waveform_options is None:
             self.waveform_options = WaveformOptions()
         elif isinstance(waveform_options, dict):
-            self.waveform_options = WaveformOptions(**waveform_options)  # type: ignore
+            self.waveform_options = WaveformOptions(**waveform_options)
         else:
             self.waveform_options = waveform_options
         if microphone_options is None:
             self.microphone_options = MicrophoneOptions()
         elif isinstance(microphone_options, dict):
-            self.microphone_options = MicrophoneOptions(**microphone_options)  # type: ignore
+            self.microphone_options = MicrophoneOptions(**microphone_options)
         else:
             self.microphone_options = microphone_options
         self.recording = recording

@@ -70,7 +70,7 @@ def format_image(
                 im,
                 cache_dir=cache_dir,
                 name=name,
-                format="png",  # type: ignore
+                format="png",
             )
         return path
     else:

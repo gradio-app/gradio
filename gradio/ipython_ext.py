@@ -1,9 +1,9 @@
 try:
-    from IPython.core.magic import (  # ty: ignore[unresolved-import]
+    from IPython.core.magic import (
         needs_local_scope,
         register_cell_magic,
     )
-    from IPython.core.magic_arguments import (  # ty: ignore[unresolved-import]
+    from IPython.core.magic_arguments import (
         argument,
         magic_arguments,
         parse_argstring,
@@ -47,7 +47,7 @@ class JupyterReloader(BaseReloader):
     def running_app(self) -> App:
         if not self.running_demo.server:
             raise RuntimeError("Server not running")
-        return self.running_demo.server.running_app  # type: ignore
+        return self.running_demo.server.running_app
 
     @property
     def running_demo(self):
@@ -63,21 +63,21 @@ class JupyterReloader(BaseReloader):
 def load_ipython_extension(ipython):
     reloader = JupyterReloader(ipython)
 
-    @magic_arguments()  # type: ignore
-    @argument("--demo-name", default="demo", help="Name of gradio blocks instance.")  # type: ignore
-    @argument(  # type: ignore
+    @magic_arguments()
+    @argument("--demo-name", default="demo", help="Name of gradio blocks instance.")
+    @argument(
         "--share",
         default=False,
         const=True,
         nargs="?",
         help="Whether to launch with sharing. Will slow down reloading.",
     )
-    @register_cell_magic  # type: ignore
-    @needs_local_scope  # type: ignore
+    @register_cell_magic
+    @needs_local_scope
     def blocks(line, cell, local_ns):
         """Launch a demo defined in a cell in reload mode."""
 
-        args = parse_argstring(blocks, line)  # type: ignore
+        args = parse_argstring(blocks, line)
 
         exec(cell, None, local_ns)
         demo: gr.Blocks = local_ns[args.demo_name]

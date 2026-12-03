@@ -68,7 +68,7 @@ def _is_injected_param(hint: object) -> bool:
     if hint in _INJECTED_TYPES:
         return True
     if getattr(hint, "__origin__", None) is Union:
-        args = hint.__args__  # type: ignore[union-attr]
+        args = hint.__args__  # ty: ignore[missing-attribute]
         non_none = [a for a in args if a is not type(None)]
         return len(non_none) == 1 and non_none[0] in _INJECTED_TYPES
     if isinstance(hint, types.UnionType):
@@ -2119,7 +2119,7 @@ class Workflow(Blocks):
                 logger.error("record_workflow_run failed: %s", e, exc_info=True)
                 return json.dumps({"error": str(e)})
 
-        server_functions = [
+        server_functions: list[Callable] = [
             get_token,
             get_write_access,
             get_oauth_available,
@@ -2151,7 +2151,7 @@ class Workflow(Blocks):
         # Operator-kind → server-function used to execute that node. The same
         # functions back the canvas's client-side run; the API executor reuses
         # them (with request/token threaded for token resolution).
-        callers = {
+        callers: dict[str, Callable] = {
             "space": call_space,
             "model": call_model,
             "fn": call_fn,
@@ -2251,10 +2251,13 @@ class Workflow(Blocks):
         # /call. The manager re-syncs on every save_workflow, so adding,
         # removing, renaming, or retyping an output updates the live API.
         self._api_endpoints = register_workflow_endpoints(
-            self, _current_graph, callers, app_root=app_root
+            self,
+            _current_graph,
+            callers,
+            app_root=app_root,
         )
 
-    def launch(self, *args, **kwargs):  # type: ignore[override]
+    def launch(self, *args, **kwargs):
         """Launch the workflow as a Gradio app. Accepts the same arguments as `gr.Blocks.launch()`.
         `call_space` / `_save_tmp` write inference outputs to the system tempdir
         and serve them back as `/gradio_api/file=…` URLs; the tempdir is added
@@ -2294,11 +2297,11 @@ class Workflow(Blocks):
         kwargs["inbrowser"] = False
 
         real_block_thread = self.block_thread
-        self.block_thread = lambda: None  # type: ignore[method-assign]
+        self.block_thread = lambda: None
         try:
             launch_result = super().launch(**kwargs)
         finally:
-            self.block_thread = real_block_thread  # type: ignore[method-assign]
+            self.block_thread = real_block_thread
         _, local_url, share_url = launch_result
 
         write_url = None

@@ -7,7 +7,7 @@ import os
 import re
 import tempfile
 import warnings
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, Sequence
 from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, cast
@@ -413,7 +413,7 @@ class GradioMCPServer:
         self._app: App | None = None
 
         def new_manager():
-            return self.StreamableHTTPSessionManager(  # type: ignore
+            return self.StreamableHTTPSessionManager(
                 app=self.mcp_server, json_response=False, stateless=True
             )
 
@@ -459,7 +459,7 @@ class GradioMCPServer:
             await self.manager.handle_request(scope, receive, send)
 
         @contextlib.asynccontextmanager
-        async def lifespan(app: Starlette) -> AsyncIterator[None]:  # noqa: ARG001
+        async def lifespan(app: Starlette) -> AsyncGenerator[None]:  # noqa: ARG001
             """Context manager for managing session manager lifecycle."""
             if self._manager_ran:
                 self.manager = new_manager()
@@ -535,7 +535,7 @@ class GradioMCPServer:
             .replace("__STATIC_PREFIX__", static_prefix)
         )
 
-    def get_route_path(self, request: Request) -> str:  # type: ignore
+    def get_route_path(self, request: Request) -> str:
         """
         Gets the route path of the MCP server based on the incoming request.
         Can be different depending on whether the request is coming from the MCP SSE transport or the HTTP transport.
@@ -690,7 +690,7 @@ class GradioMCPServer:
     @contextlib.asynccontextmanager
     async def _loopback_client(
         self, context_request: Request | None
-    ) -> AsyncIterator[Client]:
+    ) -> AsyncGenerator[Client]:
         """
         Yields a Client for calling the app's queued endpoints over HTTP. If the
         app uses authentication, the Client is created for this request only and
@@ -808,7 +808,7 @@ class GradioMCPServer:
             return "Processing"
         return None
 
-    async def _execute_tool_with_progress(  # type: ignore
+    async def _execute_tool_with_progress(
         self, job: Any, ctx: "ServerRequestContext"
     ) -> dict[str, Any]:
         """
@@ -855,7 +855,7 @@ class GradioMCPServer:
         Returns:
             The MCP server.
         """
-        types = self.types  # type: ignore
+        types = self.types
 
         async def call_tool(
             ctx: "ServerRequestContext", params: "types.CallToolRequestParams"
@@ -1001,7 +1001,7 @@ class GradioMCPServer:
                     and block_fn.fn._mcp_type == "resource"
                 ):
                     uri_template = block_fn.fn._mcp_uri_template  # type: ignore
-                    parameters = re.findall(r"\{([^}]+)\}", uri_template)  # type: ignore
+                    parameters = re.findall(r"\{([^}]+)\}", uri_template)
 
                     kwargs = {}
                     matched = False
@@ -1146,7 +1146,7 @@ class GradioMCPServer:
                 ]
             )
 
-        return self.Server(  # type: ignore
+        return self.Server(
             str(self.blocks.title or "Gradio App"),
             on_call_tool=call_tool,
             on_list_tools=list_tools,
@@ -1184,7 +1184,7 @@ class GradioMCPServer:
                 block_fn=block_fn,
                 inputs=processed_args,
                 state=session_state,
-                request=context_request,
+                request=context_request,  # ty: ignore[invalid-argument-type]
             )
             output_data = raw_output["data"]
         else:
@@ -1207,19 +1207,19 @@ class GradioMCPServer:
         output_data = self.pop_returned_state(block_fn.outputs, output_data)
 
         route_path = self.get_route_path(context_request)  # type: ignore
-        root_url = route_utils.get_root_url(  # type: ignore
+        root_url = route_utils.get_root_url(
             request=context_request,  # type: ignore
-            route_path=route_path,  # type: ignore
-            root_path=self.root_path,  # type: ignore
+            route_path=route_path,
+            root_path=self.root_path,
         )
         content = self.postprocess_output_data(output_data, root_url)
         if getattr(block_fn.fn, "_mcp_structured_output", False):
             structured_content = {"result": content}
         else:
             structured_content = None
-        return self.types.CallToolResult(  # type: ignore
-            content=content,  # type: ignore
-            structured_content=structured_content,  # type: ignore
+        return self.types.CallToolResult(
+            content=content,
+            structured_content=structured_content,
             meta=getattr(block_fn.fn, "_mcp_meta", None),
         )
 
@@ -1233,7 +1233,7 @@ class GradioMCPServer:
             root_path: The root path of the Gradio Blocks app.
         """
         messages_path = "/messages/"
-        sse = self.SseServerTransport(messages_path)  # type: ignore
+        sse = self.SseServerTransport(messages_path)
         self.root_path = root_path
         self._app = app
 
@@ -1355,7 +1355,7 @@ class GradioMCPServer:
         else:
             description = block_fn.api_description
             if len(filedata_positions) > 0:
-                description += self._file_data_tool_description  # type: ignore
+                description += self._file_data_tool_description
         assert isinstance(description, str)  # noqa: S101
         return description, parameters
 
@@ -1447,9 +1447,6 @@ class GradioMCPServer:
         Returns:
             A JSONResponse containing a dictionary mapping tool names to their input schemas.
         """
-        if not self.api_info:
-            return JSONResponse({})
-
         query_params = dict(getattr(request, "query_params", {}))
         selected_tools = None
         if "tools" in query_params:
@@ -1708,10 +1705,10 @@ class GradioMCPServer:
                 encoded_path = client_utils.encode_file_path(svg_path)
                 svg_url = f"{root_url}/gradio_api/file={encoded_path}"
                 return_value = [
-                    self.types.ImageContent(  # type: ignore
+                    self.types.ImageContent(
                         type="image", data=base64_data, mime_type=mimetype
                     ),
-                    self.types.TextContent(  # type: ignore
+                    self.types.TextContent(
                         type="text",
                         text=f"SVG Image URL: {svg_url}",
                     ),
@@ -1722,22 +1719,22 @@ class GradioMCPServer:
                     base64_data = self.get_base64_data(image, image_format)
                     mimetype = f"image/{image_format.lower()}"
                     return_value = [
-                        self.types.ImageContent(  # type: ignore
+                        self.types.ImageContent(
                             type="image", data=base64_data, mime_type=mimetype
                         ),
-                        self.types.TextContent(  # type: ignore
+                        self.types.TextContent(
                             type="text",
                             text=f"Image URL: {output['url'] or output['path']}",
                         ),
                     ]
                 else:
                     return_value = [
-                        self.types.TextContent(  # type: ignore
+                        self.types.TextContent(
                             type="text", text=str(output["url"] or output["path"])
                         )
                     ]
             else:
-                return_value = [self.types.TextContent(type="text", text=str(output))]  # type: ignore
+                return_value = [self.types.TextContent(type="text", text=str(output))]
             return_values.extend(return_value)
         return return_values
 
