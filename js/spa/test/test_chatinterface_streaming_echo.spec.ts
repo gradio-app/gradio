@@ -81,7 +81,11 @@ for (const test_case of cases) {
 		const submit_button = page.locator(".submit-button");
 		await textbox.fill("hi");
 
-		await page.getByRole("button", { name: "Use via API logo" }).click();
+		const launcher = page.locator("gradio-launcher");
+		await launcher.getByRole("button", { name: "Gradio", exact: true }).click();
+		await launcher
+			.getByRole("button", { name: /^Use via API(?: or MCP)?$/, exact: true })
+			.click();
 		await page.locator("#start-api-recorder").click();
 		await submit_button.click();
 		await expect(textbox).toHaveValue("");

@@ -581,6 +581,7 @@
 <div class="wrap" style:min-height={app_mode ? "100%" : "auto"}>
 	<main
 		class="contain"
+		class:launcher
 		style:flex-grow={app_mode ? "1" : "auto"}
 		bind:this={root_container}
 	>
@@ -784,6 +785,10 @@
 	main.contain {
 		display: flex;
 		flex-direction: column;
+	}
+
+	main.contain.launcher {
+		padding-bottom: 50px;
 	}
 
 	footer {
