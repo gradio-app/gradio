@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import asynccontextmanager, closing, contextmanager
+from contextlib import ExitStack, asynccontextmanager, closing, contextmanager
 from pathlib import Path, PurePosixPath
 from threading import Event, Thread
 from types import SimpleNamespace
@@ -475,7 +475,7 @@ class TestRoutes:
         class CustomBlocks(Blocks):
             # This intentionally models an override written against the public
             # signature from before the page argument was added.
-            def get_api_info(  # ty: ignore[invalid-method-override]
+            def get_api_info(  # ty: ignore[incompatible-method-override]
                 self, all_endpoints=False
             ):
                 info = super().get_api_info(all_endpoints=all_endpoints)
@@ -1387,7 +1387,7 @@ class TestRoutes:
         assert response.status_code == 403  # not a 404
 
     def test_proxy_route_is_restricted_to_load_urls(self):
-        gr.context.Context.hf_token = "abcdef"  # type: ignore
+        gr.context.Context.hf_token = "abcdef"
         app = routes.App()
         interface = gr.Interface(lambda x: x, "text", "text")
         app.configure_app(interface)
@@ -1438,7 +1438,7 @@ class TestRoutes:
         assert not url.query and not url.fragment
 
     def test_proxy_does_not_leak_hf_token_externally(self):
-        gr.context.Context.token = "abcdef"  # type: ignore
+        gr.context.Context.token = "abcdef"
         app = routes.App()
         interface = gr.Interface(lambda x: x, "text", "text")
         interface.proxy_urls = {
@@ -1525,11 +1525,11 @@ class TestRoutes:
 
         app = FastAPI()
         if add_middleware_first:
-            app.add_middleware(CORSMiddleware, allow_origins=["https://example.com"])  # type: ignore
+            app.add_middleware(CORSMiddleware, allow_origins=["https://example.com"])
             app = gr.mount_gradio_app(app, demo, path="/")
         else:
             app = gr.mount_gradio_app(app, demo, path="/")
-            app.add_middleware(CORSMiddleware, allow_origins=["https://example.com"])  # type: ignore
+            app.add_middleware(CORSMiddleware, allow_origins=["https://example.com"])
 
         client = TestClient(app)
         disallowed = client.get(
@@ -2191,6 +2191,45 @@ def test_a_reloaded_page_keeps_its_session_but_a_closed_one_does_not():
         demo.close()
 
 
+def test_a_page_whose_heartbeat_drops_twice_keeps_its_session(monkeypatch):
+    # The grace period is min(5 s, resume TTL), read when the server starts.
+    monkeypatch.setenv("GRADIO_QUEUE_SESSION_RESUME_TTL", "4")
+    unloads = []
+
+    with gr.Blocks() as demo:
+        demo.unload(lambda: unloads.append(True))
+
+    _, local_url, _ = demo.launch(prevent_thread_lock=True)
+    url = f"{local_url.rstrip('/')}{API_PREFIX}/heartbeat/flaky"
+
+    @contextmanager
+    def heartbeat():
+        with httpx2.stream("GET", url, timeout=10) as response:
+            lines = response.iter_lines()
+            next(lines)
+            yield
+
+    try:
+        demo.server_app.state_holder["flaky"]
+        # The server may see the old connection go only after the page has
+        # reconnected (e.g. after a network switch).
+        old, new = ExitStack(), ExitStack()
+        old.enter_context(heartbeat())
+        new.enter_context(heartbeat())
+        old.close()
+        # Gone again from 2 s to 5 s: the first drop's grace period ends (4 s)
+        # inside this gap, the second drop's (6 s) after the page came back.
+        time.sleep(2)
+        new.close()
+        time.sleep(3)
+        with heartbeat():
+            time.sleep(2.5)
+            assert unloads == []
+            assert not demo.server_app.state_holder.session_data["flaky"].is_closed
+    finally:
+        demo.close()
+
+
 class TestDevMode:
     def test_mount_gradio_app_set_dev_mode_false(self):
         app = FastAPI()
@@ -2206,7 +2245,7 @@ class TestDevMode:
         gradio_fast_api = next(
             route for route in app.routes if isinstance(route, starlette.routing.Mount)
         )
-        assert not gradio_fast_api.app.blocks.dev_mode  # type: ignore
+        assert not gradio_fast_api.app.blocks.dev_mode
 
 
 class TestPassingRequest:
@@ -3693,8 +3732,8 @@ def test_server_fn_passes_request():
     iface = gr.Interface(lambda x: f"Hello {x}", inputs=tb, outputs="code")
     component_id = None
     for component in iface.config["components"]:
-        if component["type"] == "textbox":  # type: ignore
-            component_id = component["id"]  # type: ignore
+        if component["type"] == "textbox":
+            component_id = component["id"]
             break
 
     assert component_id
@@ -3728,9 +3767,7 @@ def test_server_fn_forwards_x_ip_token_via_local_context():
     tb.get_ip_token = server(get_ip_token)  # type: ignore
     iface = gr.Interface(lambda x: x, inputs=tb, outputs="text")
     component_id = next(
-        c["id"]
-        for c in iface.config["components"]
-        if c["type"] == "textbox"  # type: ignore
+        c["id"] for c in iface.config["components"] if c["type"] == "textbox"
     )
     _, local_url, _ = iface.launch(prevent_thread_lock=True)
     response = requests.post(
@@ -3823,7 +3860,7 @@ class TestOAuthSecurity:
         app = FastAPI()
         oauth._add_oauth_routes(app)
         app.add_middleware(
-            SessionMiddleware,  # type: ignore
+            SessionMiddleware,
             secret_key="secret",
             https_only=True,
         )
@@ -3893,7 +3930,7 @@ class TestOAuthSecurity:
 
         oauth._add_oauth_routes(app)
         app.add_middleware(
-            SessionMiddleware,  # type: ignore
+            SessionMiddleware,
             secret_key="secret",
             https_only=True,
         )
@@ -3946,7 +3983,7 @@ class TestOAuthSecurity:
 
         oauth._add_oauth_routes(app)
         app.add_middleware(
-            SessionMiddleware,  # type: ignore
+            SessionMiddleware,
             secret_key="secret",
             https_only=True,
         )

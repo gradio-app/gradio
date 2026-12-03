@@ -4,7 +4,7 @@ import random
 import os
 
 import numpy as np
-import spaces  # type: ignore
+import spaces
 import gradio as gr
 import torch
 
@@ -12,7 +12,7 @@ from parler_tts import ParlerTTSForConditionalGeneration  # type: ignore
 from pydub import AudioSegment
 from transformers import AutoTokenizer, AutoFeatureExtractor, set_seed
 from huggingface_hub import InferenceClient
-from streamer import ParlerTTSStreamer  # type: ignore
+from streamer import ParlerTTSStreamer
 import time
 
 
@@ -74,7 +74,7 @@ frame_rate = model.audio_encoder.config.frame_rate
 
 def generate_response(audio):
     gr.Info("Transcribing Audio", duration=5)
-    question = client.automatic_speech_recognition(audio).text  # type: ignore
+    question = client.automatic_speech_recognition(audio).text
     messages = [
         {
             "role": "system",
@@ -93,7 +93,7 @@ def generate_response(audio):
         },
     ]
 
-    response = client.chat_completion( # type: ignore
+    response = client.chat_completion(
         messages,
         max_tokens=64,
         seed=random.randint(1, 5000),
@@ -109,10 +109,10 @@ def read_response(answer):
     play_steps = int(frame_rate * play_steps_in_s)
 
     description = "Jenny speaks at an average pace with a calm delivery in a very confined sounding environment with clear audio quality."
-    description_tokens = tokenizer(description, return_tensors="pt").to(device)
+    description_tokens = tokenizer(description, return_tensors="pt").to(device)  # ty: ignore[not-callable]
 
     streamer = ParlerTTSStreamer(model, device=device, play_steps=play_steps)
-    prompt = tokenizer(answer, return_tensors="pt").to(device)
+    prompt = tokenizer(answer, return_tensors="pt").to(device)  # ty: ignore[not-callable]
 
     generation_kwargs = dict( # noqa: C408
         input_ids=description_tokens.input_ids,

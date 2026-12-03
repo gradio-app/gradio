@@ -10,13 +10,8 @@ import type {
 	SubmitIterable
 } from "../types";
 
-import {
-	skip_queue,
-	post_message,
-	handle_payload,
-	sign_file_urls
-} from "../helpers/data";
-import { get_zerogpu_origin } from "../helpers/zerogpu";
+import { skip_queue, handle_payload, sign_file_urls } from "../helpers/data";
+import { get_zerogpu_headers } from "../helpers/zerogpu";
 import {
 	handle_message,
 	map_data_to_params,
@@ -24,8 +19,11 @@ import {
 } from "../helpers/api_info";
 import {
 	BROKEN_CONNECTION_MSG,
+	FRAME_POST_MAX_TIMEOUT_MS,
+	FRAME_POST_TIMEOUT_MS,
 	NO_API_INFO_MSG,
 	QUEUE_FULL_MSG,
+	RATE_LIMITED_MSG,
 	SSE_URL,
 	SSE_DATA_URL,
 	RESET_URL,
@@ -37,6 +35,7 @@ import { apply_diff_stream, close_stream, streams_per_event } from "./stream";
 import { report_launcher_join, report_launcher_message } from "./launcher";
 import { is_streaming_webcam } from "./browser_storage";
 import { clear_resumable_event, track_resumable_event } from "./session";
+import { submit_over_webrtc } from "./webrtc";
 import type { StatePayload } from "./session_store";
 import { Client } from "../client";
 import {
@@ -46,6 +45,9 @@ import {
 	update_run_history,
 	update_run_inputs
 } from "./run_history";
+
+// Late messages come within moments, so the oldest acknowledged events can be forgotten
+const MAX_ACKNOWLEDGED_EVENTS = 1000;
 
 export function submit(
 	this: Client,
@@ -92,6 +94,44 @@ export function submit(
 			api_map,
 			config
 		);
+
+		// A WebRTC stream sends its media over its own connection. Resuming one
+		// reattaches to its event like any other (the page then ends it)
+		const webrtc =
+			dependency.transport?.type === "webrtc" && !resume_event_id
+				? dependency.transport
+				: null;
+		// Named arguments (a gr.Server endpoint) in the endpoint's order
+		const transport_data =
+			webrtc && !Array.isArray(data)
+				? map_data_to_params(data, endpoint_info)
+				: data;
+		if (
+			webrtc &&
+			Array.isArray(transport_data) &&
+			typeof MediaStream !== "undefined" &&
+			// The job submit_over_webrtc() itself submits carries the stream id
+			!(
+				event_data &&
+				typeof event_data === "object" &&
+				"webrtc_id" in event_data
+			) &&
+			(webrtc.mode === "receive" ||
+				(event_data as any)?.media instanceof MediaStream ||
+				transport_data.some((value) => value instanceof MediaStream))
+		) {
+			return submit_over_webrtc.call(
+				this,
+				endpoint,
+				transport_data,
+				webrtc,
+				event_data,
+				trigger_id,
+				all_events,
+				endpoint_info?.parameters.map((param) => param.parameter_name) ?? [],
+				additional_headers
+			);
+		}
 
 		// The gr.State values the server keeps in this client, for this event
 		const state_ids = new Set([...dependency.inputs, ...dependency.outputs]);
@@ -149,7 +189,9 @@ export function submit(
 			return {
 				type: component.type,
 				component_class_id: component.component_class_id,
-				props: component.props
+				props: passwords.has(id)
+					? { ...component.props, value: null }
+					: component.props
 			};
 		};
 		// The run history covers the same endpoints the API page documents, which
@@ -167,10 +209,44 @@ export function submit(
 				.filter(([, event]) => event === "stream")
 				.map(([id]) => id)
 		);
+		// A password is never saved in the run history either.
+		const passwords = new Set(
+			config.components
+				.filter((c) => c.type === "textbox" && c.props.type === "password")
+				.map((c) => c.id)
+		);
+		const blank_inputs = new Set([...streamed_inputs, ...passwords]);
 		const history_inputs = (values: unknown[]): unknown[] =>
 			values.map((value, index) =>
-				streamed_inputs.has(dependency.inputs[index]) ? null : value
+				blank_inputs.has(dependency.inputs[index]) ? null : value
 			);
+		// Matches `handle_payload`, which drops `gr.State` outputs unless
+		// `with_null_state` is set.
+		const output_ids = options.with_null_state
+			? dependency.outputs
+			: dependency.outputs.filter(
+					(id) => config.components.find((c) => c.id === id)?.type !== "state"
+				);
+		const history_event = (event: GradioEvent): GradioEvent =>
+			event.type === "data" && Array.isArray(event.data)
+				? {
+						...event,
+						data: event.data.map((value, index) => {
+							const id = output_ids[index];
+							const component = config.components.find((c) => c.id === id);
+							if (
+								component?.type === "textbox" &&
+								(value as any)?.__type__ === "update" &&
+								"type" in (value as object)
+							) {
+								component.props.type = (value as any).type;
+								if (component.props.type === "password") passwords.add(id);
+								else passwords.delete(id);
+							}
+							return passwords.has(id) ? null : value;
+						})
+					}
+				: event;
 		// Either side may opt out: the app for everyone who uses it, and this
 		// caller for itself.
 		const history_enabled =
@@ -254,7 +330,7 @@ export function submit(
 
 		// event subscription methods
 		function fire_event(event: GradioEvent): void {
-			update_run_history(history_scope, history_run_id, event);
+			update_run_history(history_scope, history_run_id, history_event(event));
 			if (event.type === "data" || event.type === "render") {
 				sign_file_urls(event.data, root, api_prefix, that.jwt);
 			}
@@ -322,6 +398,18 @@ export function submit(
 		async function acknowledge(): Promise<void> {
 			if (!event_id_final) return;
 			if (!options.resume_sessions) return;
+			// The server drops the rest of an acknowledged event, so stop waiting:
+			// an event left open makes every close of the message stream reopen it.
+			unclosed_events.delete(event_id_final);
+			delete event_callbacks[event_id_final];
+			delete pending_diff_streams[event_id_final];
+			close();
+			const acknowledged = that.acknowledged_events;
+			acknowledged.add(event_id_final);
+			delete pending_stream_messages[event_id_final];
+			if (acknowledged.size > MAX_ACKNOWLEDGED_EVENTS) {
+				acknowledged.delete(acknowledged.values().next().value as string);
+			}
 			const response = await that
 				.fetch(`${config!.root}${api_prefix}/${RESET_URL}`, {
 					headers: { "Content-Type": "application/json" },
@@ -562,27 +650,25 @@ export function submit(
 		}
 
 		async function get_join_headers(): Promise<Record<string, string>> {
-			let hostname = "";
-			if (typeof window !== "undefined" && typeof document !== "undefined") {
-				hostname = window?.location?.hostname;
-			}
-
-			const origin = get_zerogpu_origin(hostname);
-
-			const is_zerogpu_iframe =
-				typeof window !== "undefined" &&
-				typeof document !== "undefined" &&
-				window.parent != window &&
-				!!origin &&
-				window.supports_zerogpu_headers;
-			const headers = is_zerogpu_iframe
-				? await post_message<Map<string, string>>("zerogpu-headers", origin)
-				: null;
+			const headers = await get_zerogpu_headers();
 			return { ...addt_headers, ...(headers || {}) } as Record<string, string>;
 		}
 
 		function report_join_error(response: any, status: number): boolean {
-			if (status === 503) {
+			if (status === 429) {
+				fire_event({
+					type: "status",
+					stage: "error",
+					message: RATE_LIMITED_MSG,
+					// Otherwise a streaming input would join again on its next chunk
+					stream_ended: true,
+					queue: true,
+					endpoint: _endpoint,
+					fn_index,
+					time: new Date(),
+					visible: true
+				});
+			} else if (status === 503) {
 				fire_event({
 					type: "status",
 					stage: "error",
@@ -1170,18 +1256,90 @@ export function submit(
 			return new Promise((resolve) => resolvers.push(resolve));
 		}
 
-		// The event id is only known once queue/join has responded.
-		const post_to_event = (suffix: string, body: unknown): void => {
+		let rate_limited = false;
+		// The event id is only known once queue/join has responded. Resolves to
+		// how long the POST took in ms, or null when, with timeout_ms, it was
+		// still going after that long and was aborted.
+		const post_to_event = (
+			suffix: string,
+			body: unknown,
+			keepalive = false,
+			timeout_ms?: number
+		): Promise<number | null> =>
 			job.then(
-				() => {
-					if (!event_id_final) return;
-					this.post_data(
+				async () => {
+					if (!event_id_final || (!suffix && rate_limited)) return 0;
+					const started = Date.now();
+					const controller = timeout_ms ? new AbortController() : null;
+					const timer = controller
+						? setTimeout(() => controller.abort(), timeout_ms)
+						: null;
+					const [, status] = await this.post_data(
 						`${config.root}${api_prefix}/stream/${event_id_final}${suffix}`,
-						body
+						body,
+						undefined,
+						keepalive,
+						controller?.signal
 					);
+					if (timer !== null) clearTimeout(timer);
+					if (controller?.signal.aborted) return null;
+					const took = Date.now() - started;
+					// A rate limiter in front of the app (e.g. on Spaces) drops chunks
+					// before the server sees them, so the stream would only go quiet
+					if (suffix || status !== 429 || rate_limited) return took;
+					rate_limited = true;
+					fire_event({
+						type: "status",
+						stage: "error",
+						message: RATE_LIMITED_MSG,
+						stream_ended: true,
+						queue: !skip_queue(fn_index, config),
+						endpoint: _endpoint,
+						fn_index,
+						time: new Date(),
+						visible: true
+					});
+					close();
+					return took;
 				},
-				() => {}
+				() => 0
 			);
+
+		// The server reads only a stream's newest chunk, so for camera frames,
+		// one at a time is sent and of those taken meanwhile only the latest
+		// waits. Otherwise an upload slower than the camera queues them up and
+		// the output falls further and further behind. Other chunks (audio) all go.
+		const latest_frame_only =
+			streamed_inputs.size > 0 &&
+			[...streamed_inputs].every((id) =>
+				is_streaming_webcam(config.components.find((c) => c.id === id))
+			);
+		let frame_in_flight = false;
+		let waiting_frame: unknown = null;
+		// A frame whose POST hangs (a stalled connection) is given up on, so
+		// that it does not hold back the ones after it. Each frame given up on
+		// doubles the wait for the next, so that a link too slow for the first
+		// wait still gets frames through; one that arrives sets it to twice
+		// what it took, so that such a link keeps the longer wait.
+		let frame_timeout = FRAME_POST_TIMEOUT_MS;
+		const send_frame = (body: unknown): void => {
+			if (frame_in_flight) {
+				waiting_frame = body;
+				return;
+			}
+			frame_in_flight = true;
+			post_to_event("", body, false, frame_timeout).then((took) => {
+				frame_timeout = Math.min(
+					took === null
+						? frame_timeout * 2
+						: Math.max(2 * took, FRAME_POST_TIMEOUT_MS),
+					FRAME_POST_MAX_TIMEOUT_MS
+				);
+				frame_in_flight = false;
+				const next = waiting_frame;
+				waiting_frame = null;
+				if (next !== null) send_frame(next);
+			});
 		};
 
 		const iterator: SubmitIterable<GradioEvent> = {
@@ -1197,7 +1355,9 @@ export function submit(
 			},
 			cancel,
 			send_chunk: (payload: Record<string, unknown>) => {
-				post_to_event("", { ...payload, session_hash: this.session_hash });
+				const body = { ...payload, session_hash: this.session_hash };
+				if (latest_frame_only) send_frame(body);
+				else post_to_event("", body);
 				// The saved output is the last one, so keep the other inputs in step,
 				// after the job has written the first ones.
 				job.then(
@@ -1224,9 +1384,15 @@ export function submit(
 					() => {}
 				);
 			},
-			close_stream: () => {
-				close();
-				post_to_event("/close", {});
+			close_stream: (options?: {
+				read_to_end?: boolean;
+				keepalive?: boolean;
+			}) => {
+				// With read_to_end, messages keep coming until the event is over;
+				// keepalive lets the request outlive a page being unloaded
+				if (!options?.read_to_end) close();
+				waiting_frame = null;
+				post_to_event("/close", {}, options?.keepalive);
 			},
 			event_id: () => event_id_final,
 			wait_for_id: async () => {

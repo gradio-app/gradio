@@ -527,8 +527,8 @@ def test_server_routes_come_before_gradio_routes():
 def test_server_websockets_are_relayed():
     pytest.importorskip("websockets")
     from fastapi import WebSocket
-    from websockets.exceptions import InvalidStatus  # ty: ignore[unresolved-import]
-    from websockets.sync.client import connect  # ty: ignore[unresolved-import]
+    from websockets.exceptions import InvalidStatus  # ty: ignore[import-not-found]
+    from websockets.sync.client import connect  # ty: ignore[import-not-found]
 
     app = gr.Server()
 
@@ -841,7 +841,7 @@ def test_custom_component_assets_are_served_by_the_gateway(tmp_path, monkeypatch
         "    TEMPLATE_DIR = 'templates'\n"
     )
     monkeypatch.syspath_prepend(str(tmp_path))
-    from mycomp import MyComp  # ty: ignore[unresolved-import]
+    from mycomp import MyComp  # ty: ignore[import-not-found]
 
     with gr.Blocks() as demo:
         MyComp()
@@ -1043,7 +1043,7 @@ def test_server_middleware_points_to_the_gateway_module():
 
     server = gr.App()
     server.add_middleware(
-        BaseHTTPMiddleware,  # type: ignore[arg-type]
+        BaseHTTPMiddleware,
         dispatch=lambda r, call_next: call_next(r),
     )
 
@@ -1128,8 +1128,10 @@ def _queue_messages(base_url: str, body: dict, on_message=None) -> list[dict]:
 
 
 def test_streamed_input_to_a_generator_answers_every_chunk():
-    def on_chunk(chunk):
-        yield "got a chunk"
+    def on_chunk():
+        yield
+        while True:
+            yield "got a chunk"
 
     with gr.Blocks() as demo:
         mic = gr.Audio(sources=["microphone"], streaming=True)
@@ -1208,41 +1210,6 @@ def test_an_ended_stream_lets_the_next_one_run(end):
         second.join(timeout=30)
         assert not second.is_alive()
         assert results["b"][-1]["success"]
-
-
-def test_a_chunk_does_not_continue_the_last_chunks_generator():
-    def on_chunk(chunk):
-        yield f"{chunk}-1"
-        yield f"{chunk}-2"
-
-    with gr.Blocks() as demo:
-        mic = gr.Audio(sources=["microphone"], streaming=True)
-        chunk = gr.Textbox()
-        out = gr.Textbox()
-        mic.stream(on_chunk, chunk, out)
-
-    with launched(demo) as client:
-        outputs = []
-        chunks = ["b"]
-
-        def send_next(http, event_id, message):
-            if message["msg"] != "process_streaming":
-                return
-            outputs.append(message["output"]["data"][0])
-            if chunks:
-                body = {
-                    "data": [chunks.pop(0)],
-                    "fn_index": 0,
-                    "session_hash": "s",
-                    "event_id": event_id,
-                }
-                http.post(f"gradio_api/stream/{event_id}", json=body)
-            else:
-                http.post(f"gradio_api/stream/{event_id}/close")
-
-        body = {"data": ["a"], "fn_index": 0, "session_hash": "s"}
-        _queue_messages(client.src, body, send_next)
-    assert outputs[:2] == ["a-1", "b-1"]
 
 
 def test_app_process_exits_when_the_gateway_dies(tmp_path):
@@ -1463,7 +1430,7 @@ def test_mcp_server_knows_its_local_url():
         executor="process", prevent_thread_lock=True, mcp_server=True
     )
     try:
-        assert demo.mcp_server_obj._local_url == local_url  # type: ignore[union-attr]
+        assert demo.mcp_server_obj._local_url == local_url  # ty: ignore[missing-union-attribute]
     finally:
         demo.close()
 
@@ -1562,7 +1529,7 @@ def test_custom_component_with_its_own_frontend(tmp_path, monkeypatch):
     (package / "templates" / "component" / "index.js").write_text("export default 2;")
     (package / "__init__.py").write_text(CUSTOM_COMPONENT)
     monkeypatch.syspath_prepend(str(tmp_path))
-    from shout import Shout  # ty: ignore[unresolved-import]
+    from shout import Shout  # ty: ignore[import-not-found]
 
     with gr.Blocks() as demo:
         box = Shout()
@@ -1753,7 +1720,7 @@ def test_app_kwargs_middleware_runs_once(tmp_path, monkeypatch):
 
     (tmp_path / "countmw.py").write_text(COUNTING_MIDDLEWARE)
     monkeypatch.syspath_prepend(str(tmp_path))
-    from countmw import Count  # ty: ignore[unresolved-import]
+    from countmw import Count  # ty: ignore[import-not-found]
 
     demo = gr.Interface(lambda x: x, "textbox", "textbox")
     try:

@@ -31,7 +31,7 @@ from gradio_components.markdown import Markdown
 from gradio_components.pipelines import load_from_pipeline
 
 if TYPE_CHECKING:  # Only import for type checking (is False at runtime).
-    from diffusers import DiffusionPipeline  # type: ignore
+    from diffusers import DiffusionPipeline
     from transformers.pipelines.base import Pipeline
 
 
@@ -202,8 +202,7 @@ class Interface(Blocks):
             if not isinstance(additional_inputs, Sequence):
                 additional_inputs = [additional_inputs]
             self.additional_input_components = [
-                get_component_instance(i, unrender=True)  # type: ignore
-                for i in additional_inputs  # type: ignore
+                get_component_instance(i, unrender=True) for i in additional_inputs
             ]
 
         if not isinstance(inputs, (Sequence, Component)):
@@ -231,8 +230,7 @@ class Interface(Blocks):
             self.main_input_components + self.additional_input_components
         )
         self.output_components = [
-            get_component_instance(o, unrender=True)
-            for o in outputs  # type: ignore
+            get_component_instance(o, unrender=True) for o in outputs
         ]
 
         state_input_indexes = [
@@ -463,13 +461,13 @@ class Interface(Blocks):
 
         if self.flagging_mode != "never":
             if self.interface_type == InterfaceTypes.UNIFIED:
-                self.flagging_callback.setup(self.input_components, self.flagging_dir)  # type: ignore
+                self.flagging_callback.setup(self.input_components, self.flagging_dir)
             elif self.interface_type == InterfaceTypes.INPUT_ONLY:
                 pass
             else:
                 self.flagging_callback.setup(
                     self.input_components + self.output_components,
-                    self.flagging_dir,  # type: ignore
+                    self.flagging_dir,
                 )
 
         # Render the Gradio UI
@@ -484,7 +482,7 @@ class Interface(Blocks):
                 None,
                 None,
                 None,
-            )  # type: ignore
+            )
             input_component_column = None
 
             with Row():
@@ -499,7 +497,7 @@ class Interface(Blocks):
                         _stop_btn,
                         flag_btns,
                         input_component_column,
-                    ) = self.render_input_column()  # type: ignore
+                    ) = self.render_input_column()
                 if self.interface_type in [
                     InterfaceTypes.STANDARD,
                     InterfaceTypes.OUTPUT_ONLY,
@@ -589,7 +587,7 @@ class Interface(Blocks):
                         if inspect.isgeneratorfunction(
                             self.fn
                         ) or inspect.isasyncgenfunction(self.fn):
-                            _stop_btn = Button(**self.stop_btn_parms)  # type: ignore  # type: ignore
+                            _stop_btn = Button(**self.stop_btn_parms)  # type: ignore
                 elif self.interface_type == InterfaceTypes.UNIFIED:
                     _clear_btn = ClearButton(**self.clear_btn_params)  # type: ignore
                     _submit_btn = Button(**self.submit_btn_parms)  # type: ignore
@@ -696,10 +694,17 @@ class Interface(Blocks):
                     validator=self.validator,
                 )
             else:
+                from gradio_components.video import Video
+
                 events: list[Callable] = []
                 streaming_event = False
                 for component in self.input_components:  # type: ignore
-                    if component.has_event("stream") and component.streaming:  # type: ignore
+                    # gr.Video streams only over WebRTC, which Interface does not set up
+                    if (
+                        component.has_event("stream")
+                        and component.streaming  # type: ignore
+                        and not isinstance(component, Video)
+                    ):
                         events.append(component.stream)  # type: ignore
                         streaming_event = True
                     elif component.has_event("change"):
@@ -776,7 +781,7 @@ class Interface(Blocks):
                 final_event = predict_event.then(
                     cleanup,
                     inputs=None,
-                    outputs=extra_output,  # type: ignore
+                    outputs=extra_output,
                     queue=False,
                     api_visibility="undocumented",
                 )
@@ -818,7 +823,7 @@ class Interface(Blocks):
         _clear_btn.click(
             None,
             [],
-            ([input_component_column] if input_component_column else []),  # type: ignore
+            ([input_component_column] if input_component_column else []),
             js=f"""() => {
                 json.dumps(
                     [{"variant": None, "visible": True, "__type__": "update"}]
@@ -866,7 +871,7 @@ class Interface(Blocks):
             return
 
         if self.interface_type == InterfaceTypes.UNIFIED:
-            flag_components = self.input_components  # type: ignore
+            flag_components = self.input_components
         else:
             flag_components = self.input_components + self.output_components  # type: ignore
 
@@ -911,12 +916,12 @@ class Interface(Blocks):
             non_state_inputs = [
                 c
                 for c in self.input_components  # type: ignore
-                if not isinstance(c, State)  # type: ignore
+                if not isinstance(c, State)
             ]
             non_state_outputs = [
                 c
                 for c in self.output_components  # type: ignore
-                if not isinstance(c, State)  # type: ignore
+                if not isinstance(c, State)
             ]
             self.examples_handler = Examples(
                 examples=self.examples,
@@ -926,7 +931,7 @@ class Interface(Blocks):
                 cache_examples=self.cache_examples,
                 cache_mode=self.cache_mode,
                 examples_per_page=self.examples_per_page,
-                _api_mode=self.api_mode or False,  # type: ignore
+                _api_mode=self.api_mode or False,
                 batch=self.batch,
                 example_labels=self.example_labels,
                 visible_columns=(

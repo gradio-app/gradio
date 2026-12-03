@@ -287,7 +287,7 @@ class Block:
             if hasattr(self, parameter.name):
                 value = getattr(self, parameter.name)
                 if dataclasses.is_dataclass(value):
-                    value = dataclasses.asdict(value)  # type: ignore
+                    value = dataclasses.asdict(value)
                 elif isinstance(value, Block):
                     block_instance = value
                     value = block_instance.get_config()
@@ -939,6 +939,7 @@ class BlocksConfig:
         is_cancel_function: bool = False,
         connection: Literal["stream", "sse"] = "sse",
         time_limit: float | None = None,
+        on_time_limit: Literal["rejoin", "stop"] = "rejoin",
         stream_every: float = 0.5,
         event_specific_args: list[str] | None = None,
         key: str | int | tuple[int | str, ...] | None = None,
@@ -979,6 +980,7 @@ class BlocksConfig:
             is_cancel_function: whether this event cancels another running event.
             connection: The connection format, either "sse" or "stream".
             time_limit: The time limit for the function to run. Parameter only used for the `.stream()` event.
+            on_time_limit: What happens when a stream reaches its `time_limit`. "rejoin" (default): if others are waiting, for its slot (`concurrency_limit`) or for a worker (`max_threads`) that streams keep busy, the page joins the queue again, keeping the microphone or camera on, so that they get their turn; if nobody waits, the stream goes on and its time limit counts again. "stop": the stream ends and the microphone or camera turns off, which keeps every stream within the limit (e.g. when streams cost money or GPU quota). Parameter only used for the `.stream()` event.
             stream_every: The latency (in seconds) at which stream chunks are sent to the backend. Defaults to 0.5 seconds. Parameter only used for the `.stream()` event.
             validator: a function that takes in the inputs and can optionally return a gr.validate() object for each input. The validator receives the same keyword arguments as the main function when `inputs_kwargs` is used, so its signature must accept those keyword names.
             eta: a number of seconds, or a regular (non-async) function of the raw input values returning one, used to estimate the function's run time for queue ETAs instead of the average of past runs. The function gets one positional argument per input (gr.State inputs as None), and is not called if a file input was not uploaded by a user.
@@ -1006,7 +1008,22 @@ class BlocksConfig:
         if show_progress_on and not isinstance(show_progress_on, Sequence):
             show_progress_on = [show_progress_on]
 
-        if fn is not None and not cancels:
+        # A stream's generator is sent the inputs' values instead (not the
+        # generator that runs a WebRTC stream)
+        sends_to_generator = (
+            connection == "stream"
+            and utils.is_generator_function(fn)
+            and not getattr(fn, "runs_a_stream", False)
+        )
+        if sends_to_generator:
+            utils.check_stream_generator(cast(Callable, fn))
+            if not queue:
+                # Each chunk would be a call of its own, with a new generator
+                raise ValueError(
+                    "A generator function given to .stream() keeps its state "
+                    "between chunks in the queue, so it cannot have queue=False."
+                )
+        elif fn is not None and not cancels:
             check_function_inputs_match(
                 fn, positional_inputs, inputs_as_dict, inputs_kwargs
             )
@@ -1111,8 +1128,8 @@ class BlocksConfig:
 
         block_fn = BlockFunction(
             fn,
-            inputs,  # type: ignore
-            outputs,  # type: ignore
+            inputs,
+            outputs,
             preprocess,
             postprocess,
             _id=fn_id,
@@ -1147,6 +1164,7 @@ class BlocksConfig:
             is_cancel_function=is_cancel_function,
             connection=connection,
             time_limit=time_limit,
+            on_time_limit=on_time_limit,
             stream_every=stream_every,
             event_specific_args=event_specific_args,
             component_prop_inputs=component_prop_inputs,
@@ -1156,6 +1174,7 @@ class BlocksConfig:
             eta=eta,
         )
 
+        block_fn.sends_to_generator = sends_to_generator
         self.fns[fn_id] = block_fn
         if not reuse_id:
             self.fn_id += 1
@@ -1219,7 +1238,7 @@ class BlocksConfig:
         for page_tuple in self.root_block.pages:
             page = page_tuple[0]
             if page not in config["page"]:
-                config["page"][page] = {  # type: ignore
+                config["page"][page] = {
                     "layout": {"id": self.root_block._id, "children": []},
                     "components": [],
                     "dependencies": [],
@@ -1247,7 +1266,7 @@ class BlocksConfig:
         for root_child in layout.get("children", []):
             if isinstance(root_child, dict) and root_child["id"] in self.blocks:
                 block = self.blocks[root_child["id"]]
-                config["page"][block.page]["layout"]["children"].append(root_child)  # type: ignore
+                config["page"][block.page]["layout"]["children"].append(root_child)
 
         blocks_items = list(
             self.blocks.items()
@@ -1256,15 +1275,15 @@ class BlocksConfig:
             block_config = self.config_for_block(_id, rendered_ids, block, renderable)
             if not block_config:
                 continue
-            config["components"].append(block_config)  # type: ignore
-            config["page"][block.page]["components"].append(block._id)  # type: ignore
+            config["components"].append(block_config)
+            config["page"][block.page]["components"].append(block._id)
 
         dependencies = []
         for fn in self.fns.values():
             if renderable is None or fn.rendered_in == renderable:
                 dependency_config = fn.get_config()
                 dependencies.append(dependency_config)
-                config["page"][fn.page]["dependencies"].append(dependency_config["id"])  # type: ignore
+                config["page"][fn.page]["dependencies"].append(dependency_config["id"])
 
         config["dependencies"] = dependencies
         return config
@@ -1457,7 +1476,7 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
         self.predict = None
         self.input_components = None
         self.output_components = None
-        self.__name__ = None  # type: ignore
+        self.__name__ = None
         self.api_mode = None
 
         self.progress_tracking = None
@@ -1640,6 +1659,9 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
                 ]
                 dependency.pop("status_tracker", None)
                 dependency.pop("zerogpu", None)
+                # A stream with transport= needs its handler, which a loaded
+                # config does not have
+                dependency.pop("transport", None)
                 dependency.pop("id", None)
                 dependency.pop("rendered_in", None)
                 dependency.pop("render_id", None)
@@ -1674,13 +1696,13 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
                     targets = [
                         EventListenerMethod(
                             t.__self__ if t.has_trigger else None,
-                            t.event_name,  # type: ignore
+                            t.event_name,
                         )
                         for t in Blocks.get_event_targets(
                             original_mapping, _targets, trigger
                         )
                     ]
-                dependency = root_block.default_config.set_event_trigger(  # type: ignore
+                dependency = root_block.default_config.set_event_trigger(
                     targets=targets, fn=fn, **dependency
                 )[0]
                 if first_dependency is None:
@@ -1726,7 +1748,7 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
         )
 
     def unload(self, fn: Callable[..., Any]) -> None:
-        """This listener is triggered when the user closes the tab, ending the user session. A refreshed tab keeps its session, so this only runs if the page does not reconnect within a few seconds.
+        """This listener is triggered when the user closes the tab, ending the user session. A refreshed tab keeps its session, so this only runs if the page does not reconnect within a few seconds. A page that loses its connection for longer than that and then comes back resumes its session, and this runs again when it closes, so `fn` should be safe to run more than once.
         It is useful for cleaning up resources when the app is closed.
         Parameters:
             fn: Callable function to run to clear resources. The function should not take any arguments and the output is not used.
@@ -1925,9 +1947,21 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
             blocks=self,
             event_id=event_id,
             in_event_listener=in_event_listener,
-            request=request,  # type: ignore
+            request=request,
             state=state,
         )
+
+        if block_fn.sends_to_generator:
+            return await self._send_to_stream_generator(
+                block_fn,
+                fn,
+                processed_input,
+                cast(utils.StreamGenerator | None, iterator),
+                request,
+                event_data,
+                oauth_token,
+                start,
+            )
 
         if iterator is None:  # If not a generator function that has already run
             if block_fn.inputs_as_dict:
@@ -1953,8 +1987,8 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
             processed_input, progress_index, _, _ = special_args(
                 fn_to_analyze,
                 processed_input,
-                request,  # type: ignore
-                event_data,  # type: ignore
+                request,
+                event_data,
                 component_props=component_props,
                 token=oauth_token,
             )
@@ -1972,7 +2006,7 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
             if inspect.iscoroutinefunction(fn):
                 prediction = await fn(*processed_input)
             else:
-                prediction = await anyio.to_thread.run_sync(  # type: ignore
+                prediction = await anyio.to_thread.run_sync(
                     fn, *processed_input, limiter=self.limiter
                 )
         else:
@@ -2002,6 +2036,75 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
             "duration": duration,
             "is_generating": is_generating,
             "iterator": iterator,
+        }
+
+    async def _send_to_stream_generator(
+        self,
+        block_fn: BlockFunction,
+        fn: Callable,
+        processed_input: list[Any],
+        generator: utils.StreamGenerator | None,
+        request: Request | None,
+        event_data: EventData | None,
+        oauth_token: oauth.OAuthToken | None,
+        start: float,
+    ) -> dict[str, Any]:
+        """
+        `call_function` for a .stream() generator: the event's first chunk
+        creates its generator, called with the special parameters only, and
+        each chunk sends it the inputs' values (the value itself for one
+        input, a tuple for several), getting its outputs back. The generator
+        goes back as the call's iterator, which the queue keeps for the next
+        chunk and closes when the event ends.
+        """
+        if generator is None:
+            specials, progress_index, *_ = special_args(
+                cast(Callable, block_fn.fn),
+                [],
+                request,
+                event_data,
+                token=oauth_token,
+            )
+            created = fn
+            if progress_index is not None:
+                # A gr.Progress of its own, as call_function gives an event
+                specials[progress_index], created = create_tracker(
+                    fn, specials[progress_index].track_tqdm
+                )
+            generator = utils.StreamGenerator(
+                lambda: created(*specials),
+                is_async=inspect.isasyncgenfunction(fn),
+                run_in_thread=lambda f, *a: anyio.to_thread.run_sync(
+                    f, *a, limiter=self.limiter
+                ),
+            )
+        if block_fn.inputs_as_dict:
+            value: Any = dict(zip(block_fn.inputs, processed_input, strict=False))
+        else:
+            value = (
+                processed_input[0]
+                if len(processed_input) == 1
+                else tuple(processed_input)
+            )
+        prediction = await generator.step(value)
+        ended = prediction is utils.StreamGenerator.ENDED
+        if ended:
+            # The completion carries what the last chunk showed, as a plain
+            # function's stream and a generator event do (for the page, API
+            # clients and run history); before any, the outputs stay as they are
+            n_outputs = len(block_fn.outputs)
+            if generator.last is not None:
+                prediction = generator.last
+            else:
+                prediction = skip() if n_outputs == 1 else (skip(),) * n_outputs
+        else:
+            generator.last = prediction
+        return {
+            "prediction": prediction,
+            "duration": time.time() - start,
+            # The outputs are whole values each chunk, as a function's are
+            "is_generating": False,
+            "iterator": None if ended else generator,
         }
 
     def serialize_data(self, fn_index: int, inputs: list[Any]) -> list[Any]:
@@ -2270,6 +2373,7 @@ Received inputs:
         predictions: list | dict,
         state: SessionState | None,
     ) -> list[Any]:
+        from gradio.components.api_component import Api
         from gradio.profiling import trace_phase
 
         state = state or SessionState(self)
@@ -2291,7 +2395,7 @@ Received inputs:
                 predictions,
             ]
 
-        self.validate_outputs(block_fn, predictions)  # type: ignore
+        self.validate_outputs(block_fn, predictions)
 
         if block_fn.is_validator_function:
             return list(predictions[: len(block_fn.outputs)])
@@ -2338,7 +2442,14 @@ Received inputs:
                         k: v for k, v in prediction_value.items() if k in keys
                     }
                     prediction_value["__type__"] = "update"
-                if utils.is_prop_update(prediction_value):
+                if (
+                    isinstance(block, Api)
+                    and isinstance(prediction_value, dict)
+                    and prediction_value == skip()
+                ):
+                    # gr.api() output has no props, so gr.skip() leaves it as is
+                    pass
+                elif utils.is_prop_update(prediction_value):
                     # The output block may be absent from the session config if
                     # the app was hot-reloaded mid-run and this component was
                     # added by the reload; fall back to the block's own args.
@@ -2518,12 +2629,16 @@ Received inputs:
             session_hash, {}
         ).get(run, {})
 
+        # A WebRTC stream's media goes over its peer connection; a value here
+        # comes from a client's call with a file, which gets a file back
+        media_output = (block_fn.transport or {}).get("media_output")
         for i, block in enumerate(block_fn.outputs):
             output_id = block._id
             if (
                 isinstance(block, components.StreamingOutput)
                 and block.streaming
                 and not utils.is_prop_update(data[i])
+                and i != media_output
             ):
                 # Nothing to finalize if this output never opened a stream:
                 # the session may have been dropped on disconnect, or every
@@ -2623,6 +2738,7 @@ Received inputs:
         explicit_call: bool = False,
         root_path: str | None = None,
         oauth_token: oauth.OAuthToken | None = None,
+        keeps_run: bool | None = None,
     ) -> dict[str, Any]:
         """
         Processes API calls from the frontend. First preprocesses the data,
@@ -2639,6 +2755,7 @@ Received inputs:
             in_event_listener: whether this API call is being made in response to an event listener
             explicit_call: whether this call is being made directly by calling the Blocks function, instead of through an event listener or API route
             root_path: if provided, the root path of the server. All file URLs will be prefixed with this path.
+            keeps_run: whether a later call continues this run (see `route_utils.RunStep`), so that the diffs of its streamed outputs are kept for it. If None, a call with an `event_id` keeps its run.
 
         Returns a dictionary with the following keys:
             - "data": the output data from the function
@@ -2696,7 +2813,7 @@ Received inputs:
                 for o in zip(*preds, strict=False)
             ]
             if root_path is not None:
-                data = processing_utils.add_root_url(data, root_path, None)  # type: ignore
+                data = processing_utils.add_root_url(data, root_path, None)
             data = list(zip(*data, strict=False))
             is_generating, iterator = None, None
         else:
@@ -2704,14 +2821,16 @@ Received inputs:
 
             old_iterator = iterator
             manual_cache_used = False
-            if old_iterator:
+            if old_iterator and not block_fn.sends_to_generator:
                 inputs = []
             else:
                 async with trace_phase("preprocess"):
                     inputs = await self.preprocess_data(
                         block_fn, inputs, state, explicit_call
                     )
-            was_generating = old_iterator is not None
+            was_generating = (
+                old_iterator is not None and not block_fn.sends_to_generator
+            )
             with TrackManualCacheUsage():
                 async with (
                     trace_phase("fn_call"),
@@ -2762,15 +2881,18 @@ Received inputs:
                             root_path=root_path,
                             final=not is_generating,
                         )
-                        # Diff state serves the later chunks of a run, which
-                        # can only be fetched under an event id. A call without
-                        # one gets full values, which is what its clients
-                        # expect.
+                        # Diff state serves the later calls of a run, which can
+                        # only be fetched under an event id. A call without one,
+                        # or one that is a run of its own (a stream's chunk),
+                        # gets full values, which is what its clients expect.
+                        keeps = event_id is not None and (
+                            keeps_run if keeps_run is not None else True
+                        )
                         data = self.handle_streaming_diffs(
                             block_fn,
                             data,
                             session_hash=session_hash,
-                            run=run if event_id is not None else None,
+                            run=run if keeps else None,
                             final=not is_generating,
                             simple_format=simple_format,
                         )
@@ -2835,7 +2957,7 @@ Received inputs:
             else CapacityLimiter(total_tokens=self.max_threads)
         )
 
-    def get_config(self):  # type: ignore[override]
+    def get_config(self):  # ty: ignore[incompatible-method-override]
         return {"type": "column"}
 
     def get_config_file(self) -> BlocksConfigDict:
@@ -2895,7 +3017,7 @@ Received inputs:
                 else None
             ),
         }
-        config.update(self.default_config.get_config())  # type: ignore
+        config.update(self.default_config.get_config())
         config["connect_heartbeat"] = utils.connect_heartbeat(
             config, self.blocks.values(), self.fns.values()
         )
@@ -3219,11 +3341,11 @@ Received inputs:
             self.auth = auth
 
         if self.auth and not callable(self.auth):
-            if any(not authenticable[0] for authenticable in self.auth):  # type: ignore
+            if any(not authenticable[0] for authenticable in self.auth):
                 warnings.warn(
                     "You have provided an empty username in `auth`. Please provide a valid username."
                 )
-            if any(not authenticable[1] for authenticable in self.auth):  # type: ignore
+            if any(not authenticable[1] for authenticable in self.auth):
                 warnings.warn(
                     "You have provided an empty password in `auth`. Please provide a valid password."
                 )
@@ -3353,7 +3475,7 @@ Received inputs:
             self._after_launch(
                 inline, inbrowser, debug, prevent_thread_lock, head_paths
             )
-            return TupleNoPrint((self.server_app, self.local_url, self.share_url))  # type: ignore
+            return TupleNoPrint((self.server_app, self.local_url, self.share_url))
 
         self.ssr_mode = self._resolve_ssr_mode(ssr_mode, disable_when_multi_page=False)
 
@@ -3739,7 +3861,7 @@ Received inputs:
             webbrowser.open(link)
 
         self._after_launch(inline, inbrowser, debug, prevent_thread_lock, head_paths)
-        return TupleNoPrint((self.server_app, self.local_url, self.share_url))  # type: ignore
+        return TupleNoPrint((self.server_app, self.local_url, self.share_url))
 
     def _after_launch(
         self,
@@ -3756,7 +3878,7 @@ Received inputs:
             inline = utils.ipython_check()
         if inline:
             try:
-                from IPython.display import HTML, Javascript, display  # type: ignore
+                from IPython.display import HTML, Javascript, display
 
                 if self.share and self.share_url:
                     while not networking.url_ok(self.share_url):
@@ -3885,9 +4007,9 @@ Received inputs:
             )
             analytics_integration = "WandB"
             if self.share_url is not None:
-                wandb.log(  # type: ignore
+                wandb.log(
                     {
-                        "Gradio panel": wandb.Html(  # type: ignore
+                        "Gradio panel": wandb.Html(
                             '<iframe src="'
                             + self.share_url
                             + '" width="'
@@ -3908,9 +4030,9 @@ Received inputs:
             )
             analytics_integration = "MLFlow"
             if self.share_url is not None:
-                mlflow.log_param("Gradio Interface Share Link", self.share_url)  # type: ignore
+                mlflow.log_param("Gradio Interface Share Link", self.share_url)
             else:
-                mlflow.log_param("Gradio Interface Local Link", self.local_url)  # type: ignore
+                mlflow.log_param("Gradio Interface Local Link", self.local_url)
         if self.analytics_enabled and analytics_integration:
             data = {"integration": analytics_integration}
             analytics.integration_analytics(data)
@@ -4258,7 +4380,11 @@ Received inputs:
             oauth_token_kind = utils.oauth_token_requirement(fn.fn)
             if oauth_token_kind is not None:
                 dependency_info["oauth_token"] = oauth_token_kind
-            fn_info = utils.get_function_params(fn.fn)
+            fn_info = (
+                fn.api_params
+                if fn.api_params is not None
+                else utils.get_function_params(fn.fn)
+            )
             if fn.api_description is False:
                 dependency_info["description"] = ""
             elif fn.api_description is None:

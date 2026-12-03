@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -178,6 +178,10 @@ class DateTime(FormComponent):
                     delta = timedelta(minutes=num)
                 else:
                     delta = timedelta(seconds=num)
+                if self.timezone:
+                    return (datetime.now(UTC) - delta).astimezone(
+                        ZoneInfo(self.timezone)
+                    )
                 return datetime.now() - delta
             else:
                 raise ValueError("Invalid 'now' time format")

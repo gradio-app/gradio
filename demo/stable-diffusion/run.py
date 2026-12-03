@@ -1,6 +1,6 @@
 import gradio as gr
 import torch
-from diffusers import StableDiffusionPipeline  # type: ignore
+from diffusers import StableDiffusionPipeline
 from PIL import Image
 import os
 
@@ -23,7 +23,7 @@ pipe = pipe.to(device)
 
 def infer(prompt, samples, steps, scale, seed):
     generator = torch.Generator(device=device).manual_seed(seed)
-    images_list = pipe(  # type: ignore
+    images_list = pipe(
         [prompt] * samples,
         num_inference_steps=steps,
         guidance_scale=scale,
@@ -31,8 +31,8 @@ def infer(prompt, samples, steps, scale, seed):
     )
     images = []
     safe_image = Image.open(r"unsafe.png")
-    for i, image in enumerate(images_list["sample"]):  # type: ignore
-        if images_list["nsfw_content_detected"][i]:  # type: ignore
+    for i, image in enumerate(images_list["sample"]):
+        if images_list["nsfw_content_detected"][i]:
             images.append(safe_image)
         else:
             images.append(image)

@@ -7,7 +7,7 @@ import io
 import re
 from typing import NoReturn
 
-from brotli import MODE_FONT, MODE_GENERIC, MODE_TEXT, Compressor  # type: ignore
+from brotli import MODE_FONT, MODE_GENERIC, MODE_TEXT, Compressor
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.middleware.gzip import GZipResponder
 from starlette.types import ASGIApp, Message, Receive, Scope, Send

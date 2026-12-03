@@ -41,12 +41,12 @@ class TestInterface:
 
     def test_close_all(self):
         interface = Interface(lambda input: None, "textbox", "label")
-        interface.close = MagicMock()  # type: ignore
+        interface.close = MagicMock()
         close_all()
-        interface.close.assert_not_called()  # type: ignore
+        interface.close.assert_not_called()
         interface.launch(prevent_thread_lock=True)
         close_all()
-        interface.close.assert_called()  # type: ignore
+        interface.close.assert_called()
 
     def test_no_input_or_output(self):
         with pytest.raises(TypeError):
@@ -165,14 +165,13 @@ class TestInterface:
     def test_get_api_info(self):
         io = Interface(lambda x: x, Image(type="filepath"), "textbox")
         api_info = io.get_api_info()
-        assert api_info
         assert len(api_info["named_endpoints"]) == 1
         assert len(api_info["unnamed_endpoints"]) == 0
 
     def test_api_name(self):
         io = Interface(lambda x: x, "textbox", "textbox", api_name="echo")
         assert next(
-            (d for d in io.config["dependencies"] if d["api_name"] == "echo"),  # type: ignore
+            (d for d in io.config["dependencies"] if d["api_name"] == "echo"),
             None,
         )
 
@@ -181,7 +180,7 @@ class TestInterface:
             lambda x: x, "textbox", "textbox", api_name="echo", show_progress="hidden"
         )
         dependency = next(
-            (d for d in io.config["dependencies"] if d["api_name"] == "echo"),  # type: ignore
+            (d for d in io.config["dependencies"] if d["api_name"] == "echo"),
             None,
         )
         assert dependency and dependency["show_progress"] == "hidden"
@@ -191,10 +190,10 @@ class TestInterface:
         # be chained after the "Saving..." update or it can finish first and
         # leave the button disabled.
         io = Interface(lambda x: x, "textbox", "textbox", flagging_mode="manual")
-        dependencies = io.config["dependencies"]  # type: ignore
+        dependencies = io.config["dependencies"]
         flag_btn = next(
             c["id"]
-            for c in io.config["components"]  # type: ignore
+            for c in io.config["components"]
             if c.get("props", {}).get("value") == "Flag"
         )
         click_deps = [
@@ -265,8 +264,8 @@ class TestTabbedInterface:
         tabbed_interface = TabbedInterface([interface3, interface4], ["tab1", "tab2"])
 
         assert assert_configs_are_equivalent_besides_ids(
-            demo.get_config_file(),  # type: ignore
-            tabbed_interface.get_config_file(),  # type: ignore
+            demo.get_config_file(),
+            tabbed_interface.get_config_file(),
         )
 
     def test_tabbed_interface_passes_tabs_kwargs_to_tabs(self):
@@ -343,6 +342,15 @@ def test_live_interface_sets_always_last():
             assert dep["trigger_mode"] == "always_last"
             return
     raise AssertionError("No change dependency found")
+
+
+def test_live_interface_listens_to_change_on_a_streaming_video():
+    video = gradio.Video(streaming=True)
+    iface = gradio.Interface(
+        fn=lambda v: v, inputs=video, outputs=gradio.Textbox(), live=True
+    )
+    config = iface.get_config_file()
+    assert config["dependencies"][0]["targets"] == [(video._id, "change")]
 
 
 def test_tabbed_interface_predictions(connect):

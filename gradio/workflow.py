@@ -68,7 +68,7 @@ def _is_injected_param(hint: object) -> bool:
     if hint in _INJECTED_TYPES:
         return True
     if getattr(hint, "__origin__", None) is Union:
-        args = hint.__args__  # type: ignore[union-attr]
+        args = hint.__args__  # ty: ignore[missing-attribute]
         non_none = [a for a in args if a is not type(None)]
         return len(non_none) == 1 and non_none[0] in _INJECTED_TYPES
     if isinstance(hint, types.UnionType):
@@ -1127,41 +1127,52 @@ def _dispatch_model_endpoint(client, endpoint: str, kwargs: dict) -> str:
         if not content:
             raise ValueError("Connect a prompt or an image to this model.")
         extras = {k: v for k, v in clean.items() if k not in ("text", "image")}
+        defaulted = "max_tokens" not in extras
         extras.setdefault("max_tokens", _CHAT_MAX_TOKENS)
         chat_params = _partition_params(client.chat_completion, extras)
-        # Streamed, not buffered: the router's gateway times out a non-streaming
-        # request at ~120s, which a vision model writing a whole file routinely
-        # exceeds — reasoning alone can outlast it. Streaming keeps bytes moving,
-        # so the request is bounded by the model, not by an idle proxy.
-        parts: list[str] = []
-        reasoned = 0
-        finish_reason = None
-        for chunk in client.chat_completion(
-            [{"role": "user", "content": content}],
-            stream=True,
-            **chat_params,
-        ):
-            if not chunk.choices:
-                continue
-            choice = chunk.choices[0]
-            delta = getattr(choice, "delta", None)
-            if delta is not None:
-                if delta.content:
-                    parts.append(delta.content)
-                reasoned += len(getattr(delta, "reasoning_content", None) or "")
-            if choice.finish_reason:
-                finish_reason = choice.finish_reason
+
+        def stream(params: dict) -> tuple[list[str], int, str | None]:
+            parts: list[str] = []
+            reasoned = 0
+            finish_reason = None
+            for chunk in client.chat_completion(
+                [{"role": "user", "content": content}],
+                stream=True,
+                **params,
+            ):
+                if not chunk.choices:
+                    continue
+                choice = chunk.choices[0]
+                delta = getattr(choice, "delta", None)
+                if delta is not None:
+                    if delta.content:
+                        parts.append(delta.content)
+                    reasoned += len(getattr(delta, "reasoning_content", None) or "")
+                if choice.finish_reason:
+                    finish_reason = choice.finish_reason
+            return parts, reasoned, finish_reason
+
+        try:
+            parts, reasoned, finish_reason = stream(chat_params)
+        except Exception as e:
+            response = getattr(e, "response", None)
+            detail = f"{e} {getattr(response, 'text', '')}".lower()
+            if not (defaulted and "context" in detail):
+                raise
+            chat_params.pop("max_tokens", None)
+            parts, reasoned, finish_reason = stream(chat_params)
         text = "".join(parts).strip()
         if not text:
             model_name = getattr(client, "model", None) or "The model"
             if finish_reason == "length":
                 # Reasoning is billed against max_tokens, so a model can hit the
                 # cap while still thinking and return no visible answer at all.
+                limit = chat_params.get("max_tokens")
                 raise ValueError(
-                    f"{model_name} hit the {_CHAT_MAX_TOKENS}-token limit "
+                    f"{model_name} hit the {limit or 'provider'}-token limit "
                     f"({reasoned} characters of reasoning) before producing an "
-                    "answer. Simplify the prompt or use a smaller image, or "
-                    "raise gradio.workflow._CHAT_MAX_TOKENS."
+                    "answer. Simplify the prompt or use a smaller image"
+                    + (", or raise gradio.workflow._CHAT_MAX_TOKENS." if limit else ".")
                 )
             raise ValueError(
                 f"{model_name} returned no text (finish_reason={finish_reason})."
@@ -2108,7 +2119,7 @@ class Workflow(Blocks):
                 logger.error("record_workflow_run failed: %s", e, exc_info=True)
                 return json.dumps({"error": str(e)})
 
-        server_functions = [
+        server_functions: list[Callable] = [
             get_token,
             get_write_access,
             get_oauth_available,
@@ -2140,7 +2151,7 @@ class Workflow(Blocks):
         # Operator-kind → server-function used to execute that node. The same
         # functions back the canvas's client-side run; the API executor reuses
         # them (with request/token threaded for token resolution).
-        callers = {
+        callers: dict[str, Callable] = {
             "space": call_space,
             "model": call_model,
             "fn": call_fn,
@@ -2240,10 +2251,13 @@ class Workflow(Blocks):
         # /call. The manager re-syncs on every save_workflow, so adding,
         # removing, renaming, or retyping an output updates the live API.
         self._api_endpoints = register_workflow_endpoints(
-            self, _current_graph, callers, app_root=app_root
+            self,
+            _current_graph,
+            callers,
+            app_root=app_root,
         )
 
-    def launch(self, *args, **kwargs):  # type: ignore[override]
+    def launch(self, *args, **kwargs):
         """Launch the workflow as a Gradio app. Accepts the same arguments as `gr.Blocks.launch()`.
         `call_space` / `_save_tmp` write inference outputs to the system tempdir
         and serve them back as `/gradio_api/file=…` URLs; the tempdir is added
@@ -2283,11 +2297,11 @@ class Workflow(Blocks):
         kwargs["inbrowser"] = False
 
         real_block_thread = self.block_thread
-        self.block_thread = lambda: None  # type: ignore[method-assign]
+        self.block_thread = lambda: None
         try:
             launch_result = super().launch(**kwargs)
         finally:
-            self.block_thread = real_block_thread  # type: ignore[method-assign]
+            self.block_thread = real_block_thread
         _, local_url, share_url = launch_result
 
         write_url = None

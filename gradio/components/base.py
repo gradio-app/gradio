@@ -213,7 +213,7 @@ class Component(ComponentBase, Block):
             initial_value = initial_value.model_dump()
         self.value = move_files_to_cache(
             initial_value,
-            self,  # type: ignore
+            self,
             postprocess=True,
             keep_in_cache=True,
         )
@@ -233,6 +233,12 @@ class Component(ComponentBase, Block):
         if len(self.server_fns):
             config["server_fns"] = [fn.__name__ for fn in self.server_fns]
         config.pop("render", None)
+        # A component that streams with transport= (see webrtc.transport)
+        stream_transport = getattr(self, "stream_transport", None)
+        if stream_transport:
+            config["stream_transport"] = stream_transport
+            # The live media of a running stream, set by the page only
+            config["live_stream"] = None
         return config
 
     @property
@@ -444,9 +450,9 @@ def get_component_instance(
     if isinstance(comp, str):
         component_obj = component(comp, render=render)
     elif isinstance(comp, dict):
-        name = comp.pop("name")  # type: ignore
+        name = comp.pop("name")
         component_cls = utils.component_or_layout_class(name)
-        component_obj = component_cls(**comp, render=render)  # type: ignore
+        component_obj = component_cls(**comp, render=render)
     elif isinstance(comp, Component):
         component_obj = comp
     else:

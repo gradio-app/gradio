@@ -23,10 +23,18 @@ export const SPACE_FETCHER_URL =
 	"https://gradio-space-api-fetcher-v2.hf.space/api";
 export const SPACE_URL = "https://hf.space/{}";
 
+// How long a camera frame's POST may take before it is given up on, and the
+// most that grows to on a slow link. The server waits up to 30 s (or the
+// event's time_limit) for a stream's next chunk.
+export const FRAME_POST_TIMEOUT_MS = 5000;
+export const FRAME_POST_MAX_TIMEOUT_MS = 20000;
+
 // messages
 export const QUEUE_FULL_MSG =
 	"This application is currently busy. Please try again. ";
 export const BROKEN_CONNECTION_MSG = "Connection errored out. ";
+export const RATE_LIMITED_MSG =
+	"Too many requests were sent to this app. Try again later.";
 export const CONFIG_ERROR_MSG = "Could not resolve app config. ";
 export const SPACE_STATUS_ERROR_MSG = "Could not get space status. ";
 export const API_INFO_ERROR_MSG = "Could not get API info. ";

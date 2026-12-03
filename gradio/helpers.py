@@ -663,7 +663,7 @@ class Examples:
                         output = await merge_generated_values_into_output(
                             self.outputs,  # type: ignore
                             generated_values,
-                            output,  # type: ignore
+                            output,
                         )
                     if self.batch:
                         output = [value[0] for value in output]
@@ -874,7 +874,7 @@ class Progress(Iterable):
                 index = None
             callback(
                 self.iterables
-                + [TrackedIterable(None, index, total, desc, unit, _tqdm, progress)]  # type: ignore
+                + [TrackedIterable(None, index, total, desc, unit, _tqdm, progress)]
             )
         else:
             return progress
@@ -1008,11 +1008,11 @@ def patch_tqdm() -> None:
         _tqdm.tqdm.__iter__orig__ = _tqdm.tqdm.__iter__  # type: ignore
 
     # Patch
-    _tqdm.tqdm.__init__ = init_tqdm  # type: ignore
-    _tqdm.tqdm.update = update_tqdm  # type: ignore
-    _tqdm.tqdm.close = close_tqdm  # type: ignore
-    _tqdm.tqdm.__exit__ = exit_tqdm  # type: ignore
-    _tqdm.tqdm.__iter__ = iter_tqdm  # type: ignore
+    _tqdm.tqdm.__init__ = init_tqdm
+    _tqdm.tqdm.update = update_tqdm
+    _tqdm.tqdm.close = close_tqdm
+    _tqdm.tqdm.__exit__ = exit_tqdm
+    _tqdm.tqdm.__iter__ = iter_tqdm
 
     if hasattr(_tqdm, "auto") and hasattr(_tqdm.auto, "tqdm"):
         _tqdm.auto.tqdm = _tqdm.tqdm
@@ -1052,6 +1052,28 @@ def _session_from_request(request: Any) -> MutableMapping[str, Any]:
     if isinstance(scope, dict):
         return scope.get("session", {})
     return getattr(underlying, "session", None) or {}
+
+
+def is_oauth_hint(type_hint: Any) -> bool:
+    """Whether `special_args` fills a parameter with this type hint with the
+    visitor's gr.OAuthProfile or gr.OAuthToken."""
+    return type_hint in (
+        oauth.OAuthProfile | None,
+        oauth.OAuthToken | None,
+        oauth.OAuthProfile,
+        oauth.OAuthToken,
+    )
+
+
+def takes_oauth(fn: Callable) -> bool:
+    """Whether `special_args` would give `fn` the visitor's OAuth profile or
+    token."""
+    try:
+        parameters = inspect.signature(fn).parameters.values()
+    except ValueError:
+        return False
+    type_hints = utils.get_type_hints(fn)
+    return any(is_oauth_hint(type_hints.get(param.name)) for param in parameters)
 
 
 def special_args(
@@ -1105,12 +1127,7 @@ def special_args(
         elif type_hint in (routes.Request, Optional[routes.Request]):
             if inputs is not None:
                 inputs.insert(i, request)
-        elif type_hint in (
-            oauth.OAuthProfile | None,
-            oauth.OAuthToken | None,
-            oauth.OAuthProfile,
-            oauth.OAuthToken,
-        ):
+        elif is_oauth_hint(type_hint):
             if inputs is not None:
                 # Read the session if a SessionMiddleware is installed (i.e. the
                 # user may be logged in); otherwise treat as logged out. Required

@@ -1,4 +1,4 @@
 pytest-asyncio
 pytest==9.1.1
 pytest-xdist
-ty==0.0.2
+ty==1.0.0

@@ -26,6 +26,9 @@
 		show_label,
 		sources = ["upload", "clipboard", "webcam"],
 		streaming = false,
+		stream_transport = null,
+		live_stream = null,
+		queue_detail = null,
 		pending = $bindable(false),
 		webcam_options,
 		selectable = false,
@@ -46,6 +49,7 @@
 		dragging = $bindable(false),
 		onchange,
 		onstream,
+		onlivestream,
 		onclear,
 		ondrag,
 		onupload,
@@ -60,6 +64,9 @@
 		show_label: boolean;
 		sources?: source_type[];
 		streaming?: boolean;
+		stream_transport?: string | null;
+		live_stream?: MediaStream | null;
+		queue_detail?: string | null;
 		pending?: boolean;
 		webcam_options: WebcamOptions;
 		selectable?: boolean;
@@ -71,7 +78,7 @@
 		stream_every: number;
 		time_limit: number;
 		show_fullscreen_button?: boolean;
-		stream_state?: "open" | "waiting" | "closed";
+		stream_state?: "open" | "waiting" | "closed" | "ended";
 		upload_promise?: Promise<any> | null;
 		onerror?: (error: string) => void;
 		uploading?: boolean;
@@ -80,6 +87,7 @@
 		dragging?: boolean;
 		onchange?: (value?: null | FileData | Base64File) => void;
 		onstream?: (value: ValueData) => void;
+		onlivestream?: (detail: { media: MediaStream; mirror?: boolean }) => void;
 		onclear?: () => void;
 		ondrag?: (dragging: boolean) => void;
 		onupload?: () => void;
@@ -205,6 +213,9 @@
 		evt.preventDefault();
 		evt.stopPropagation();
 		dragging = false;
+		// The browser empties dataTransfer once the drop event is dispatched,
+		// and tick() in Svelte's async mode waits past that point.
+		const dropped_files = Array.from(evt.dataTransfer?.files ?? []);
 
 		if (value) {
 			handle_clear();
@@ -213,7 +224,7 @@
 
 		active_source = "upload";
 		await tick();
-		upload_input.load_files_from_drop(evt);
+		upload_input.load_dropped_files(dropped_files);
 	}
 </script>
 
@@ -274,12 +285,16 @@
 				{value}
 				oncapture={(detail) => handle_save(detail, "change")}
 				onstream={(detail) => handle_save(detail, "stream")}
+				{onlivestream}
 				{onerror}
 				{onclose_stream}
 				{stream_state}
 				mirror_webcam={webcam_options.mirror}
 				{stream_every}
 				{streaming}
+				{stream_transport}
+				{live_stream}
+				{queue_detail}
 				mode="image"
 				include_audio={false}
 				{i18n}

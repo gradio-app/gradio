@@ -4,10 +4,13 @@ import runpy
 import tempfile
 import warnings
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 from gradio_client import utils as client_utils
+from huggingface_hub.errors import BadRequestError
 
 import gradio as gr
 import gradio.workflow as workflow_module
@@ -124,7 +127,7 @@ class TestConstruction:
         )
         namespace = runpy.run_path(str(script))
         wf = namespace["workflow"]
-        canvas = next(
+        canvas: Any = next(
             b for b in wf.blocks.values() if b.get_block_name() == "workflowcanvas"
         )
 
@@ -458,7 +461,7 @@ class TestWriteAccess:
 class TestSaveWorkflowGating:
     def _save_fn(self, tmp_path):
         wf = Workflow(graph=str(tmp_path / "wf.json"))
-        canvas = next(
+        canvas: Any = next(
             b for b in wf.blocks.values() if b.get_block_name() == "workflowcanvas"
         )
         return canvas.save_workflow
@@ -657,6 +660,38 @@ class TestDispatchModelEndpoint:
                 client, "chat_completion", {"text": "rebuild this page"}
             )
 
+    def test_chat_completion_retries_without_max_tokens_past_the_context(self):
+        client = MagicMock()
+        client.chat_completion.side_effect = [
+            BadRequestError(
+                "Bad request:",
+                response=httpx.Response(
+                    400,
+                    text='{"message":"Requested token count exceeds the model\'s '
+                    'maximum context length of 16384 tokens."}',
+                    request=httpx.Request("POST", "https://router.huggingface.co"),
+                ),
+            ),
+            self._chunks(content="ok"),
+        ]
+
+        out = _dispatch_model_endpoint(client, "chat_completion", {"text": "hello"})
+
+        assert json.loads(out) == ["ok"]
+        first, second = client.chat_completion.call_args_list
+        assert first.kwargs["max_tokens"] == workflow_module._CHAT_MAX_TOKENS
+        assert "max_tokens" not in second.kwargs
+
+    def test_chat_completion_after_context_retry_does_not_blame_our_limit(self):
+        client = MagicMock()
+        client.chat_completion.side_effect = [
+            ValueError("maximum context length exceeded"),
+            self._chunks(reasoning="thinking", finish_reason="length"),
+        ]
+        with pytest.raises(ValueError, match="provider-token limit") as exc:
+            _dispatch_model_endpoint(client, "chat_completion", {"text": "hello"})
+        assert "_CHAT_MAX_TOKENS" not in str(exc.value)
+
     def test_chat_completion_reports_finish_reason_when_empty(self):
         client = MagicMock()
         client.chat_completion.return_value = self._chunks(
@@ -819,7 +854,7 @@ class TestCallModelValidation:
         fake_inference.return_value.text_generation.return_value = "hello"
 
         fake_hf = types.ModuleType("huggingface_hub")
-        fake_hf.InferenceClient = fake_inference  # type: ignore[attr-defined]
+        fake_hf.InferenceClient = fake_inference  # ty: ignore[missing-attribute]
         monkeypatch.setitem(sys.modules, "huggingface_hub", fake_hf)
 
         result = json.loads(call_model(["owner/model"]))
@@ -1160,7 +1195,7 @@ def test_call_space_forwards_zerogpu_ip_token():
 )
 def test_classify_zerogpu_errors(title, message, expected):
     e = Exception(message)
-    e.title = title  # type: ignore[attr-defined]
+    e.title = title  # ty: ignore[missing-attribute]
     assert _classify_error(e)["error_type"] == expected
 
 

@@ -20,6 +20,11 @@ import {
 	update_run_history,
 	update_run_inputs
 } from "../utils/run_history";
+import {
+	app_scope_key,
+	read_record,
+	write_record
+} from "../utils/browser_storage";
 
 const app_id = "app-under-test";
 const other_app = "some-other-app";
@@ -43,6 +48,50 @@ afterEach(() => {
 });
 
 describe.skipIf(!in_browser)("run history", () => {
+	test("blanks passwords left in runs saved before they were redacted", async () => {
+		const text = { type: "textbox", component_class_id: "t", props: {} };
+		const password = {
+			type: "textbox",
+			component_class_id: "t",
+			props: { type: "password", value: "sk-default" }
+		};
+		const legacy = {
+			id: "old",
+			endpoint: "/ask",
+			api_name: "ask",
+			fn_index: 0,
+			page: "/",
+			inputs: ["hi", "sk-secret"],
+			outputs: [
+				"hi",
+				"sk-secret",
+				{ __type__: "update", type: "password", value: "sk-secret" }
+			],
+			input_components: [text, password],
+			output_components: [
+				{ type: "state", component_class_id: "s", props: {} },
+				text,
+				password,
+				text
+			],
+			status: "completed",
+			started_at: new Date().toISOString()
+		};
+		const key = app_scope_key("", app_id);
+		await flush_run_history();
+		forget_run_histories();
+		await write_record("apps", { key, updated: Date.now(), runs: [legacy] });
+
+		await load_run_history(scope);
+		const [run] = read_run_history(scope);
+		expect(run.inputs).toEqual(["hi", null]);
+		expect(run.outputs).toEqual(["hi", null, null]);
+		await flush_run_history();
+		const saved = JSON.stringify(await read_record("apps", key));
+		expect(saved).toContain('"old"');
+		expect(saved).not.toContain("sk-");
+	});
+
 	test("uses this browser as the default history storage", () => {
 		expect(read_run_history_storage(scope)).toEqual({ type: "browser" });
 	});
@@ -525,6 +574,15 @@ describe.skipIf(!in_browser)("replaying a run", () => {
 		).toBe(true);
 		expect(config.components[0].props.value).toEqual({ url: "speech.wav" });
 		expect(written[0]).toEqual([{ url: "speech.wav" }, null]);
+	});
+
+	test("keeps a password textbox's current value, since it was never saved", () => {
+		stage_run_history_replay(scope, { ...stored, inputs: [null, null] });
+		const config = make_config();
+		config.components[0].props = { value: "sk-current", type: "password" };
+
+		expect(apply_run_history_replay(config)).toBe(true);
+		expect(config.components[0].props.value).toBe("sk-current");
 	});
 
 	test("matches the endpoint by api name when the fn index has moved", () => {
