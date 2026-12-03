@@ -42,15 +42,7 @@ function script_path(root: string): string {
 export function mount_launcher(config: Config, enabled = true): void {
 	const w = launcher_window();
 	if (!w) return;
-	if (!enabled) {
-		w.__GRADIO_LAUNCHER_DISABLED__ = true;
-		delete w.__gradio_launcher_queue;
-		w.__gradio_launcher?.destroy();
-		return;
-	}
-	if (w.__GRADIO_LAUNCHER_DISABLED__ || config.mode !== "server") return;
-	if (!config.footer_links?.some((link) => LAUNCHER_LINKS.includes(link)))
-		return;
+	if (config.mode !== "server") return;
 	let origin: string;
 	try {
 		origin = new URL(config.root).origin;
@@ -58,6 +50,15 @@ export function mount_launcher(config: Config, enabled = true): void {
 		return;
 	}
 	if (origin !== w.location.origin) return;
+	if (!enabled) {
+		w.__GRADIO_LAUNCHER_DISABLED__ = true;
+		delete w.__gradio_launcher_queue;
+		w.__gradio_launcher?.destroy();
+		return;
+	}
+	if (w.__GRADIO_LAUNCHER_DISABLED__) return;
+	if (!config.footer_links?.some((link) => LAUNCHER_LINKS.includes(link)))
+		return;
 	w.__gradio_launcher_queue ??= [];
 	if (w.__gradio_launcher_loaded || w.__GRADIO_LAUNCHER__) return;
 	const src = script_path(config.root);

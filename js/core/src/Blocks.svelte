@@ -297,7 +297,9 @@
 	// recording. The launcher opens the API docs and settings with a
 	// "gradio:launcher" event.
 	const launcher =
-		typeof window !== "undefined" && "__GRADIO_LAUNCHER__" in window;
+		typeof window === "undefined"
+			? footer_links.length > 0
+			: "__GRADIO_LAUNCHER__" in window;
 	let footer_items = $derived(launcher ? [] : footer_links);
 	let api_recorder_visible = $derived(
 		search_params.get("view") === "api-recorder" && footer_links.includes("api")

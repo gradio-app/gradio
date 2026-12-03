@@ -115,7 +115,9 @@ class RootStaticMount(Mount):
             link in LAUNCHER_SERVER_LINKS for link in footer_links
         ):
             return await super().handle(scope, receive, send)
-        root_path = (app.root_path or scope.get("root_path") or "").rstrip("/")
+        root_path = (
+            getattr(app, "root_path", None) or scope.get("root_path") or ""
+        ).rstrip("/")
         src = f"{root_path}{API_PREFIX}{LAUNCHER_SCRIPT_PATH}"
         await super().handle(scope, receive, _launcher_injecting_send(send, src))
 

@@ -91,6 +91,21 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		mount_launcher(server_config());
 		expect(launcher_scripts()).toHaveLength(0);
 	});
+
+	test("launcher: false does not remove an unrelated launcher", () => {
+		const w = window as unknown as W;
+		const launcher = { join: vi.fn(), message: vi.fn(), destroy: vi.fn() };
+		w.__gradio_launcher = launcher;
+
+		mount_launcher(server_config({ mode: "blocks" }), false);
+		mount_launcher(
+			server_config({ root: "https://someone-else.hf.space" }),
+			false
+		);
+
+		expect(launcher.destroy).not.toHaveBeenCalled();
+		expect(w.__GRADIO_LAUNCHER_DISABLED__).toBeUndefined();
+	});
 });
 
 describe.skipIf(in_browser)("launcher outside a browser", () => {

@@ -139,6 +139,17 @@
     return ev;
   }
 
+  function prune_finished() {
+    const completed = [...state.events.values()]
+      .filter((e) => e.status === "done" || e.status === "failed")
+      .sort((a, b) => b.ended_at - a.ended_at);
+    const keep = new Set(completed.slice(0, MAX_FINISHED));
+    if (state.lastRun) keep.add(state.lastRun);
+    for (const ev of completed) {
+      if (!keep.has(ev)) state.events.delete(ev.id);
+    }
+  }
+
   function on_join(root, body, event_id) {
     state.root = state.root || root;
     const ev = event_for(event_id);
@@ -216,6 +227,7 @@
           if (!state.open) state.peekUntil = Date.now() + PEEK_MS;
           state.peekPending = true;
         }
+        prune_finished();
         break;
       }
       case "unexpected_error":
@@ -223,6 +235,7 @@
         ev.error = msg.message || "Unexpected error";
         ev.ended_at = Date.now();
         state.unseen = "err";
+        prune_finished();
         break;
       default:
         return;
@@ -315,43 +328,40 @@
       ("path" in v && ("url" in v || "orig_name" in v)));
   const file_url = (v) =>
     v.url || (state.root ? state.root + "gradio_api/file=" + v.path : v.path);
-  const clip = (s) => (s.length > 160 ? s.slice(0, 157) + "…" : s);
-
   function py(v, indent = "") {
     if (v === null || v === undefined) return "None";
     if (v === true) return "True";
     if (v === false) return "False";
-    if (typeof v === "string") return JSON.stringify(clip(v));
+    if (typeof v === "string") return JSON.stringify(v);
     if (typeof v === "number") return String(v);
     if (is_file(v)) return `handle_file(${JSON.stringify(file_url(v))})`;
     if (Array.isArray(v)) {
       const parts = v.map((x) => py(x, indent));
-      const flat = `[${parts.join(", ")}]`;
-      return flat.length < 60 ? flat : clip(flat);
+      return `[${parts.join(", ")}]`;
     }
     const flat = `{${Object.entries(v)
       .map(([k, x]) => `${JSON.stringify(k)}: ${py(x)}`)
       .join(", ")}}`;
-    return clip(flat);
+    return flat;
   }
   function js(v) {
     if (v === undefined) return "null";
-    if (typeof v === "string") return JSON.stringify(clip(v));
+    if (typeof v === "string") return JSON.stringify(v);
     if (is_file(v)) return `handle_file(${JSON.stringify(file_url(v))})`;
-    if (Array.isArray(v)) return clip(`[${v.map(js).join(", ")}]`);
+    if (Array.isArray(v)) return `[${v.map(js).join(", ")}]`;
     if (v && typeof v === "object")
-      return clip(
-        `{ ${Object.entries(v)
-          .map(([k, x]) => `${JSON.stringify(k)}: ${js(x)}`)
-          .join(", ")} }`,
-      );
+      return `{ ${Object.entries(v)
+        .map(([k, x]) => `${JSON.stringify(k)}: ${js(x)}`)
+        .join(", ")} }`;
     return JSON.stringify(v);
   }
   function plain(v) {
-    if (typeof v === "string") return clip(v);
+    if (typeof v === "string") return v;
     if (is_file(v))
       return { path: file_url(v), meta: { _type: "gradio.FileData" } };
     if (Array.isArray(v)) return v.map(plain);
+    if (v && typeof v === "object")
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)]));
     return v;
   }
 
@@ -367,7 +377,7 @@
     const p = ep.parameters || [];
     let vals = values;
     if (values.length !== p.length)
-      vals = values.filter((v) => v !== null).slice(0, p.length);
+      vals = values.filter((v) => v !== undefined).slice(0, p.length);
     return p.map((param, i) => ({
       name: param.parameter_name || null,
       value: i < vals.length ? vals[i] : (param.example_input ?? null),
@@ -417,11 +427,11 @@
     if (tab === "curl") {
       const data = JSON.stringify({ data: ps.map((p) => plain(p.value)) });
       return [
-        `curl -X POST ${root}/gradio_api/call/${name} -s \\`,
+        `EVENT_ID=$(curl -X POST ${root}/gradio_api/call/${name} -s \\`,
         `  -H "Content-Type: application/json" \\`,
         `  -d '${data.replace(/'/g, "'\\''")}' \\`,
-        `  | awk -F'"' '{ print $4 }' \\`,
-        `  | read EVENT_ID; curl -N ${root}/gradio_api/call/${name}/$EVENT_ID`,
+        `  | awk -F'"' '{ print $4 }')`,
+        `curl -N ${root}/gradio_api/call/${name}/$EVENT_ID`,
       ].join("\n");
     }
     // MCP
