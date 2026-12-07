@@ -1178,6 +1178,8 @@ class ConnectionManager:
                     set_additional_outputs=set_outputs,
                     context=context,
                     inputs=inputs,
+                    emits=self.modality != "audio-video"
+                    or "audio" in self.output_media,
                 )
             else:
                 extra_track(
@@ -1198,7 +1200,7 @@ class ConnectionManager:
                     conn.set_channel(stream.channel)
             if track.kind in self.output_media:
                 pc.addTrack(cb)
-            elif isinstance(cb, AudioCallback) or (
+            elif (isinstance(cb, AudioCallback) and cb.emits) or (
                 isinstance(cb, HandlerVideoTrack)
                 and isinstance(handler, VideoStreamHandler | AsyncVideoStreamHandler)
             ):

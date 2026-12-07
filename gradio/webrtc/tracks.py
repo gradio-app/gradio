@@ -532,9 +532,13 @@ class AudioCallback(AudioStreamTrack):
         channel: DataChannel | None = None,
         set_additional_outputs: Callable | None = None,
         inputs: StreamInputs | None = None,
+        emits: bool = True,
     ) -> None:
         super().__init__()
         self.track = track
+        # False for an audio and video handler that sends no audio back: its
+        # emit() is not polled
+        self.emits = emits
         self.event_handler = cast(StreamHandlerImpl, event_handler)
         if inputs is None:
             inputs = self.event_handler._inputs
@@ -673,16 +677,17 @@ class AudioCallback(AudioStreamTrack):
             if self.track is not None:
                 self.process_input_task = _spawn(self.process_input_frames())
             self.start_up_task = _spawn(self._start_up(start_up))
-            self.decode_task = _spawn(
-                player_worker_decode(
-                    callable,
-                    self.queue,
-                    self.thread_quit,
-                    self.set_additional_outputs,
-                    self.event_handler.output_sample_rate,
-                    self.event_handler.output_frame_size,
+            if self.emits:
+                self.decode_task = _spawn(
+                    player_worker_decode(
+                        callable,
+                        self.queue,
+                        self.thread_quit,
+                        self.set_additional_outputs,
+                        self.event_handler.output_sample_rate,
+                        self.event_handler.output_frame_size,
+                    )
                 )
-            )
             self.has_started = True
 
     async def recv(self):
