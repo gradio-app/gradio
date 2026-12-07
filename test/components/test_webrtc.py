@@ -764,10 +764,13 @@ class TestWebRTC:
             # Audio in and video out, from a handler class: the output that
             # shows the video is picked, not inferred
             screen = gr.Video()
-            # An output that could show what it sends back (here audio, which
-            # the microphone also takes) is not passed over either
-            for handler in (AudioToVideo, AudioToBoth):
-                with pytest.raises(ValueError, match="no media output for it"):
+            # Nor is an output that could show what it sends back (here
+            # audio, which the microphone also takes)
+            for handler, error in (
+                (AudioToVideo, "no media output for it"),
+                (AudioToBoth, "could show the audio"),
+            ):
+                with pytest.raises(ValueError, match=error):
                     microphone.stream(
                         handler,
                         inputs=[microphone],
@@ -6456,6 +6459,16 @@ def test_a_server_webrtc_endpoint_marks_its_media_with_a_type_hint():
 
         with pytest.raises(ValueError, match="marks its media with gr.VideoFrame"):
             api_stream(Crossed, **kwargs)
+
+        class Misplaced(Talk):
+            async def emit(self) -> tuple[gr.AudioChunk, str] | None:
+                return None
+
+            async def video_emit(self) -> tuple[str, gr.VideoFrame] | None:  # ty: ignore[incompatible-method-override]  # the media at another place
+                return None
+
+        with pytest.raises(ValueError, match="at the same place"):
+            api_stream(Misplaced, **kwargs)
 
         # Without a media type in the return hint, the emit methods update
         # the other outputs only

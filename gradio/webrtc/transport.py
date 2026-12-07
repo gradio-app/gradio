@@ -134,7 +134,8 @@ def _av_returns(cls: Any, emitting: list[str]) -> tuple[list, str | None]:
     """The output types of an AudioVideoStreamHandler endpoint, from the
     return hint of its emit methods (emit()'s when both carry the media), and
     the kind of the method they come from. Both return the same outputs, so
-    when both are hinted, both or neither mark the media."""
+    when both are hinted, both or neither mark the media, at the same place,
+    each with its own kind."""
     hinted = [
         (kind, _return_types(getattr(cls, method)))
         for kind, method in (("audio", "emit"), ("video", "video_emit"))
@@ -147,6 +148,21 @@ def _av_returns(cls: Any, emitting: list[str]) -> tuple[list, str | None]:
             f"{cls.__name__}.emit() and video_emit() return the same outputs: "
             "mark the media with gr.AudioChunk or gr.VideoFrame in both return "
             "hints, or in neither."
+        )
+    places = set()
+    for kind, types in marked:
+        place = next(i for i, t in enumerate(types) if t in _MEDIA_HINTS)
+        places.add(place)
+        if _MEDIA_HINTS[types[place]] != kind:
+            method = "emit" if kind == "audio" else "video_emit"
+            raise ValueError(
+                f"{cls.__name__}.{method}() marks its media with "
+                f"{'gr.AudioChunk' if kind == 'audio' else 'gr.VideoFrame'}."
+            )
+    if len(places) > 1:
+        raise ValueError(
+            f"{cls.__name__}.emit() and video_emit() return the same outputs: "
+            "mark the media at the same place in both return hints."
         )
     kind, types = (marked or hinted or [(None, [])])[0]
     return types, kind
@@ -288,8 +304,8 @@ def blocks_stream(
     ):
         raise ValueError(
             f"{getattr(fn, '__name__', type(fn).__name__)} streams the media of "
-            "its input component: start the stream with that component's "
-            ".stream(), not another event."
+            "its input component: start the stream with .stream() of that "
+            "component."
         )
     # A handler class that takes nothing from the page is refused below
     av = media_in is not None and _is_a(
@@ -389,20 +405,27 @@ def blocks_stream(
                 "back, so it needs video_emit(). For audio alone, pick a "
                 "gr.Audio with gr.WebRTCOptions(media_output=...)."
             )
-        # An emit method's media goes to the media output only: one with no
-        # track, or one an output could show but does not, is refused
+        # An emit method's media goes to the media output only. One with no
+        # track is refused, and so is one an output could show: without
+        # hints, a frame meant for that output cannot be told apart from an
+        # emit method that only updates the other outputs.
         for k in emitting:
-            if k not in sent and (
-                k not in taken
-                or (
-                    options.media_output is None and any(k in shown(c) for c in outputs)
-                )
-            ):
+            if k in sent:
+                continue
+            if k not in taken:
                 raise _no_media_output(
                     fn,
                     k,
                     "pick the output that shows it with "
                     "gr.WebRTCOptions(media_output=...)",
+                )
+            if options.media_output is None and any(k in shown(c) for c in outputs):
+                method = "emit" if k == "audio" else "video_emit"
+                raise ValueError(
+                    f"An output of this stream could show the {k} of "
+                    f"{name}.{method}(): pick it with "
+                    "gr.WebRTCOptions(media_output=...) to send it back, or "
+                    "update that output from another event."
                 )
         media_out = outputs.index(shown_by) if sent and shown_by is not None else None
     elif options.media_output is not None:
@@ -585,12 +608,6 @@ def api_stream(
             raise ValueError(
                 f"{takes}() marks the media it takes with {expected} on its "
                 "frame parameter."
-            )
-        if media_out is not None and markers[returns[media_out]] != returns_kind:
-            method = "emit" if returns_kind == "audio" else "video_emit"
-            raise ValueError(
-                f"{getattr(fn, '__name__', '')}.{method}() marks its media with "
-                f"{'gr.AudioChunk' if returns_kind == 'audio' else 'gr.VideoFrame'}."
             )
         # With gr.AudioChunk or gr.VideoFrame in the return hint, its emit
         # methods send their media back; without, they update the other
