@@ -86,9 +86,9 @@ def track_ended_by(error: BaseException) -> TrackHandlerFailedError:
 
 def rgb_frame(array: Any) -> VideoFrame:
     """
-    A video frame from an image array as gr.Image takes it: RGB, RGBA (the
-    alpha channel is dropped) or grayscale as (H, W), of any numeric dtype
-    (scaled to uint8).
+    A video frame, in the encoders' yuv420p, from an image array as gr.Image
+    takes it: RGB, RGBA (the alpha channel is dropped) or grayscale as (H, W),
+    of any numeric dtype (scaled to uint8).
     """
     array = processing_utils._convert(array, np.uint8, force_copy=False)
     if array.ndim == 2:
@@ -99,7 +99,11 @@ def rgb_frame(array: Any) -> VideoFrame:
     if height % 2 or width % 2:
         # H.264 takes only even sizes, and the viewer's browser picks the codec
         array = np.pad(array, ((0, height % 2), (0, width % 2), (0, 0)), mode="edge")
-    return VideoFrame.from_ndarray(array, format="rgb24")
+    # PyAV keeps a converter per thread, and one with worker threads of its own
+    # hangs a forked process (a ZeroGPU call, #14122) that frees it. So frames
+    # are converted with one thread, and here rather than by aiortc's encoders.
+    frame = VideoFrame.from_ndarray(array, format="rgb24")
+    return frame.reformat(format="yuv420p", threads=1)
 
 
 def _spawn(coroutine: Any) -> asyncio.Task:
@@ -244,7 +248,8 @@ class VideoCallback(VideoStreamTrack):
         return rgb_frame(array)
 
     def frame_to_array(self, frame: VideoFrame) -> npt.NDArray[np.uint8]:
-        array = cast(npt.NDArray[np.uint8], frame.to_ndarray(format="rgb24"))
+        # One thread, as in rgb_frame
+        array = cast(npt.NDArray[np.uint8], frame.to_ndarray(format="rgb24", threads=1))
         if self.mirror:
             # What the mirrored preview showed, as in gr.Image captures;
             # contiguous so that handlers can draw on it in place

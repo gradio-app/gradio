@@ -1,6 +1,9 @@
 import asyncio
 import json
+import os
 import re
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Generator, Iterator
@@ -4239,7 +4242,9 @@ class TestVideoTracks:
         # array as
         array = np.zeros(shape, dtype=dtype)
         array[0] = top
-        sent = rgb_frame(array).to_ndarray(format="rgb24")
+        frame = rgb_frame(array)
+        assert frame.format.name == "yuv420p"
+        sent = frame.to_ndarray(format="rgb24")
         assert sent.shape == (16, 16, 3)
         assert sent[0, 0].tolist() == [255, 255, 255]
         assert sent[-1, 0].tolist() == [0, 0, 0]
@@ -4249,10 +4254,65 @@ class TestVideoTracks:
 
         from gradio.webrtc.tracks import rgb_frame
 
-        array = np.random.default_rng(0).integers(0, 256, (67, 101, 3), np.uint8)
+        # Gray, which yuv420p keeps up to rounding: only its color is subsampled
+        gray = np.random.default_rng(0).integers(0, 256, (67, 101, 1), np.uint8)
+        array = np.repeat(gray, 3, axis=2)
         sent = rgb_frame(array).to_ndarray(format="rgb24")
         assert sent.shape == (68, 102, 3)
-        assert (sent[:67, :101] == array).all()
+        assert np.abs(sent[:67, :101].astype(int) - array).max() <= 1
+
+    @pytest.mark.skipif(not hasattr(os, "fork"), reason="Requires fork")
+    def test_a_process_forked_after_frames_were_converted_runs(self):
+        # On ZeroGPU, a GPU call forks the server process while the threads
+        # that converted and encoded frames are still alive (#14122)
+        script = """
+import os, sys, threading, time
+import numpy as np
+from aiortc import VideoStreamTrack
+from aiortc.codecs.vpx import Vp8Encoder
+from av import VideoFrame
+from gradio.streaming.utils import Context
+from gradio.webrtc.tracks import VideoCallback
+
+callback = VideoCallback(VideoStreamTrack(), event_handler=None, context=Context("id"))
+incoming = VideoFrame.from_ndarray(np.zeros((720, 640), np.uint8), format="yuv420p")
+outgoing = []
+converted, encoded = threading.Event(), threading.Event()
+
+def loop_thread():
+    outgoing.append(callback.array_to_frame(np.zeros((480, 640, 3), np.uint8)))
+    # Last, as in mode="send", which makes no outgoing frames
+    callback.frame_to_array(incoming)
+    converted.set()
+    time.sleep(60)
+
+def encoder_thread():
+    converted.wait()
+    Vp8Encoder().encode(outgoing[0])
+    encoded.set()
+    time.sleep(60)
+
+for target in (loop_thread, encoder_thread):
+    threading.Thread(target=target, daemon=True).start()
+encoded.wait()
+pid = os.fork()
+if pid == 0:
+    os._exit(0)
+for _ in range(100):
+    if os.waitpid(pid, os.WNOHANG)[0]:
+        sys.exit(0)
+    time.sleep(0.1)
+os.kill(pid, 9)
+sys.exit("the forked process hung")
+"""
+        result = subprocess.run(
+            [sys.executable, "-W", "ignore", "-c", script],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert result.returncode == 0, result.stderr
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("kind", ["video", "receive-video", "audio"])
@@ -4555,9 +4615,12 @@ class TestVideoTracks:
         incoming.pts, incoming.time_base = 0, fractions.Fraction(1, 90000)
         cb.frame_queue.put_nowait(incoming)
         out = await cb.recv()
-        # Like the numpy arrays of gr.Image and gr.Video
+        # Like the numpy arrays of gr.Image and gr.Video; what is sent is
+        # yuv420p, which keeps colors up to rounding
         assert received[0][0, 0].tolist() == [255, 0, 0]
-        assert out.to_ndarray(format="rgb24")[0, 0].tolist() == [255, 0, 0]
+        assert out.to_ndarray(format="rgb24")[0, 0].tolist() == pytest.approx(
+            [255, 0, 0], abs=2
+        )
 
         def generate():
             yield red
@@ -4565,7 +4628,9 @@ class TestVideoTracks:
         track = ServerToClientVideo(generate, context=Context("id"))
         track.set_args([])
         frame = await track.recv()
-        assert frame.to_ndarray(format="rgb24")[0, 0].tolist() == [255, 0, 0]
+        assert frame.to_ndarray(format="rgb24")[0, 0].tolist() == pytest.approx(
+            [255, 0, 0], abs=2
+        )
 
     @pytest.mark.asyncio
     async def test_sync_handler_does_not_block_the_event_loop(self):
