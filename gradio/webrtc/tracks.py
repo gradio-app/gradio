@@ -54,7 +54,6 @@ from gradio.webrtc.utils import (
     GENERATOR_DONE,
     RECEIVE_AUDIO_BUFFER,
     SKIPPED_FRAME,
-    AudioResampler,
     HandlerContext,
     HandlerFailedError,
     current_channel,
@@ -585,9 +584,11 @@ class AudioCallback(AudioStreamTrack):
 
     def resample(self, frame: AudioFrame) -> Generator[AudioFrame, None, None]:
         """Converts `frame` to the handler's input layout and sample rate."""
+        import av
+
         if self._resampler is None:
             handler = self.event_handler
-            self._resampler = AudioResampler(
+            self._resampler = av.AudioResampler(
                 format="s16",
                 layout=handler.expected_layout,
                 rate=handler.input_sample_rate,

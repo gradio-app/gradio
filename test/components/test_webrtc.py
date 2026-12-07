@@ -4289,6 +4289,7 @@ from av import AudioFrame, VideoFrame
 from gradio.streaming import StreamHandler
 from gradio.streaming.utils import Context
 from gradio.webrtc.tracks import AudioCallback, VideoCallback
+from gradio.webrtc.utils import freeze_gc_in_forked_processes
 
 def video():
     callback = VideoCallback(VideoStreamTrack(), event_handler=None, context=Context("id"))
@@ -4331,6 +4332,8 @@ def audio():
     track.stop()
 
 globals()[sys.argv[1]]()
+# As when a stream starts
+freeze_gc_in_forked_processes()
 pid = os.fork()
 if pid == 0:
     gc.collect()
