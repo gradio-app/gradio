@@ -478,6 +478,7 @@ export function submit_over_webrtc(
 		// Only the kinds the stream takes (a gr.Video camera may also record
 		// the microphone for a video-only stream)
 		const taken = transport.input_media.join(" and ");
+		const any_of = transport.input_media.join(" or ");
 		const tracks =
 			media
 				?.getTracks()
@@ -486,7 +487,7 @@ export function submit_over_webrtc(
 		if (media && !tracks.length) {
 			// It would connect with nothing to send, and hold its slot
 			throw new Error(
-				`The stream takes ${taken}, but its MediaStream has no ${taken} track.`
+				`The stream takes ${taken}, but its MediaStream has no ${any_of} track.`
 			);
 		}
 		// e.g. a camera that stopped during an earlier stream or while this

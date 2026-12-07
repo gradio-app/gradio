@@ -881,8 +881,9 @@ class ConnectionManager:
     @staticmethod
     async def _drain(track: AudioCallback | HandlerVideoTrack) -> None:
         """
-        Runs a handler class whose output nobody plays (mode="send"): its
-        output still has to be read, or its AdditionalOutputs never reach the
+        Runs the track of a handler class whose output nobody plays (a kind
+        of media the stream does not send back): its output still has to be
+        read, or its AdditionalOutputs never reach the
         page, CloseStream never takes effect, and audio frames pile up.
         Frames it returns are dropped.
         """
@@ -895,8 +896,8 @@ class ConnectionManager:
 
     @staticmethod
     async def _start(track: AudioCallback | VideoCallback) -> None:
-        """Starts a track that nothing reads (mode="send"); one stopped
-        before it starts has nothing to report."""
+        """Starts a track whose output nobody plays and nothing needs to
+        read; one stopped before it starts has nothing to report."""
         try:
             await track.start()
         except (HandlerFailedError, MediaStreamError):

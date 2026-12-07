@@ -764,19 +764,43 @@ class TestWebRTC:
             # Audio in and video out, from a handler class: the output that
             # shows the video is picked, not inferred
             screen = gr.Video()
-            with pytest.raises(ValueError, match="needs an output to show"):
-                microphone.stream(
-                    AudioToVideo,
-                    inputs=[microphone],
-                    outputs=[screen],
-                    transport="webrtc",
-                )
+            # An output that could show what it sends back (here audio, which
+            # the microphone also takes) is not passed over either
+            for handler in (AudioToVideo, AudioToBoth):
+                with pytest.raises(ValueError, match="no media output for it"):
+                    microphone.stream(
+                        handler,
+                        inputs=[microphone],
+                        outputs=[screen, gr.Audio()],
+                        transport="webrtc",
+                    )
             microphone.stream(
                 AudioToVideo,
                 inputs=[microphone],
                 outputs=[screen],
                 transport=gr.WebRTCOptions(media_output=screen),
             )
+            # Only a media component shows the media
+            with pytest.raises(ValueError, match="gr.Audio, gr.Image or gr.Video"):
+                microphone.stream(
+                    AudioToVideo,
+                    inputs=[microphone],
+                    outputs=[slider],
+                    transport=gr.WebRTCOptions(media_output=slider),
+                )
+            # The camera's preview would show a stream without video
+            with pytest.raises(ValueError, match="needs video_emit"):
+                video.stream(
+                    VideoToAudio, inputs=[video], outputs=[video], transport="webrtc"
+                )
+            # A handler class streams from .stream() of its input
+            with pytest.raises(ValueError, match=r"\.stream\(\)"):
+                button.click(
+                    AudioToVideo,
+                    inputs=[microphone],
+                    outputs=[screen],
+                    transport="webrtc",
+                )
             # A set has no order to match the function's arguments by
             with pytest.raises(TypeError, match="list"):
                 camera.stream(
@@ -6416,6 +6440,22 @@ def test_a_server_webrtc_endpoint_marks_its_media_with_a_type_hint():
             api_stream(AudioOnly, **kwargs)
         with pytest.raises(ValueError, match="implements none"):
             api_stream(AsyncAudioVideoStreamHandler, **kwargs)
+
+        # Its emit methods share the outputs, so both or neither mark the media
+        class Disagree(Talk):
+            async def emit(self) -> str | None:  # ty: ignore[incompatible-method-override]  # a value, not audio
+                return None
+
+        with pytest.raises(ValueError, match="in both return hints, or in neither"):
+            api_stream(Disagree, **kwargs)
+
+        # A hint of the other kind of media
+        class Crossed(Talk):
+            async def video_emit(self) -> gr.AudioChunk | None:
+                return None
+
+        with pytest.raises(ValueError, match="marks its media with gr.VideoFrame"):
+            api_stream(Crossed, **kwargs)
 
         # Without a media type in the return hint, the emit methods update
         # the other outputs only
