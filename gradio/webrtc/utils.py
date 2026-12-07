@@ -8,6 +8,7 @@ inside the functions that need them.
 from __future__ import annotations
 
 import asyncio
+import errno
 import fractions
 import functools
 import inspect
@@ -268,6 +269,63 @@ def webrtc_error_handler(func: Callable) -> Callable:
     return async_wrapper if inspect.iscoroutinefunction(func) else sync_wrapper
 
 
+class AudioResampler:
+    """
+    `av.AudioResampler` with `frame_size`, whose filter graph has no worker
+    threads. PyAV leaves a resampler's graph to the garbage collector, which may
+    free it in a forked process (a ZeroGPU call, #14122), and freeing a graph
+    with worker threads there waits for them forever.
+    """
+
+    def __init__(self, format: str, layout: str, rate: int, frame_size: int):
+        self.format = format
+        self.layout = layout
+        self.rate = rate
+        self.frame_size = frame_size
+        self.graph: Any = None
+
+    def resample(self, frame: Any) -> list[Any]:
+        """The frames that `frame` completes, or what is left for None."""
+        import av.filter
+
+        if self.graph is None:
+            if frame is None:
+                return []
+            graph = av.filter.Graph()
+            graph.threads = 1
+            source = graph.add(
+                "abuffer",
+                sample_rate=str(frame.sample_rate),
+                sample_fmt=frame.format.name,
+                channel_layout=frame.layout.name,
+                **({"time_base": str(frame.time_base)} if frame.time_base else {}),
+            )
+            convert = graph.add(
+                "aformat",
+                sample_rates=str(self.rate),
+                sample_fmts=self.format,
+                channel_layouts=self.layout,
+            )
+            sink = graph.add("abuffersink")
+            source.link_to(convert)
+            convert.link_to(sink)
+            graph.configure()
+            graph.set_audio_frame_size(self.frame_size)
+            self.graph = graph
+        self.graph.push(frame)
+        frames = []
+        while True:
+            try:
+                frames.append(self.graph.pull())
+            except EOFError:
+                break
+            except av.FFmpegError as e:
+                if e.errno != errno.EAGAIN:
+                    raise
+                break
+        return frames
+
+
 async def player_worker_decode(
     next_frame: Callable,
     queue: asyncio.Queue,
@@ -290,7 +348,7 @@ async def player_worker_decode(
     resampler_rate: int | None = None
 
     def new_resampler():
-        return av.AudioResampler(
+        return AudioResampler(
             format="s16",
             layout="stereo",
             rate=sample_rate,

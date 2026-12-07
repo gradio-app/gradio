@@ -19,6 +19,7 @@ import pytest_asyncio
 
 pytest.importorskip("aiortc")
 
+import av
 from aiortc import (
     AudioStreamTrack,
     RTCPeerConnection,
@@ -4262,41 +4263,77 @@ class TestVideoTracks:
         assert np.abs(sent[:67, :101].astype(int) - array).max() <= 1
 
     @pytest.mark.skipif(not hasattr(os, "fork"), reason="Requires fork")
-    def test_a_process_forked_after_frames_were_converted_runs(self):
+    @pytest.mark.parametrize(
+        "case",
+        [
+            pytest.param(
+                "video",
+                marks=pytest.mark.skipif(
+                    int(av.__version__.split(".")[0]) < 19,
+                    reason="PyAV keeps a converter per thread from 19.0.0",
+                ),
+            ),
+            "audio",
+        ],
+    )
+    def test_a_process_forked_after_a_stream_converted_media_runs(self, case):
         # On ZeroGPU, a GPU call forks the server process while the threads
-        # that converted and encoded frames are still alive (#14122)
+        # that converted frames are alive, and before an ended stream is
+        # collected (#14122)
         script = """
-import os, sys, threading, time
+import gc, os, sys, threading, time
 import numpy as np
-from aiortc import VideoStreamTrack
+from aiortc import AudioStreamTrack, VideoStreamTrack
 from aiortc.codecs.vpx import Vp8Encoder
-from av import VideoFrame
+from av import AudioFrame, VideoFrame
+from gradio.streaming import StreamHandler
 from gradio.streaming.utils import Context
-from gradio.webrtc.tracks import VideoCallback
+from gradio.webrtc.tracks import AudioCallback, VideoCallback
 
-callback = VideoCallback(VideoStreamTrack(), event_handler=None, context=Context("id"))
-incoming = VideoFrame.from_ndarray(np.zeros((720, 640), np.uint8), format="yuv420p")
-outgoing = []
-converted, encoded = threading.Event(), threading.Event()
+def video():
+    callback = VideoCallback(VideoStreamTrack(), event_handler=None, context=Context("id"))
+    incoming = VideoFrame.from_ndarray(np.zeros((720, 640), np.uint8), format="yuv420p")
+    outgoing = []
+    converted, encoded = threading.Event(), threading.Event()
 
-def loop_thread():
-    outgoing.append(callback.array_to_frame(np.zeros((480, 640, 3), np.uint8)))
-    # Last, as in mode="send", which makes no outgoing frames
-    callback.frame_to_array(incoming)
-    converted.set()
-    time.sleep(60)
+    def convert():
+        outgoing.append(callback.array_to_frame(np.zeros((480, 640, 3), np.uint8)))
+        # Last, as in mode="send", which makes no outgoing frames
+        callback.frame_to_array(incoming)
+        converted.set()
+        time.sleep(60)
 
-def encoder_thread():
-    converted.wait()
-    Vp8Encoder().encode(outgoing[0])
-    encoded.set()
-    time.sleep(60)
+    def encode():
+        converted.wait()
+        Vp8Encoder().encode(outgoing[0])
+        encoded.set()
+        time.sleep(60)
 
-for target in (loop_thread, encoder_thread):
-    threading.Thread(target=target, daemon=True).start()
-encoded.wait()
+    for target in (convert, encode):
+        threading.Thread(target=target, daemon=True).start()
+    if not encoded.wait(30):
+        sys.exit("converting or encoding failed")
+
+class Handler(StreamHandler):
+    def receive(self, frame):
+        pass
+
+    def emit(self):
+        return None
+
+def audio():
+    # The track and its handler reference each other
+    gc.disable()
+    track = AudioCallback(AudioStreamTrack(), event_handler=Handler(), context=Context("id"))
+    frame = AudioFrame.from_ndarray(np.zeros((1, 1920), np.int16), format="s16", layout="stereo")
+    frame.sample_rate = 48000
+    list(track.resample(frame))
+    track.stop()
+
+globals()[sys.argv[1]]()
 pid = os.fork()
 if pid == 0:
+    gc.collect()
     os._exit(0)
 for _ in range(100):
     if os.waitpid(pid, os.WNOHANG)[0]:
@@ -4306,7 +4343,7 @@ os.kill(pid, 9)
 sys.exit("the forked process hung")
 """
         result = subprocess.run(
-            [sys.executable, "-W", "ignore", "-c", script],
+            [sys.executable, "-W", "ignore", "-c", script, case],
             check=False,
             capture_output=True,
             text=True,

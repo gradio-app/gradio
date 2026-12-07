@@ -54,6 +54,7 @@ from gradio.webrtc.utils import (
     GENERATOR_DONE,
     RECEIVE_AUDIO_BUFFER,
     SKIPPED_FRAME,
+    AudioResampler,
     HandlerContext,
     HandlerFailedError,
     current_channel,
@@ -328,9 +329,9 @@ class VideoCallback(VideoStreamTrack):
             # unprocessed (mirrored if need be)
             if self.latest_args is None and not self.mirror:
                 return frame
-            frame_array = self.frame_to_array(frame)
+            frame_array = await asyncio.to_thread(self.frame_to_array, frame)
             if self.latest_args is None:
-                unprocessed = self.array_to_frame(frame_array)
+                unprocessed = await asyncio.to_thread(self.array_to_frame, frame_array)
                 unprocessed.pts = frame.pts
                 unprocessed.time_base = frame.time_base
                 return unprocessed
@@ -363,7 +364,7 @@ class VideoCallback(VideoStreamTrack):
             else:
                 self.last_array = array
 
-            new_frame = self.array_to_frame(array)
+            new_frame = await asyncio.to_thread(self.array_to_frame, array)
             new_frame.pts = frame.pts
             new_frame.time_base = frame.time_base
             return new_frame
@@ -429,7 +430,7 @@ class HandlerVideoTrack(VideoCallback):
                 frame = self._newest(await self.frame_queue.get())
                 if frame is _STOPPED:
                     raise MediaStreamError
-                frame_array = self.frame_to_array(frame)
+                frame_array = await asyncio.to_thread(self.frame_to_array, frame)
                 handler = self.handler
                 if isinstance(
                     handler, AsyncAudioVideoStreamHandler | AsyncVideoStreamHandler
@@ -506,7 +507,7 @@ class HandlerVideoTrack(VideoCallback):
                 if self.thread_quit.is_set():
                     raise MediaStreamError
 
-            new_frame = self.array_to_frame(array)
+            new_frame = await asyncio.to_thread(self.array_to_frame, array)
             pts, time_base = await self.next_timestamp()
             new_frame.pts = pts
             new_frame.time_base = time_base
@@ -584,11 +585,9 @@ class AudioCallback(AudioStreamTrack):
 
     def resample(self, frame: AudioFrame) -> Generator[AudioFrame, None, None]:
         """Converts `frame` to the handler's input layout and sample rate."""
-        import av
-
         if self._resampler is None:
             handler = self.event_handler
-            self._resampler = av.AudioResampler(
+            self._resampler = AudioResampler(
                 format="s16",
                 layout=handler.expected_layout,
                 rate=handler.input_sample_rate,
@@ -876,7 +875,7 @@ class ServerToClientVideo(VideoStreamTrack):
                     break
                 await asyncio.sleep(EMPTY_EMIT_WAIT)
 
-            next_frame = self.array_to_frame(next_array)
+            next_frame = await asyncio.to_thread(self.array_to_frame, next_array)
             next_frame.pts = pts
             next_frame.time_base = time_base
             return next_frame
