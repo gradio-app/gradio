@@ -80,7 +80,11 @@ from gradio.exceptions import (
 )
 from gradio.helpers import create_tracker, skip, special_args
 from gradio.i18n import I18n, I18nData
-from gradio.node_server import node_proxy_forwarded_allow_ips, start_node_server
+from gradio.node_server import (
+    get_ssr_unavailable_reason,
+    node_proxy_forwarded_allow_ips,
+    start_node_server,
+)
 from gradio.route_utils import API_PREFIX, MediaStream, slugify
 from gradio.routes import INTERNAL_ROUTES, VERSION, App, Request
 from gradio.state_holder import SessionState, StateHolder
@@ -632,7 +636,10 @@ def _find_free_port(host: str, start: int, try_count: int = 100) -> int:
     for port in range(start, start + try_count):
         try:
             s = socket.socket()
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            # On Windows SO_REUSEADDR lets bind succeed on a port that another
+            # socket is listening on, so busy ports would look free.
+            if sys.platform != "win32":
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             s.bind((host if host != "0.0.0.0" else "127.0.0.1", port))
             s.close()
             return port
@@ -3149,19 +3156,52 @@ Received inputs:
                 self.head += "\n" + head_file.read()
 
     def _resolve_ssr_mode(
-        self, ssr_mode: bool | None, disable_when_multi_page: bool = True
+        self,
+        ssr_mode: bool | None,
+        disable_when_multi_page: bool = True,
+        default: bool = True,
     ) -> bool:
+        """
+        Resolves whether to render with SSR. An explicit `ssr_mode` wins, then the
+        GRADIO_SSR_MODE environment variable, then `default`. By default, SSR is only
+        used when a Node release with the latest security fixes is found; otherwise the
+        app silently falls back to client-side rendering. If SSR was explicitly
+        requested, an older Node release is still used (with a warning), and only a
+        missing Node install or SSR build falls back.
+        """
+        if ssr_mode is None and (
+            env_ssr_mode := os.getenv("GRADIO_SSR_MODE", "").strip()
+        ):
+            ssr_mode = env_ssr_mode.lower() == "true"
+        requested = ssr_mode is True
+        if ssr_mode is False or (ssr_mode is None and not default):
+            return False
         if disable_when_multi_page and len(self.config.get("pages", [])) > 1:
+            if requested:
+                warnings.warn(
+                    "SSR mode is not supported with multi-page apps when mounting on a FastAPI app. Disabling SSR mode.",
+                    UserWarning,
+                )
+            return False
+        if os.getenv("GRADIO_LOCAL_DEV_MODE") is not None:
+            # Dev mode renders through the vite dev server, so there's no Node build
+            # to check, and SSR stays opt-in.
+            return requested
+        self.node_path = os.environ.get("GRADIO_NODE_PATH", get_node_path())
+        reason = get_ssr_unavailable_reason(self.node_path)
+        if reason is None:
+            return True
+        if not requested:
+            return False
+        if get_ssr_unavailable_reason(self.node_path, check_version=False) is None:
             warnings.warn(
-                "SSR mode is not supported with multi-page apps when mounting on a FastAPI app. Disabling SSR mode.",
+                f"{reason} Using SSR mode anyway, since it was explicitly requested. "
+                "Upgrade Node to get the latest security fixes.",
                 UserWarning,
             )
-            return False
-        return (
-            ssr_mode
-            if ssr_mode is not None
-            else os.getenv("GRADIO_SSR_MODE", "False").lower() == "true"
-        )
+            return True
+        warnings.warn(f"{reason} Disabling SSR mode.", UserWarning)
+        return False
 
     def launch(
         self,
@@ -3261,7 +3301,7 @@ Received inputs:
             max_file_size: The maximum file size in bytes that can be uploaded. Can be a string of the form "<value><unit>", where value is any positive integer and unit is one of "b", "kb", "mb", "gb", "tb". If None, no limit is set.
             enable_monitoring: Enables traffic monitoring of the app through the /monitoring endpoint. By default is None, which enables this endpoint. If explicitly True, will also print the monitoring URL to the console. If False, will disable monitoring altogether.
             strict_cors: If True, prevents external domains from making requests to a Gradio server running on localhost. If False, allows requests to localhost that originate from localhost but also, crucially, from "null". This parameter should normally be True to prevent CSRF attacks but may need to be False when embedding a *locally-running Gradio app* using web components.
-            ssr_mode: If True, the Gradio app will be rendered using server-side rendering mode, which is typically more performant and provides better SEO, but this requires Node 24+ to be installed on the system. If False, the app will be rendered using client-side rendering mode. If None, will use GRADIO_SSR_MODE environment variable or default to False.
+            ssr_mode: If True, the Gradio app will be rendered using server-side rendering mode, which is typically more performant and provides better SEO, but this requires Node to be installed on the system (an older release than the supported Node versions is used with a warning). If False, the app will be rendered using client-side rendering mode. If None, will use the GRADIO_SSR_MODE environment variable if it is set, and otherwise use SSR mode whenever a supported Node release is installed, falling back to client-side rendering if it is not.
             pwa: If True, the Gradio app will be set up as an installable PWA (Progressive Web App). If set to None (default behavior), then the PWA feature will be enabled if this Gradio app is launched on Spaces, but not otherwise.
             i18n: An I18n instance containing custom translations, which are used to translate strings in our components (e.g. the labels of components or Markdown strings). This feature can only be used to translate static text in the frontend, not values in the backend.
             mcp_server: If True, the Gradio app will be set up as an MCP server and documented functions will be added as MCP tools. If None (default behavior), then the GRADIO_MCP_SERVER environment variable will be used to determine if the MCP server should be enabled.
@@ -3477,7 +3517,13 @@ Received inputs:
             )
             return TupleNoPrint((self.server_app, self.local_url, self.share_url))
 
-        self.ssr_mode = self._resolve_ssr_mode(ssr_mode, disable_when_multi_page=False)
+        # gr.Server apps have no UI for Node to render: the proxy would only forward
+        # requests to Python (and break WebSocket routes), so SSR stays opt-in there.
+        self.ssr_mode = self._resolve_ssr_mode(
+            ssr_mode,
+            disable_when_multi_page=False,
+            default=self.mode != "server",
+        )
 
         # Resolve num_workers early so we can pre-compute worker ports
         # and pass them to the Node proxy at startup.
@@ -3531,8 +3577,6 @@ Received inputs:
                 # port opens before the proxy's targets exist, and any
                 # traffic that arrives during the startup window receives a
                 # 502 from the proxy (observed on HF Spaces after #13366).
-                from gradio.http_server import INITIAL_PORT_VALUE, TRY_NUM_PORTS
-
                 python_host = server_name or os.getenv(
                     "GRADIO_SERVER_NAME", "127.0.0.1"
                 )
@@ -3545,21 +3589,11 @@ Received inputs:
                 if user_port is None and server_port is not None:
                     user_port = server_port
 
-                preferred_start = (
-                    user_port if user_port is not None else INITIAL_PORT_VALUE
-                )
-
-                # Reserve a free internal port for Python; Node will proxy
-                # non-static traffic here once it starts.
-                python_internal_port = _find_free_port(
-                    python_host, start=preferred_start + 1, try_count=TRY_NUM_PORTS
-                )
-
-                if static_worker_count:
-                    worker_start = python_internal_port + 1
-                    static_worker_ports = [
-                        worker_start + i for i in range(static_worker_count)
-                    ]
+                # Let the OS atomically assign Python an ephemeral port when
+                # uvicorn binds. Scanning from user_port + 1 allowed one app's
+                # hidden backend to claim a second app's explicit public port
+                # during simultaneous launches.
+                python_internal_port = 0
 
                 # Commit Python to the internal port now (so it can bind
                 # without contending with the user-facing port) and stash
@@ -3691,6 +3725,7 @@ Received inputs:
                     ports=worker_ports,
                 )
                 self._static_worker_pool.start()
+                static_worker_ports = self._static_worker_pool.ports
 
                 if not quiet:
                     print(
@@ -3703,6 +3738,8 @@ Received inputs:
             # window in which the proxy port was reachable but every
             # request resolved to a 502 from an unreachable upstream.
             if _pending_node_proxy_kwargs is not None:
+                _pending_node_proxy_kwargs["python_port"] = self.server_port
+                _pending_node_proxy_kwargs["static_worker_ports"] = static_worker_ports
                 self.node_server_name, self.node_process, self.node_port = (
                     start_node_server(
                         **_pending_node_proxy_kwargs,
