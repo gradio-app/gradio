@@ -301,19 +301,25 @@ StreamHandlerImpl = StreamHandler | AsyncStreamHandler
 )
 class AudioVideoStreamHandler(StreamHandler):
     """
-    Synchronous handler for streams that carry the camera and the microphone together, on a `gr.Video(sources=["webcam"])` among both the inputs and the outputs. Adds `video_receive()` and `video_emit()` to the audio methods of `StreamHandler`. The page must send both audio and video.
+    Synchronous handler for streams that carry audio and video, such as the camera and the microphone together on a `gr.Video(sources=["webcam"])` among both the inputs and the outputs. Adds `video_receive()` and `video_emit()` to the audio methods of `StreamHandler`. The stream takes and sends back only what the subclass implements: `receive()` takes audio from the page, `video_receive()` video, `emit()` sends audio back and `video_emit()` video. For example, a talking head implements `receive()` and `video_emit()`, and the page sends only its microphone. A subclass that implements all four takes and sends back both.
     Guides: create-immersive-demo
     """
 
-    @abstractmethod
-    def video_receive(self, frame: npt.NDArray[np.uint8]) -> None:
-        """Called with each incoming video frame as an RGB uint8 array. Frames that arrive while it runs are dropped except the newest. Parameters declared after `frame` get the latest values of the stream's other inputs, as in `receive()`."""
+    def receive(self, frame: tuple[int, npt.NDArray[np.int16]]) -> None:
+        """Called with each incoming audio frame, as `StreamHandler.receive()` is. Implement it for a stream that takes audio from the page."""
         pass
 
-    @abstractmethod
-    def video_emit(self) -> VideoEmitType:
-        """Returns the next value of the stream's outputs, as `emit()` does: the video frame (an RGB uint8 array) in the video output's place, `gr.skip()` for an output to leave unchanged, or None when nothing is ready yet."""
+    def emit(self) -> AudioEmitType:
+        """Returns the next value of the stream's outputs with audio in the media output's place, as `StreamHandler.emit()` does. Implement it for a stream that sends audio back."""
+        return None
+
+    def video_receive(self, frame: npt.NDArray[np.uint8]) -> None:
+        """Called with each incoming video frame as an RGB uint8 array. Frames that arrive while it runs are dropped except the newest. Parameters declared after `frame` get the latest values of the stream's other inputs, as in `receive()`. Implement it for a stream that takes video from the page."""
         pass
+
+    def video_emit(self) -> VideoEmitType:
+        """Returns the next value of the stream's outputs, as `emit()` does: the video frame (an RGB uint8 array) in the media output's place, `gr.skip()` for an output to leave unchanged, or None when nothing is ready yet. Implement it for a stream that sends video back."""
+        return None
 
 
 @document(
@@ -332,15 +338,21 @@ class AsyncAudioVideoStreamHandler(AsyncStreamHandler):
     Guides: create-immersive-demo
     """
 
-    @abstractmethod
+    async def receive(self, frame: tuple[int, npt.NDArray[np.int16]]) -> None:
+        """Called with each incoming audio frame, as `AudioVideoStreamHandler.receive()` is."""
+        pass
+
+    async def emit(self) -> AudioEmitType:
+        """Returns the next value of the stream's outputs, as `AudioVideoStreamHandler.emit()` does."""
+        return None
+
     async def video_receive(self, frame: npt.NDArray[np.uint8]) -> None:
         """Called with each incoming video frame, as `AudioVideoStreamHandler.video_receive()` is."""
         pass
 
-    @abstractmethod
     async def video_emit(self) -> VideoEmitType:
         """Returns the next value of the stream's outputs, as `AudioVideoStreamHandler.video_emit()` does."""
-        pass
+        return None
 
 
 @document(

@@ -131,8 +131,8 @@ export interface NegotiateOptions {
 	webrtc_id: string;
 	/** Local media to send, or null when only receiving. */
 	stream: MediaStream | null;
-	/** Track kind to receive when no local stream is sent. */
-	modality: "video" | "audio";
+	/** The kinds of media to receive without sending them. */
+	receive: ("video" | "audio")[];
 	rtp_params?: Record<string, any>;
 	/** Whether the server should mirror the frames, as a webcam preview is. */
 	mirror?: boolean;
@@ -152,7 +152,7 @@ export async function negotiate_webrtc({
 	offer,
 	webrtc_id,
 	stream,
-	modality,
+	receive,
 	rtp_params = {},
 	mirror = false,
 	on_open = () => {},
@@ -182,8 +182,9 @@ export async function negotiate_webrtc({
 				await sender.setParameters({ ...params, ...rtp_params });
 			}
 		}
-	} else {
-		pc.addTransceiver(modality, { direction: "recvonly" });
+	}
+	for (const kind of receive) {
+		pc.addTransceiver(kind, { direction: "recvonly" });
 	}
 
 	pc.onicecandidate = ({ candidate }) => {
@@ -476,18 +477,16 @@ export function submit_over_webrtc(
 		if (stopped || id !== webrtc_id) return;
 		// Only the kinds the stream takes (a gr.Video camera may also record
 		// the microphone for a video-only stream)
+		const taken = transport.input_media.join(" and ");
 		const tracks =
 			media
 				?.getTracks()
-				.filter(
-					(t) =>
-						transport.modality === "audio-video" ||
-						t.kind === transport.modality
-				) ?? [];
+				.filter((t) => (transport.input_media as string[]).includes(t.kind)) ??
+			[];
 		if (media && !tracks.length) {
 			// It would connect with nothing to send, and hold its slot
 			throw new Error(
-				`The stream takes ${transport.modality}, but its MediaStream has no ${transport.modality} track.`
+				`The stream takes ${taken}, but its MediaStream has no ${taken} track.`
 			);
 		}
 		// e.g. a camera that stopped during an earlier stream or while this
@@ -540,7 +539,10 @@ export function submit_over_webrtc(
 			offer: (body) => this.webrtc_offer(body),
 			webrtc_id: id,
 			stream: media && new MediaStream(tracks),
-			modality: transport.modality as "video" | "audio",
+			// e.g. the video of a stream that takes the microphone
+			receive: transport.output_media.filter(
+				(kind) => !transport.input_media.includes(kind)
+			),
 			rtp_params: transport.rtp_params,
 			// The frames reach the function as the mirrored preview showed them
 			mirror: (_event_data as any)?.mirror === true,

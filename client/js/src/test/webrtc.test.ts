@@ -269,7 +269,7 @@ describe("WebRTC connection", () => {
 			offer,
 			webrtc_id: "id",
 			stream: null,
-			modality: "video"
+			receive: ["video"]
 		});
 		const candidate = (text: string) => ({
 			candidate: text,
@@ -370,10 +370,11 @@ const turn = {
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 const send_receive = {
 	type: "webrtc" as const,
-	modality: "video" as const,
 	mode: "send-receive" as const,
 	media_input: 0,
-	media_output: 0
+	media_output: 0,
+	input_media: ["video" as const],
+	output_media: ["video" as const]
 };
 
 describe("submit() of a stream with transport='webrtc'", () => {
@@ -880,7 +881,7 @@ describe("submit() of a stream with transport='webrtc'", () => {
 			client,
 			"/generate",
 			[1],
-			{ ...send_receive, mode: "receive", media_input: null },
+			{ ...send_receive, mode: "receive", media_input: null, input_media: [] },
 			{},
 			null,
 			true,
@@ -960,7 +961,7 @@ describe("submit() of a stream with transport='webrtc'", () => {
 			client,
 			"/generate",
 			[0.5],
-			{ ...send_receive, mode: "receive", media_input: null },
+			{ ...send_receive, mode: "receive", media_input: null, input_media: [] },
 			{ media },
 			null,
 			true
@@ -970,6 +971,28 @@ describe("submit() of a stream with transport='webrtc'", () => {
 		await vi.waitFor(() => expect(client.webrtc_offer).toHaveBeenCalled());
 		expect(add).toHaveBeenCalledWith("video", { direction: "recvonly" });
 		expect(FakePeerConnection.instances[0].senders).toEqual([]);
+	});
+
+	it("a stream that takes one kind of media and sends back another sends the first and asks for the second", async () => {
+		const add = vi.spyOn(FakePeerConnection.prototype, "addTransceiver");
+		// e.g. a talking head: the microphone in, video out
+		const media = new FakeMediaStream([new FakeTrack("audio")]);
+		submit_over_webrtc.call(
+			client,
+			"/talk",
+			[media],
+			{ ...send_receive, input_media: ["audio"], output_media: ["video"] },
+			undefined,
+			null,
+			true
+		);
+		job.send(turn);
+		await vi.waitFor(() => expect(client.webrtc_offer).toHaveBeenCalled());
+		expect(add).toHaveBeenCalledWith("video", { direction: "recvonly" });
+		expect(add).not.toHaveBeenCalledWith("audio", expect.anything());
+		expect(
+			FakePeerConnection.instances[0].senders.map((s: any) => s.track.kind)
+		).toEqual(["audio"]);
 	});
 
 	it.skipIf(typeof window === "undefined")(
