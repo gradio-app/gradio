@@ -1338,7 +1338,10 @@ class ConnectionManager:
             # Its handler starts with the audio track; a camera alone streams
             # from a gr.Image or a plain function
             if self.input_media == {"audio", "video"}:
-                rejected.append("This stream takes audio and video: offer both tracks.")
+                rejected.append(
+                    "This stream takes audio and video: offer both tracks as "
+                    "sendrecv or sendonly."
+                )
             elif missing[0] in self.input_media:
                 rejected.append(
                     f"This stream takes {missing[0]} from the page: offer the "

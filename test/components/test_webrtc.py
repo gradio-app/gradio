@@ -6296,6 +6296,7 @@ def test_a_server_webrtc_endpoint_marks_its_media_with_a_type_hint():
 
     import numpy as np
 
+    from gradio.streaming.handlers import VideoEmitType
     from gradio.webrtc.transport import api_stream
 
     def echo(frame: gr.VideoFrame, x: float) -> tuple[gr.VideoFrame, float]:
@@ -6469,6 +6470,18 @@ def test_a_server_webrtc_endpoint_marks_its_media_with_a_type_hint():
 
         with pytest.raises(ValueError, match="at the same place"):
             api_stream(Misplaced, **kwargs)
+
+        # The base class's hint, as an IDE copies it, does not count
+        class Copied(Talk):
+            async def emit(self) -> tuple[gr.AudioChunk, str] | None:
+                return None
+
+            async def video_emit(self) -> VideoEmitType:  # ty: ignore[incompatible-method-override]  # the base class's own hint
+                return None
+
+        stream_fn, _ = api_stream(Copied, **kwargs)
+        assert stream_fn.transport is not None
+        assert stream_fn.transport["output_media"] == ["audio", "video"]
 
         # Without a media type in the return hint, the emit methods update
         # the other outputs only

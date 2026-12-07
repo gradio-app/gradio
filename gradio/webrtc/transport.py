@@ -31,9 +31,11 @@ from gradio.streaming.handlers import (
     AsyncAudioVideoStreamHandler,
     AsyncStreamHandler,
     AsyncVideoStreamHandler,
+    AudioEmitType,
     AudioVideoStreamHandler,
     StreamHandler,
     StreamHandlerBase,
+    VideoEmitType,
     VideoStreamHandler,
 )
 from gradio.webrtc.endpoint import add_stream_event, check_turn, check_video_bitrate
@@ -130,18 +132,20 @@ _MEDIA_HINTS: dict[Any, str] = {
 }
 
 
-def _av_returns(cls: Any, emitting: list[str]) -> tuple[list, str | None]:
+def _av_returns(cls: Any, emitting: list[str]) -> list:
     """The output types of an AudioVideoStreamHandler endpoint, from the
-    return hint of its emit methods (emit()'s when both carry the media), and
-    the kind of the method they come from. Both return the same outputs, so
-    when both are hinted, both or neither mark the media, at the same place,
-    each with its own kind."""
+    return hint of its emit methods (emit()'s when both carry the media). Both
+    return the same outputs, so when both are hinted, both or neither mark the
+    media, at the same place, each with its own kind."""
     hinted = [
         (kind, _return_types(getattr(cls, method)))
         for kind, method in (("audio", "emit"), ("video", "video_emit"))
         if kind in emitting
     ]
-    hinted = [(kind, types) for kind, types in hinted if types]
+    # The base class's own hint, as an IDE copies it into an override, says
+    # nothing about the outputs
+    base = {"audio": [AudioEmitType], "video": [VideoEmitType]}
+    hinted = [(kind, types) for kind, types in hinted if types and types != base[kind]]
     marked = [h for h in hinted if any(t in _MEDIA_HINTS for t in h[1])]
     if marked and len(marked) < len(hinted):
         raise ValueError(
@@ -164,8 +168,7 @@ def _av_returns(cls: Any, emitting: list[str]) -> tuple[list, str | None]:
             f"{cls.__name__}.emit() and video_emit() return the same outputs: "
             "mark the media at the same place in both return hints."
         )
-    kind, types = (marked or hinted or [(None, [])])[0]
-    return types, kind
+    return (marked or hinted or [(None, [])])[0][1]
 
 
 def _no_media_output(fn: Any, kind: str, fix: str) -> ValueError:
@@ -556,7 +559,6 @@ def api_stream(
     taken: list[str] = []
     emitting: list[str] = []
     takes = ""
-    returns_kind: str | None = None
     # What the endpoint is named after and its hints are read from
     hinted = fn.fn if isinstance(fn, ReplyOnPause) else fn
     if isinstance(fn, ReplyOnPause):
@@ -579,7 +581,7 @@ def api_stream(
         params = [p for p in utils.get_function_params(receive) if p[0] != "self"]
         returns = _return_types(emit) if emit is not None else []
         if audio_video:
-            returns, returns_kind = _av_returns(cls, emitting)
+            returns = _av_returns(cls, emitting)
     elif (sent := _sent_inputs(fn)) is not None:
         # A generator sent the inputs' values: they are named and typed by
         # what it is sent, `Generator[outputs, inputs, None]`
