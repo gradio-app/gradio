@@ -539,7 +539,6 @@ export function submit_over_webrtc(
 			offer: (body) => this.webrtc_offer(body),
 			webrtc_id: id,
 			stream: media && new MediaStream(tracks),
-			// e.g. the video of a stream that takes the microphone
 			receive: transport.output_media.filter(
 				(kind) => !transport.input_media.includes(kind)
 			),

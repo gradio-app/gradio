@@ -834,8 +834,7 @@ class ConnectionManager:
         self.prepare_inputs = prepare_inputs
         self.mode = mode
         self.modality = modality
-        # The kinds of media the page sends and receives: by default the
-        # stream's own, as its mode has them
+        # By default the stream's own media, as its mode has them
         kinds: list[str] = (
             ["audio", "video"] if modality == "audio-video" else [modality]
         )

@@ -240,8 +240,6 @@ def blocks_stream(
     taken: list[str] = []
     sent: list[str] = []
     if av:
-        # The media it takes and sends back are those of the methods it
-        # implements, which the components must be able to send and show
         taken, sent = _av_media(fn)
         if isinstance(media, Audio):
             sends = taken == ["audio"]
@@ -504,7 +502,6 @@ def api_stream(
         media_schema = {"type": "object", "description": live}
     media_out_schema = media_schema
     if audio_video:
-        # The media it takes and the media it sends back can differ
 
         def described(kinds: list[str]) -> dict[str, Any]:
             return {
@@ -933,7 +930,6 @@ def transport_event(
         raise AttributeError("Cannot add a WebRTC stream outside of a Blocks.")
     mode = _mode(media_in, media_out)
     _check_fn(fn, mode, modality)
-    # The kinds of media the page sends and receives
     if _is_a(fn, (AudioVideoStreamHandler, AsyncAudioVideoStreamHandler)):
         input_media, output_media = _av_media(fn)
     else:

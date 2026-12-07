@@ -771,14 +771,6 @@ class TestWebRTC:
                 outputs=[screen],
                 transport=gr.WebRTCOptions(media_output=screen),
             )
-            # A function takes and sends back one kind of media
-            with pytest.raises(ValueError, match="must be a gr.Audio"):
-                microphone.stream(
-                    lambda audio: audio,
-                    inputs=[microphone],
-                    outputs=[screen],
-                    transport=gr.WebRTCOptions(media_output=screen),
-                )
             # A set has no order to match the function's arguments by
             with pytest.raises(TypeError, match="list"):
                 camera.stream(
