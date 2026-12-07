@@ -70,7 +70,6 @@ from gradio import (
     _components_package,
     caching,
     history,
-    launcher,
     page_template,
     route_utils,
     themes,
@@ -962,20 +961,16 @@ class App(FastAPI):
                     page=page,
                     route_path=(f"{API_PREFIX}/runs" if is_run_history else f"/{page}"),
                 )
-                page_html = render_page(
-                    template,
-                    config,
-                    gradio_api_info,
-                    base_url=("../../" if request.url.path.endswith("/") else "../")
-                    if is_run_history
-                    else "./",
+                return HTMLResponse(
+                    render_page(
+                        template,
+                        config,
+                        gradio_api_info,
+                        base_url=("../../" if request.url.path.endswith("/") else "../")
+                        if is_run_history
+                        else "./",
+                    )
                 )
-                if not is_run_history and getattr(blocks, "footer_links", None):
-                    page_html = launcher.inject_launcher(
-                        page_html.encode(),
-                        f"{root.rstrip('/')}{API_PREFIX}{launcher.SCRIPT_PATH}?mode=blocks",
-                    ).decode()
-                return HTMLResponse(page_html)
             except FileNotFoundError as err:
                 if not _components_package.is_installed():
                     # The Gradio UI is shipped by `gradio_components`. A `gr.Server`
@@ -1118,31 +1113,6 @@ class App(FastAPI):
                 return deep_link
             else:
                 return ""
-
-        @router.get(launcher.SCRIPT_PATH)
-        def launcher_script(
-            request: fastapi.Request, mode: Literal["blocks", "server"] = "server"
-        ):
-            """The Gradio launcher, which takes the place of the footer: on the
-            Blocks page (mode="blocks") and on the pages a `gr.Server` serves
-            itself (mode="server")."""
-            blocks = app.get_blocks()
-            links = launcher.launcher_links(
-                getattr(blocks, "footer_links", []),
-                mode=mode,
-                run_history=getattr(blocks, "run_history", True)
-                and (mode == "blocks" or _components_package.is_installed()),
-            )
-            root = route_utils.get_root_url(
-                request=request,
-                route_path=f"{API_PREFIX}{launcher.SCRIPT_PATH}",
-                root_path=app.root_path,
-            )
-            return Response(
-                launcher.launcher_script(links, root, mode),
-                media_type="text/javascript",
-                headers={"Cache-Control": "no-cache"},
-            )
 
         @router.get("/info/", dependencies=[Depends(login_check)])
         @router.get("/info", dependencies=[Depends(login_check)])

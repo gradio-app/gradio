@@ -100,6 +100,8 @@ app.launch()
 
 Open `http://localhost:7860` and you get your page, which calls the `hello` endpoint through [the Gradio JavaScript client](/guides/getting-started-with-the-js-client).
 
+Because the page connects with the JavaScript client, it also gets the Gradio launcher: a small tab in the bottom-right corner that shows the page's running and queued calls, and after a call, the code to make the same call from Python, JavaScript, cURL or an MCP client. Pass `footer_links=[]` to `launch()` to turn it off for the app, or `Client.connect(location.origin, { launcher: false })` to leave it off one page.
+
 ### Why static files?
 
 By default (outside of notebooks), a Gradio app runs in two processes:

@@ -1,83 +1,109 @@
 // The Gradio launcher is the tab in the bottom-right corner of an app's page
-// that shows the page's running events and the code for the last run. The
-// server adds it to the Blocks page. On a gr.Server's own page, the client
-// loads it when it connects and reports each event to it, so the launcher
-// doesn't have to watch the page's requests. A page opts out with
-// `Client.connect(url, { launcher: false })`, and an app with
-// `footer_links=[]`.
+// that shows the page's running events and the code for the last run, in
+// place of the footer. It ships with the client: when the client connects to
+// an app from the app's own page (the Blocks page, or a gr.Server app's own
+// frontend), it loads the launcher (../launcher/ui.ts) and reports each event
+// to it. Nothing is added to the page's HTML.
+//
+// An app turns it off with `footer_links=[]`, and a page with
+// `Client.connect(url, { launcher: false })`.
 
 import type { Config } from "../types";
+import type { Launcher, LauncherOptions } from "../launcher/ui";
 
-interface LauncherApi {
-	join(root: string, body: unknown, event_id: string): void;
-	message(msg: unknown): void;
-	destroy(): void;
-}
-
-type LauncherWindow = Window & {
-	__gradio_launcher?: LauncherApi;
-	__gradio_launcher_queue?: [keyof LauncherApi, ...unknown[]][];
-	__gradio_launcher_loaded?: boolean;
-	__GRADIO_LAUNCHER__?: unknown;
-	__GRADIO_LAUNCHER_DISABLED__?: boolean;
+const LINKS: Record<LauncherOptions["mode"], string[]> = {
+	blocks: ["api", "gradio", "settings", "runs"],
+	server: ["api", "gradio", "runs"]
 };
-
-const LAUNCHER_LINKS = ["api", "gradio", "runs"];
-// Events reported before the launcher loads wait for it, up to this many
+// Events reported while the launcher loads wait for it, up to this many
 const MAX_QUEUED = 500;
 
-function launcher_window(): LauncherWindow | null {
-	return typeof window === "undefined" || typeof document === "undefined"
-		? null
-		: (window as LauncherWindow);
+// Shared through `window`, so that every copy of the client on a page (the
+// Blocks page's and the page's own, say) uses the same launcher.
+interface LauncherState {
+	launcher: Launcher | null;
+	loading: boolean;
+	disabled: boolean;
+	queue: [keyof Launcher, ...unknown[]][];
 }
 
-function script_path(root: string): string {
-	return `${root.replace(/\/+$/, "")}/gradio_api/launcher.js`;
+type LauncherWindow = Window & { __gradio_launcher?: LauncherState };
+
+function launcher_state(): LauncherState | null {
+	if (typeof window === "undefined" || typeof document === "undefined")
+		return null;
+	const w = window as LauncherWindow;
+	return (w.__gradio_launcher ??= {
+		launcher: null,
+		loading: false,
+		disabled: false,
+		queue: []
+	});
 }
 
-/** Loads the launcher on a gr.Server app's own page, or removes it if
- * `enabled` is false. Blocks pages load it themselves, and a page on another
- * site that calls the app gets none. */
-export function mount_launcher(config: Config, enabled = true): void {
-	const w = launcher_window();
-	if (!w) return;
-	if (config.mode !== "server") return;
-	let origin: string;
+function is_own_page(config: Config): boolean {
 	try {
-		origin = new URL(config.root).origin;
+		return new URL(config.root).origin === window.location.origin;
 	} catch (e) {
-		return;
+		return false;
 	}
-	if (origin !== w.location.origin) return;
-	if (!enabled) {
-		w.__GRADIO_LAUNCHER_DISABLED__ = true;
-		delete w.__gradio_launcher_queue;
-		w.__gradio_launcher?.destroy();
-		return;
-	}
-	if (w.__GRADIO_LAUNCHER_DISABLED__) return;
-	if (!config.footer_links?.some((link) => LAUNCHER_LINKS.includes(link)))
-		return;
-	w.__gradio_launcher_queue ??= [];
-	if (w.__gradio_launcher_loaded || w.__GRADIO_LAUNCHER__) return;
-	const src = script_path(config.root);
-	if (document.querySelector(`script[src="${src}"]`)) return;
-	const script = document.createElement("script");
-	script.src = src;
-	document.head.appendChild(script);
 }
 
-function report(kind: keyof LauncherApi, ...args: unknown[]): void {
-	const w = launcher_window();
-	if (!w || w.__GRADIO_LAUNCHER_DISABLED__) return;
+/** What the launcher shows for this app, or null if the app has nothing for
+ * it to show. */
+export function launcher_options(config: Config): LauncherOptions | null {
+	const mode = config.mode === "server" ? "server" : "blocks";
+	const links = (config.footer_links || []).filter(
+		(link) =>
+			typeof link === "string" &&
+			LINKS[mode].includes(link) &&
+			(link !== "runs" || config.run_history !== false)
+	);
+	return links.length ? { links, root: config.root, mode } : null;
+}
+
+/** Shows the launcher if the page is the app's own and the app has links for
+ * it, or removes it from the page if `enabled` is false. Returns whether the
+ * page shows the launcher, so that the Blocks page can leave out its footer. */
+export function mount_launcher(config: Config, enabled = true): boolean {
+	const state = launcher_state();
+	// In Node, or a page on another site that calls the app
+	if (!state || !is_own_page(config)) return false;
+	if (!enabled) {
+		state.disabled = true;
+		state.queue = [];
+		state.launcher?.destroy();
+		state.launcher = null;
+		return false;
+	}
+	if (state.disabled) return false;
+	const options = launcher_options(config);
+	if (!options) return false;
+	if (state.launcher || state.loading) return true;
+	state.loading = true;
+	import("../launcher/ui")
+		.then(({ create_launcher }) => {
+			state.loading = false;
+			if (state.disabled) return;
+			state.launcher = create_launcher(options, config);
+			for (const [kind, ...args] of state.queue.splice(0))
+				(state.launcher[kind] as (...a: unknown[]) => void)(...args);
+		})
+		.catch(() => {
+			state.loading = false;
+			state.queue = [];
+		});
+	return true;
+}
+
+function report(kind: keyof Launcher, ...args: unknown[]): void {
+	const state = launcher_state();
+	if (!state || state.disabled) return;
 	try {
-		if (w.__gradio_launcher) {
-			(w.__gradio_launcher[kind] as (...a: unknown[]) => void)(...args);
-		} else if (w.__gradio_launcher_queue) {
-			// Only once a launcher is on its way: see `mount_launcher`
-			if (w.__gradio_launcher_queue.length < MAX_QUEUED)
-				w.__gradio_launcher_queue.push([kind, ...args]);
+		if (state.launcher) {
+			(state.launcher[kind] as (...a: unknown[]) => void)(...args);
+		} else if (state.loading && state.queue.length < MAX_QUEUED) {
+			state.queue.push([kind, ...args]);
 		}
 	} catch (e) {}
 }

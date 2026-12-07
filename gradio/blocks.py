@@ -36,6 +36,7 @@ from gradio import (
     _components_package,
     analytics,
     components,
+    launcher,
     networking,
     oauth,
     processing_utils,
@@ -2987,7 +2988,15 @@ Received inputs:
             "oauth_available": self.space_id is not None and self.expects_oauth,
             "enable_queue": True,  # launch attributes
             "show_error": getattr(self, "show_error", False),
-            "footer_links": getattr(self, "footer_links", []),
+            "footer_links": (
+                launcher.server_footer_links(
+                    getattr(self, "footer_links", []),
+                    runs_page=getattr(self, "run_history", True)
+                    and _components_package.is_installed(),
+                )
+                if self.mode == "server"
+                else getattr(self, "footer_links", [])
+            ),
             "run_history": getattr(self, "run_history", True),
             "is_colab": utils.colab_check(),
             "max_file_size": getattr(self, "max_file_size", None),

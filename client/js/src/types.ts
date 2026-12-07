@@ -392,10 +392,11 @@ export interface ClientOptions {
 	record_history?: boolean;
 	/**
 	 * Whether to show the Gradio launcher, the tab in the bottom-right corner
-	 * that shows this page's running events and the code for the last run.
-	 * Defaults to true, and only applies on a gr.Server app's own page in a
-	 * browser. false removes it from the page, including when the server added
-	 * it. The app can turn it off for everyone with `footer_links=[]`.
+	 * that shows this page's running events and the code for the last run, in
+	 * place of the footer. Defaults to true. It only appears in a browser, on
+	 * the app's own page (the Blocks page, or a gr.Server app's frontend), and
+	 * false keeps it off the whole page. The app can turn it off for everyone
+	 * with `footer_links=[]`.
 	 */
 	launcher?: boolean;
 }

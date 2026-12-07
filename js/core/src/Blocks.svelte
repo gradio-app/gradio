@@ -297,14 +297,17 @@
 	);
 	let settings_visible = $derived(search_params.get("view") === "settings");
 
-	// The Gradio launcher (gradio/launcher.js), loaded by the page, takes the
-	// place of the footer: the footer then only appears to stop a screen
-	// recording. The launcher opens the API docs and settings with a
-	// "gradio:launcher" event.
+	// The Gradio launcher, which @gradio/client shows when it connects from
+	// the app's own page, takes the place of the footer: the footer then only
+	// appears to stop a screen recording. The launcher opens the API docs and
+	// settings with a "gradio:launcher" event. When rendering on the server,
+	// the page will show it if the app has links for it.
 	const launcher =
 		typeof window === "undefined"
-			? footer_links.length > 0
-			: "__GRADIO_LAUNCHER__" in window;
+			? footer_links.some((link) =>
+					["api", "gradio", "settings", "runs"].includes(link)
+				)
+			: (app?.has_launcher ?? false);
 	let footer_items = $derived(launcher ? [] : footer_links);
 	let api_recorder_visible = $derived(
 		search_params.get("view") === "api-recorder" && footer_links.includes("api")

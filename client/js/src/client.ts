@@ -73,6 +73,9 @@ export class Client {
 	page: string | null = null;
 
 	config: Config | undefined;
+	/** Whether this page shows the Gradio launcher, the tab in the
+	 * bottom-right corner that takes the place of the footer. */
+	has_launcher = false;
 	api_prefix = "";
 	api_info: ApiInfo<JsApiData> | undefined;
 	api_map: Record<string, number> = {};
@@ -319,7 +322,10 @@ export class Client {
 			| undefined;
 		if (resolved?.config) {
 			const config = resolved.config;
-			mount_launcher(config, this.options.launcher !== false);
+			this.has_launcher = mount_launcher(
+				config,
+				this.options.launcher !== false
+			);
 			if (config.resume_sessions === false && this.options.resume_sessions) {
 				// The app turned resuming off (`launch(resume_sessions=False)`), so
 				// every page load starts a new session, as before Gradio 7
