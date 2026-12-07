@@ -320,7 +320,7 @@ def track(request: gr.Request) -> Generator[gr.VideoFrame, Inputs, None]:
         inputs = yield model(inputs.frame, inputs.prompt)
 ```
 
-A plain `tuple[...]` works too, with parameters named `input_0`, `input_1`, and so on. For full-duplex audio, decorate a handler class from `gradio.streaming` (such as `AsyncStreamHandler`) instead of a function: the hints on its `receive()` and `emit()` mark the media. An `AudioVideoStreamHandler` streams audio and video, and takes and sends back only the media of the methods it implements: a talking head implements `receive()` for the microphone and `video_emit()` for the video it sends back, and the page sends only its microphone. The hints go on those methods (on the audio ones when it takes or sends both). This needs the `webrtc` extra: `pip install "gradio[webrtc]"`.
+A plain `tuple[...]` works too, with parameters named `input_0`, `input_1`, and so on. For full-duplex audio, decorate a handler class from `gradio.streaming` (such as `AsyncStreamHandler`) instead of a function: the hints on its `receive()` and `emit()` mark the media. An `AudioVideoStreamHandler` streams audio and video: it takes the media of the receive methods it implements, and its `emit()` and `video_emit()` send their media back when their return hint has a `gr.AudioChunk` or `gr.VideoFrame` (without one, they update the other outputs only). A talking head implements `receive()` for the microphone and `video_emit()` for the video it sends back, and the page sends only its microphone. The hints go on those methods (on the audio ones when it implements both). This needs the `webrtc` extra: `pip install "gradio[webrtc]"`.
 
 ```python
 import numpy as np

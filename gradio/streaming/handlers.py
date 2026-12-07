@@ -301,7 +301,7 @@ StreamHandlerImpl = StreamHandler | AsyncStreamHandler
 )
 class AudioVideoStreamHandler(StreamHandler):
     """
-    Synchronous handler for streams that carry audio and video, such as the camera and the microphone together on a `gr.Video(sources=["webcam"])` among both the inputs and the outputs. Adds `video_receive()` and `video_emit()` to the audio methods of `StreamHandler`. The stream takes and sends back only what the subclass implements: `receive()` takes audio from the page, `video_receive()` video, `emit()` sends audio back and `video_emit()` video. For example, a talking head implements `receive()` and `video_emit()`, and the page sends only its microphone. A subclass that implements all four takes and sends back both.
+    Synchronous handler for streams that carry audio and video, such as the camera and the microphone together on a `gr.Video(sources=["webcam"])` among both the inputs and the outputs. Adds `video_receive()` and `video_emit()` to the audio methods of `StreamHandler`. Implement the methods of the media the stream takes and sends back: `receive()` takes audio from the page and `video_receive()` video; `emit()` and `video_emit()` return the outputs, with audio and video for the stream's media output when it has one, and the other outputs either way. For example, a talking head that takes a `gr.Audio` microphone and plays its frames in a `gr.Video` picked with `gr.WebRTCOptions(media_output=...)` implements `receive()` and `video_emit()`, and the page sends only its microphone. A subclass that implements all four takes and sends back both.
     Guides: create-immersive-demo
     """
 
@@ -310,7 +310,7 @@ class AudioVideoStreamHandler(StreamHandler):
         pass
 
     def emit(self) -> AudioEmitType:
-        """Returns the next value of the stream's outputs with audio in the media output's place, as `StreamHandler.emit()` does. Implement it for a stream that sends audio back."""
+        """Returns the next value of the stream's outputs with audio in the media output's place, as `StreamHandler.emit()` does. Implement it to send audio back, or to update the stream's other outputs."""
         return None
 
     def video_receive(self, frame: npt.NDArray[np.uint8]) -> None:
@@ -318,7 +318,7 @@ class AudioVideoStreamHandler(StreamHandler):
         pass
 
     def video_emit(self) -> VideoEmitType:
-        """Returns the next value of the stream's outputs, as `emit()` does: the video frame (an RGB uint8 array) in the media output's place, `gr.skip()` for an output to leave unchanged, or None when nothing is ready yet. Implement it for a stream that sends video back."""
+        """Returns the next value of the stream's outputs, as `emit()` does: the video frame (an RGB uint8 array) in the media output's place, `gr.skip()` for an output to leave unchanged, or None when nothing is ready yet. Implement it to send video back, or to update the stream's other outputs."""
         return None
 
 

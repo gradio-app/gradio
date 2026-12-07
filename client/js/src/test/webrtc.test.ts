@@ -975,6 +975,8 @@ describe("submit() of a stream with transport='webrtc'", () => {
 
 	it("a stream that takes one kind of media and sends back another sends the first and asks for the second", async () => {
 		const add = vi.spyOn(FakePeerConnection.prototype, "addTransceiver");
+		// The spy of an earlier test, with its calls
+		add.mockClear();
 		// e.g. a talking head: the microphone in, video out
 		const media = new FakeMediaStream([new FakeTrack("audio")]);
 		submit_over_webrtc.call(

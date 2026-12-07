@@ -817,6 +817,7 @@ class ConnectionManager:
         allow_extra_tracks: bool,
         input_media: list[str] | None = None,
         output_media: list[str] | None = None,
+        emitting: list[str] | None = None,
         server_rtc_configuration: dict[str, Any] | None,
         on_time_limit: Literal["rejoin", "stop"] = "rejoin",
         video_bitrate: dict[str, int] | None = None,
@@ -844,6 +845,9 @@ class ConnectionManager:
             output_media = kinds if mode != "send" else []
         self.input_media = set(input_media)
         self.output_media = set(output_media)
+        # The kinds whose emit method runs: of an audio and video handler,
+        # those it implements, which also update the other outputs
+        self.emitting = set(kinds if emitting is None else emitting)
         self.time_limit = time_limit
         self.on_time_limit: Literal["rejoin", "stop"] = on_time_limit
         self.allow_extra_tracks = allow_extra_tracks
@@ -888,6 +892,15 @@ class ConnectionManager:
             except (HandlerFailedError, MediaStreamError):
                 # A failed handler has already ended the stream
                 return
+
+    @staticmethod
+    async def _start(track: AudioCallback | VideoCallback) -> None:
+        """Starts a track that nothing reads (mode="send"); one stopped
+        before it starts has nothing to report."""
+        try:
+            await track.start()
+        except (HandlerFailedError, MediaStreamError):
+            return
 
     @staticmethod
     async def _discard(track: MediaStreamTrack) -> None:
@@ -1177,8 +1190,7 @@ class ConnectionManager:
                     set_additional_outputs=set_outputs,
                     context=context,
                     inputs=inputs,
-                    emits=self.modality != "audio-video"
-                    or "audio" in self.output_media,
+                    emits="audio" in self.emitting,
                 )
             else:
                 extra_track(
@@ -1201,11 +1213,14 @@ class ConnectionManager:
                 pc.addTrack(cb)
             elif (isinstance(cb, AudioCallback) and cb.emits) or (
                 isinstance(cb, HandlerVideoTrack)
-                and isinstance(handler, VideoStreamHandler | AsyncVideoStreamHandler)
+                and (
+                    isinstance(handler, VideoStreamHandler | AsyncVideoStreamHandler)
+                    or "video" in self.emitting
+                )
             ):
                 self._spawn(self._drain(cb))
             else:
-                self._spawn(cb.start())
+                self._spawn(self._start(cb))
 
         if self.mode == "receive":
             cb: Track
@@ -1303,9 +1318,21 @@ class ConnectionManager:
         from aiortc.sdp import SessionDescription
 
         media = SessionDescription.parse(offer.sdp).media
-        missing = sorted(
-            (self.input_media | self.output_media) - {m.kind for m in media}
-        )
+
+        def own(kind: str) -> Any:
+            return next((m for m in media if m.kind == kind), None)
+
+        # A kind it takes must come from the page, and one it only sends back
+        # must reach it
+        missing = [
+            kind
+            for kind in sorted(self.input_media)
+            if own(kind) is None or own(kind).direction not in ("sendrecv", "sendonly")
+        ] + [
+            kind
+            for kind in sorted(self.output_media - self.input_media)
+            if own(kind) is None or own(kind).direction == "inactive"
+        ]
         if self.modality == "audio-video" and missing:
             # Its handler starts with the audio track; a camera alone streams
             # from a gr.Image or a plain function
@@ -1313,7 +1340,8 @@ class ConnectionManager:
                 rejected.append("This stream takes audio and video: offer both tracks.")
             elif missing[0] in self.input_media:
                 rejected.append(
-                    f"This stream takes {missing[0]}: offer a {missing[0]} track."
+                    f"This stream takes {missing[0]} from the page: offer the "
+                    f"{missing[0]} track as sendrecv or sendonly."
                 )
             else:
                 rejected.append(
@@ -1327,8 +1355,7 @@ class ConnectionManager:
             # bound; a kind it only sends back would never reach the page.
             # Extra tracks are dealt with by extra_track.
             for kind in sorted(self.output_media):
-                own = next((m for m in media if m.kind == kind), None)
-                if own is None or own.direction != "sendonly":
+                if own(kind) is None or own(kind).direction != "sendonly":
                     continue
                 rejected.append(
                     "This stream sends its media back: offer the track as "
