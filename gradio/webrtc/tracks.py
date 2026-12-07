@@ -327,8 +327,19 @@ class VideoCallback(VideoStreamTrack):
             # Until the values of the extra inputs arrive, the frame goes back
             # unprocessed (mirrored if need be)
             if self.latest_args is None and not self.mirror:
-                return frame
+                if frame.format.name == "yuv420p":
+                    return frame
+                # Converted here rather than by aiortc's encoders, as in rgb_frame
+                unprocessed = await asyncio.to_thread(
+                    frame.reformat, format="yuv420p", threads=1
+                )
+                unprocessed.pts = frame.pts
+                unprocessed.time_base = frame.time_base
+                return unprocessed
             frame_array = await asyncio.to_thread(self.frame_to_array, frame)
+            if self.thread_quit.is_set():
+                # Stopped while the frame was converted
+                raise MediaStreamError
             if self.latest_args is None:
                 unprocessed = await asyncio.to_thread(self.array_to_frame, frame_array)
                 unprocessed.pts = frame.pts
@@ -430,6 +441,9 @@ class HandlerVideoTrack(VideoCallback):
                 if frame is _STOPPED:
                     raise MediaStreamError
                 frame_array = await asyncio.to_thread(self.frame_to_array, frame)
+                if self.thread_quit.is_set():
+                    # Stopped while the frame was converted
+                    break
                 handler = self.handler
                 if isinstance(
                     handler, AsyncAudioVideoStreamHandler | AsyncVideoStreamHandler
@@ -506,7 +520,11 @@ class HandlerVideoTrack(VideoCallback):
                 if self.thread_quit.is_set():
                     raise MediaStreamError
 
-            new_frame = await asyncio.to_thread(self.array_to_frame, array)
+            if self.mode == "send":
+                # Nothing plays the output (see ConnectionManager._drain)
+                return None
+            # A copy, as the handler may write into its array again meanwhile
+            new_frame = await asyncio.to_thread(self.array_to_frame, np.array(array))
             pts, time_base = await self.next_timestamp()
             new_frame.pts = pts
             new_frame.time_base = time_base

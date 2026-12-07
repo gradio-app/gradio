@@ -4339,8 +4339,10 @@ if pid == 0:
     gc.collect()
     os._exit(0)
 for _ in range(100):
-    if os.waitpid(pid, os.WNOHANG)[0]:
-        sys.exit(0)
+    done, status = os.waitpid(pid, os.WNOHANG)
+    if done:
+        code = os.waitstatus_to_exitcode(status)
+        sys.exit(0 if code == 0 else f"the forked process failed: {code}")
     time.sleep(0.1)
 os.kill(pid, 9)
 sys.exit("the forked process hung")
@@ -4631,6 +4633,16 @@ sys.exit("the forked process hung")
         assert [o.args for o in outputs] == [(1,)]
         track.stop()
         await asyncio.wait_for(track.process_task, 2)
+
+    @pytest.mark.asyncio
+    async def test_a_frame_sent_back_unprocessed_is_in_the_encoders_format(self):
+        cb = self.callback(flip)
+        # Before the values of the extra inputs arrive
+        cb.latest_args = None
+        cb.frame_queue.put_nowait(video_frame(3000))
+        out = await cb.recv()
+        assert out.format.name == "yuv420p"
+        assert out.pts == 3000
 
     @pytest.mark.asyncio
     async def test_frames_are_rgb_both_ways(self):

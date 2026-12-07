@@ -270,6 +270,40 @@ def webrtc_error_handler(func: Callable) -> Callable:
     return async_wrapper if inspect.iscoroutinefunction(func) else sync_wrapper
 
 
+class _GCPausedForForks:
+    """
+    Pauses automatic collection from right before a fork until the child has
+    frozen what it inherited, so that the child never collects before. An app's
+    own gc.disable() is kept.
+    """
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.forks = 0
+        self.was_enabled = False
+
+    def before(self) -> None:
+        with self.lock:
+            if self.forks == 0:
+                self.was_enabled = gc.isenabled()
+                gc.disable()
+            self.forks += 1
+
+    def after_in_parent(self) -> None:
+        with self.lock:
+            self.forks -= 1
+            if self.forks == 0 and self.was_enabled:
+                gc.enable()
+
+    def after_in_child(self) -> None:
+        # Only this thread exists here, and another one may have held the lock
+        self.lock = threading.Lock()
+        self.forks = 0
+        gc.freeze()
+        if self.was_enabled:
+            gc.enable()
+
+
 @functools.cache
 def freeze_gc_in_forked_processes() -> None:
     """
@@ -277,10 +311,16 @@ def freeze_gc_in_forked_processes() -> None:
     call, #14122) away from what existed before the fork. An ended stream's
     FFmpeg objects, such as its audio resamplers, can be left to the collector,
     and freeing one waits for its worker threads, which a forked process does
-    not have. They stay for this process's own collector instead.
+    not have. They stay for this process's own collector instead. In a forked
+    process, `gc.get_objects()` and `gc.get_referrers()` do not list them.
     """
     if hasattr(os, "register_at_fork"):
-        os.register_at_fork(after_in_child=gc.freeze)
+        paused = _GCPausedForForks()
+        os.register_at_fork(
+            before=paused.before,
+            after_in_parent=paused.after_in_parent,
+            after_in_child=paused.after_in_child,
+        )
 
 
 async def player_worker_decode(
