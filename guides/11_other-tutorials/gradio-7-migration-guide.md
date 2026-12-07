@@ -6,6 +6,18 @@ This guide covers migration changes for the upcoming Gradio 7 release.
 
 Gradio 7 and its Python client require Python 3.11 or newer. Python 3.10 is no longer supported.
 
+## Server-side rendering is enabled by default with a supported Node release
+
+Gradio 7 uses server-side rendering (SSR) by default when Node 22.23.4+, 24.22.1+ or 26.12.1+ is installed. Without one of these releases, apps continue to use client-side rendering. `gr.Server` apps and apps mounted with `gr.mount_gradio_app` remain opt-in because they do not benefit from starting a Node front proxy automatically.
+
+To keep client-side rendering even when a supported Node release is installed, pass `ssr_mode=False` to `launch()` or set:
+
+```sh
+export GRADIO_SSR_MODE="False"
+```
+
+An explicit `ssr_mode=True` (or `GRADIO_SSR_MODE="True"`) can still use an older Node release, but Gradio warns that the release does not include the security fixes required for SSR by default. If Node or the SSR build is missing, Gradio falls back to client-side rendering.
+
 ## Components are installed with `gradio[components]`
 
 `pip install gradio` now installs only the core of Gradio: the server, the queue, the API engine, the client and `gr.Server`. Everything that builds a user interface is in a separate package, `gradio_components`:
