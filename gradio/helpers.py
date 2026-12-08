@@ -1164,12 +1164,18 @@ def special_args(
             and issubclass(type_hint, EventData)
         ):
             event_data_index = i
-            if inputs is not None and event_data is not None:
-                # File paths in events from a loaded app belong to the upstream
-                # container. The upstream app validates them before its handler.
-                if not getattr(event_data.target, "proxy_url", None):
-                    processing_utils.check_all_files_in_cache(event_data._data)
-                inputs.insert(i, type_hint(event_data.target, event_data._data))
+            if inputs is not None:
+                event_value = None
+                if event_data is None:
+                    if param.default is not param.empty:
+                        event_value = param.default
+                else:
+                    # File paths in events from a loaded app belong to the upstream
+                    # container. The upstream app validates them before its handler.
+                    if not getattr(event_data.target, "proxy_url", None):
+                        processing_utils.check_all_files_in_cache(event_data._data)
+                    event_value = type_hint(event_data.target, event_data._data)
+                inputs.insert(i, event_value)
         elif (
             type_hint
             and get_origin(type_hint) is None

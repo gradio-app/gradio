@@ -1203,6 +1203,14 @@ def test_header_is_inserted_before_inputs():
     assert inputs == ["anon", "Hello"]
 
 
+def test_event_data_without_an_event_is_inserted_before_inputs():
+    def foo(evt: gr.EventData, text: str):
+        return text
+
+    inputs, *_ = helpers.special_args(foo, inputs=["hi"])
+    assert inputs == [None, "hi"]
+
+
 def test_expired_oauth_token_is_not_injected():
     def foo(token: gr.OAuthToken | None):
         return token
