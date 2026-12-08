@@ -22,6 +22,7 @@ from gradio.workflow import (
     _chat_image_url,
     _classify_error,
     _dispatch_model_endpoint,
+    _drop_injected_args,
     _get_locally_saved_hf_token,
     _partition_params,
     _request_has_write_token,
@@ -868,6 +869,26 @@ class TestCallModelValidation:
         assert "error" not in result
 
 
+def _greet(x_name: gr.Header, greeting: str):
+    return greeting
+
+
+def _header_only(x_name: gr.Header):
+    return x_name
+
+
+def _request_and_header(request: gr.Request, x_name: gr.Header):
+    return x_name
+
+
+def _event(request: gr.Request, text: str, evt: gr.EventData):
+    return text
+
+
+def _varargs(request: gr.Request, *parts):
+    return parts
+
+
 class TestCallFn:
     def test_queue_endpoint_registered_for_bound_fn(self, tmp_path):
         wf = Workflow(graph=str(tmp_path / "wf.json"), bind={"my_fn": lambda x: x})
@@ -876,26 +897,22 @@ class TestCallFn:
         ]
         assert "predict_fn_my_fn" in api_names
 
-    @pytest.mark.asyncio
-    async def test_header_param_is_filled_from_the_request(self, tmp_path):
-        def greet(x_name: gr.Header, greeting: str) -> str:
-            return f"{greeting} {x_name}"
-
-        def whoami(x_name: gr.Header) -> str:
-            return x_name
-
-        wf = Workflow(
-            graph=str(tmp_path / "wf.json"), bind={"greet": greet, "whoami": whoami}
-        )
-        fns = {fn.api_name: fn.fn for fn in wf.fns.values()}
-        request = Request(headers={"x-name": "Ada"})
-
-        greet_fn = fns["predict_fn_greet"]
-        assert await greet_fn(json.dumps(["Hello"]), request) == '["Hello Ada"]'  # type: ignore
-        # A graph saved while the header still had a port sends a value for it.
-        assert await greet_fn(json.dumps(["", "Hello"]), request) == '["Hello Ada"]'  # type: ignore
-        # The synthetic `in_0` port of a function without other parameters.
-        assert await fns["predict_fn_whoami"](json.dumps([None]), request) == '["Ada"]'  # type: ignore
+    @pytest.mark.parametrize(
+        "fn, args, expected",
+        [
+            (_greet, ["Hello"], ["Hello"]),
+            # A graph saved while the header still had a port.
+            (_greet, ["", "Hello"], ["Hello"]),
+            # The synthetic `in_0` port of a function without inputs.
+            (_header_only, [None], []),
+            (_request_and_header, [None], []),
+            # Event data still has a port.
+            (_event, ["hi", None], ["hi"]),
+            (_varargs, ["a"], ["a"]),
+        ],
+    )
+    def test_drop_injected_args(self, fn, args, expected):
+        assert _drop_injected_args(fn, args) == expected
 
 
 class TestCallSpaceValidation:

@@ -41,7 +41,6 @@ from gradio.route_utils import Header, Request
 from gradio.utils import (
     colab_check,
     get_positional_input_parameters,
-    get_positional_parameters,
     get_space,
     get_upload_folder,
     is_in_or_equal,
@@ -66,30 +65,63 @@ _CURATED_TTL_SECONDS = 3600.0
 _INJECTED_TYPES = frozenset({OAuthToken, OAuthProfile, Request, Header})
 
 
-def _is_injected_param(hint: object) -> bool:
-    if hint in _INJECTED_TYPES:
+def _is_injected_param(
+    hint: object, injected_types: frozenset = _INJECTED_TYPES
+) -> bool:
+    if hint in injected_types:
         return True
     if getattr(hint, "__origin__", None) is Union:
         args = hint.__args__  # type: ignore[union-attr]
         non_none = [a for a in args if a is not type(None)]
-        return len(non_none) == 1 and non_none[0] in _INJECTED_TYPES
+        return len(non_none) == 1 and non_none[0] in injected_types
     if isinstance(hint, types.UnionType):
         non_none = [a for a in hint.__args__ if a is not type(None)]
-        return len(non_none) == 1 and non_none[0] in _INJECTED_TYPES
+        return len(non_none) == 1 and non_none[0] in injected_types
     return False
 
 
-def _drop_injected_args(fn: Callable, args: list) -> list:
-    """Drops the values sent for parameters that `special_args` fills in.
+def _port_params(
+    fn: Callable, injected_types: frozenset = _INJECTED_TYPES
+) -> list[inspect.Parameter]:
+    """The parameters of `fn` that a fn node has an input port for, in order."""
+    try:
+        sig = inspect.signature(fn)
+    except (ValueError, TypeError):
+        return []
+    try:
+        hints = get_type_hints(fn)
+    except Exception:
+        hints = getattr(fn, "__annotations__", {})
+    return [
+        param
+        for name, param in sig.parameters.items()
+        if name != "self" and not _is_injected_param(hints.get(name), injected_types)
+    ]
 
-    The canvas sends one value per port. A node saved before a parameter type was
-    injected still has a port for it, and a function with no other parameters gets
-    the synthetic `in_0` port, so both send a value for every positional parameter.
+
+def _drop_injected_args(fn: Callable, args: list) -> list:
+    """Keeps only the values sent for the inputs of `fn`.
+
+    The canvas sends one value per port, and some ports are for parameters that
+    `special_args` fills in: `gr.EventData` and `gr.Progress` ones, the `in_0` port
+    of a function without other parameters, and, in a graph saved before `gr.Header`
+    was injected, a header port.
     """
-    params = get_positional_parameters(fn)
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (ValueError, TypeError):
+        return args
+    if any(p.kind not in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD) for p in params):
+        return args
     input_names = {p.name for p in get_positional_input_parameters(fn)}
-    if len(args) == len(params) > len(input_names):
-        return [a for a, p in zip(args, params, strict=True) if p.name in input_names]
+    for injected_types in (_INJECTED_TYPES, _INJECTED_TYPES - {Header}):
+        ports = _port_params(fn, injected_types)
+        if not ports and len(args) == 1:
+            return []
+        if len(ports) == len(args):
+            return [
+                a for a, p in zip(args, ports, strict=True) if p.name in input_names
+            ]
     return args
 
 
@@ -237,18 +269,13 @@ def _workflow_from_bind(
         except (ValueError, TypeError):
             sig = inspect.Signature()
 
-        try:
-            _hints = get_type_hints(fn)
-        except Exception:
-            _hints = getattr(fn, "__annotations__", {})
         inputs = [
             {
-                "id": f"in_{p}",
-                "label": p,
+                "id": f"in_{param.name}",
+                "label": param.name,
                 "type": _PY_TO_PORT.get(param.annotation, "text"),
             }
-            for p, param in sig.parameters.items()
-            if p != "self" and not _is_injected_param(_hints.get(p))
+            for param in _port_params(fn)
         ]
         outputs = [
             {
@@ -1974,18 +2001,13 @@ class Workflow(Blocks):
                     sig = inspect.signature(fn)
                 except (ValueError, TypeError):
                     sig = inspect.Signature()
-                try:
-                    _hints = get_type_hints(fn)
-                except Exception:
-                    _hints = getattr(fn, "__annotations__", {})
                 inputs = [
                     {
-                        "id": f"in_{p}",
-                        "label": p,
+                        "id": f"in_{param.name}",
+                        "label": param.name,
                         "type": _PY_TO_PORT.get(param.annotation, "text"),
                     }
-                    for p, param in sig.parameters.items()
-                    if p != "self" and not _is_injected_param(_hints.get(p))
+                    for param in _port_params(fn)
                 ]
                 if not inputs:
                     inputs = [{"id": "in_0", "label": "input", "type": "text"}]
