@@ -14,9 +14,11 @@ import asyncio
 import contextlib
 import inspect
 import itertools
+import json
 import os
 import pickle
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -38,6 +40,8 @@ if TYPE_CHECKING:
 
 # How long a close waits for the app's process before the queue ends the event
 CLOSE_STREAM_TIMEOUT = 5
+# How long a request waits for an app process to start, after a scale to zero
+WAKE_TIMEOUT = 300
 
 
 class Link:
@@ -70,6 +74,8 @@ class Link:
         self.completed = 0
         self.draining = False
         self.on_drained: Any = None
+        # Stopped on purpose (scale to zero): its exit is not the app's
+        self.retired = False
         self.loop = asyncio.new_event_loop()
         threading.Thread(
             target=self.loop.run_forever, daemon=True, name="gradio-gateway-link"
@@ -249,10 +255,178 @@ class Pool:
         self.group_limits: dict[str, int] = {}
         self.expected = 1
         self.autoscaler: Any = None
+        # The fewest processes the app runs: 0 lets it scale to zero
+        self.floor = 1
+        # The launching process, while it runs the app: it starts and stops
+        # the replicas. After it has handed over (scale to zero) the gateway
+        # starts the app's processes itself, with `command`.
+        self.launcher: Link | None = None
+        self.command: dict | None = None
+        self.children: dict[int, subprocess.Popen] = {}
+        self.leaving: set[Link] = set()
+        self.waking = False
+        self.wake_failures = 0
 
     @property
     def primary(self) -> Link:
         return self.links[0]
+
+    def touch(self) -> None:
+        """Something asked for the app: it is not idle."""
+        if self.autoscaler is not None:
+            self.autoscaler.last_activity = time.monotonic()
+
+    def start_process(self) -> None:
+        """Starts one more process of the app, which reports back with
+        `add_replica` or `replica_failed`."""
+        launcher = self.launcher
+        if launcher is not None and not launcher.closed:
+            launcher.send(("spawn_replica",))
+        else:
+            threading.Thread(target=self._spawn, daemon=True).start()
+
+    def _spawn(self) -> None:
+        """Runs the app's script again from the gateway, as
+        `Worker.start_replica` does from the launching process."""
+        from gradio import client_state
+
+        # A process that is being stopped may still hold its memory
+        deadline = time.monotonic() + 15
+        while self.leaving and time.monotonic() < deadline:
+            time.sleep(0.05)
+        command = self.command
+        if command is None:
+            self.replica_failed()
+            return
+        read, write = os.pipe()
+        try:
+            process = subprocess.Popen(
+                command["argv"],
+                env={
+                    **command["env"],
+                    "GRADIO_PROCESS_REPLICA_FD": str(write),
+                    "GRADIO_PROCESS_STATE_SECRET": client_state._process_secret.hex(),
+                },
+                pass_fds=[write],
+            )
+        except OSError as err:
+            os.close(read)
+            os.close(write)
+            print(f"The app's process could not be started: {err}")
+            self.replica_failed()
+            return
+        os.close(write)
+        self.children[process.pid] = process
+        address = None
+        with os.fdopen(read) as lines:
+            for line in lines:
+                address = json.loads(line)
+                self.add_replica(address)
+        process.wait()
+        self.children.pop(process.pid, None)
+        if address is None:
+            self.replica_failed()
+
+    def stop_process(self, link: Link) -> None:
+        """Ends the process of `link`, which has been removed. The launching
+        process cannot exit (a terminal or a container waits for it), so it
+        replaces itself with a process that holds nothing (`Worker.hand_over`)."""
+        pid = link.address["pid"]
+        if link.primary:
+            link.retired = True
+            self.launcher = None
+            self.leaving.add(link)
+            link.send(("hand_over",))
+        elif pid in self.children:
+            self.leaving.add(link)
+            self.children[pid].terminate()
+        elif self.launcher is not None:
+            self.leaving.add(link)
+            self.launcher.send(("retire_replica", pid))
+
+    def retire_idle(self, link: Link) -> bool:
+        """Removes `link` and ends its process if nothing runs there. It is
+        closed before that is checked, and `take` checks that it is open after
+        counting its event as running there, so one of the two always sees
+        the other: no event goes to a process that is being stopped."""
+        with self.lock:
+            if link.closed or link not in self.links:
+                return False
+            link.closed = True
+            if link.active:
+                link.closed = False
+                return False
+            link.draining = True
+            link.sessions.clear()
+            self.links.remove(link)
+        self.scale_limits()
+        self.stop_process(link)
+        return True
+
+    def wake(self) -> None:
+        """Starts a process if the app has none (it scaled to zero, or its
+        only process exited)."""
+        with self.lock:
+            if self.links or self.waking:
+                return
+            self.waking = True
+            self.expected = max(self.expected, 1)
+        if self.autoscaler is not None:
+            self.autoscaler.record("Starting a process for a request")
+        print("* A request arrived: starting an app process.")
+        self.start_process()
+
+    async def ready(self) -> None:
+        """With scale to zero: returns once the app has a process, starting
+        one if it has none. Raises if it could not start."""
+        if self.links or self.floor > 0:
+            return
+        from gradio.exceptions import Error
+
+        failures = self.wake_failures
+        deadline = time.monotonic() + WAKE_TIMEOUT
+        while not self.links:
+            if self.wake_failures != failures:
+                raise Error(
+                    "The app could not start a process to run this. See the "
+                    "server's output for the reason."
+                )
+            if time.monotonic() > deadline:
+                raise Error(
+                    f"The app did not start a process within {WAKE_TIMEOUT} seconds."
+                )
+            self.wake()
+            await asyncio.sleep(0.05)
+
+    async def any_link(self) -> Link:
+        """A process of the app, for what is not a session's: started first
+        if the app has none."""
+        self.touch()
+        while self.floor == 0:
+            await self.ready()
+            with contextlib.suppress(IndexError):
+                return self.primary
+        return self.primary
+
+    async def take(self, session_hash: str | None) -> Link:
+        """`for_session`, for an event that is about to run there: it counts
+        as running from the moment its process is chosen, so that the process
+        is not stopped as idle meanwhile (see `retire_idle`). Starts a process
+        first if the app has none."""
+        self.touch()
+        while self.floor == 0:
+            await self.ready()
+            # The last process may be stopped between any two of these steps
+            with contextlib.suppress(ValueError):
+                link = self.for_session(session_hash)
+                link.running += 1
+                if not link.closed:
+                    return link
+                link.running -= 1
+            await asyncio.sleep(0)
+        link = self.for_session(session_hash)
+        link.running += 1
+        return link
 
     def serving(self) -> list[Link]:
         """The processes that take new sessions: all but one being retired."""
@@ -264,6 +438,9 @@ class Pool:
             if link.closed:
                 return
             self.links.append(link)
+            self.waking = False
+            if link.primary:
+                self.launcher = link
         self.scale_limits()
         if self.autoscaler is not None and not link.primary:
             self.autoscaler.replica_added(link)
@@ -274,12 +451,13 @@ class Pool:
         ).start()
 
     def lost(self, link: Link) -> None:
-        if link.primary:
+        if link.primary and not link.retired:
             shutdown(self.blocks)
         with self.lock:
             link.closed = True
             if link in self.links:
                 self.links.remove(link)
+            self.leaving.discard(link)
         link.fail_pending(RuntimeError("A replica of the app exited"))
         if link.server_loop is not None:
             link.server_loop.call_soon_threadsafe(self.wake_streams_of, link)
@@ -298,7 +476,11 @@ class Pool:
                 event.signal.set()
 
     def replica_failed(self) -> None:
-        self.expected = max(self.expected - 1, 1)
+        with self.lock:
+            self.expected = max(self.expected - 1, self.floor, len(self.links))
+            if self.waking:
+                self.waking = False
+                self.wake_failures += 1
         if self.autoscaler is not None:
             self.autoscaler.replica_failed()
 
@@ -352,10 +534,11 @@ class Pool:
                 return link
         return None
 
-    def holding(self, session_hash: str | None) -> Link:
-        """The process that holds `session_hash`, or else the primary."""
+    def holding(self, session_hash: str | None, fallback: Link | None = None) -> Link:
+        """The process that holds `session_hash`, or else `fallback` (the
+        first process, if none is given)."""
         with self.lock:
-            return self._holder(session_hash) or self.primary
+            return self._holder(session_hash) or fallback or self.primary
 
     def for_stream(self, stream_id: Any) -> Link | None:
         """The process running the WebRTC stream `stream_id`, which may no
@@ -371,21 +554,24 @@ class Pool:
 
     def for_session(self, session_hash: str | None) -> Link:
         with self.lock:
-            link = self._holder(session_hash)
-            if link is None:
-                serving = self.serving() or self.links
-                candidates = [link for link in serving if link.responsive]
-                link = min(
-                    candidates or serving,
-                    key=lambda link: (
-                        # A working stream counts even without a slot
-                        link.running + len(set(link.held) | link.serving_events),
-                        len(link.sessions),
-                    ),
-                )
-                if session_hash:
-                    link.sessions[session_hash] = True
-            return link
+            return self._place(session_hash)
+
+    def _place(self, session_hash: str | None) -> Link:
+        link = self._holder(session_hash)
+        if link is None:
+            serving = self.serving() or self.links
+            candidates = [link for link in serving if link.responsive]
+            link = min(
+                candidates or serving,
+                key=lambda link: (
+                    # A working stream counts even without a slot
+                    link.running + len(set(link.held) | link.serving_events),
+                    len(link.sessions),
+                ),
+            )
+            if session_hash:
+                link.sessions[session_hash] = True
+        return link
 
     def add_rendered(self, blocks_config, render: dict, fn_settings: dict) -> None:
         """A gr.render ran in the app's process: its blocks and events replace
@@ -782,11 +968,22 @@ async def forward_event(
 
         # Its generator was there
         raise Error("The app's process that ran this stream has stopped.")
-    link = (
-        placed
-        or (iterator.link if isinstance(iterator, RemoteIterator) else None)
-        or pool.for_session(body.session_hash)
-    )
+    link = placed or (iterator.link if isinstance(iterator, RemoteIterator) else None)
+    if link is not None:
+        link.running += 1
+    else:
+        if pool.floor == 0 and not pool.links and queue_event_id is not None:
+            from gradio.server_messages import LogMessage
+
+            pool.blocks._queue.dispatch_event_message(
+                queue_event_id,
+                LogMessage(
+                    log="The app was idle and is starting up.",
+                    level="info",
+                    title="Starting",
+                ),
+            )
+        link = await pool.take(body.session_hash)
     if streaming:
         pool.follow(queue_event_id, link)
     probing = caching._probe_mode_active.get()
@@ -797,7 +994,6 @@ async def forward_event(
     )
     slot = None
     sent = False
-    link.running += 1
     try:
         if (
             limit is not None
@@ -1039,6 +1235,9 @@ async def forward_eta(
 ) -> float | None:
     """The result of event `fn`'s `eta=` callable, called in the app's process
     that holds the event's session."""
+    if not pool.links:
+        # Not worth starting a process for
+        return None
     link = pool.for_session(body.session_hash)
     return await link.call(
         "eta",
@@ -1143,6 +1342,7 @@ def build(bootstrap: dict) -> Blocks:
     blocks._expects_oauth = bootstrap["expects_oauth"]
     pool = Pool(blocks, bootstrap["fingerprint"], bootstrap["session_capacity"])
     pool.expected = bootstrap["replicas"]
+    pool.command = {"argv": bootstrap["argv"], "env": dict(bootstrap["env"])}
     blocks._process_pool = pool
     return blocks
 
@@ -1262,8 +1462,13 @@ def add_forwarded_routes(
     )
     from gradio.route_utils import API_PREFIX, RootStaticMount
 
-    port = bootstrap["http_port"]
-    token = [(TOKEN_HEADER, bootstrap["http_token"].encode())]
+    async def app_link() -> Link:
+        from gradio.exceptions import Error
+
+        try:
+            return await pool.any_link()
+        except Error as err:
+            raise HTTPException(status_code=503, detail=err.message) from None
 
     async def send(request: Request, link: Link):
         headers = [(TOKEN_HEADER, link.address["http_token"].encode())]
@@ -1275,21 +1480,25 @@ def add_forwarded_routes(
         )
 
     async def to_app(request: Request):
-        return await send(request, pool.primary)
+        return await send(request, await app_link())
 
     async def to_session(request: Request):
-        return await send(request, pool.holding(await session_of(request)))
+        fallback = await app_link()
+        return await send(request, pool.holding(await session_of(request), fallback))
 
     async def to_stream(request: Request):
         body = await json_body(request)
         session_hash = body.get("session_hash")
+        fallback = await app_link()
         link = pool.for_stream(body.get("webrtc_id")) or pool.holding(
-            session_hash if isinstance(session_hash, str) else None
+            session_hash if isinstance(session_hash, str) else None, fallback
         )
         return await send(request, link)
 
     async def websocket_to_app(websocket):
-        await relay(websocket, f"ws://127.0.0.1:{port}", token)
+        link = await pool.any_link()
+        token = [(TOKEN_HEADER, link.address["http_token"].encode())]
+        await relay(websocket, f"ws://127.0.0.1:{link.address['http_port']}", token)
 
     async def processes():
         return pool.status()
@@ -1434,7 +1643,7 @@ def main(path: str) -> None:
     if launch_kwargs.get("auth") == protocol.FORWARDED:
 
         async def auth(username: str, password: str) -> bool:
-            return await pool.primary.call(
+            return await (await pool.any_link()).call(
                 "auth", {"username": username, "password": password}
             )
 
@@ -1442,7 +1651,7 @@ def main(path: str) -> None:
     if launch_kwargs.get("auth_dependency") == protocol.FORWARDED:
 
         async def auth_dependency(request) -> str | None:
-            result = await pool.primary.call(
+            result = await (await pool.any_link()).call(
                 "auth_dependency", protocol.request_snapshot(request)
             )
             for key, value in result["state"].items():
@@ -1469,11 +1678,13 @@ def main(path: str) -> None:
 
         from gradio.processing.proxy import TOKEN_HEADER, check_dependencies
 
-        target = f"http://127.0.0.1:{bootstrap['http_port']}"
-        token = [(TOKEN_HEADER, bootstrap["http_token"].encode())]
-
         async def app_dependencies(request: Request) -> None:
-            await check_dependencies(request, target, token)
+            address = (await pool.any_link()).address
+            await check_dependencies(
+                request,
+                f"http://127.0.0.1:{address['http_port']}",
+                [(TOKEN_HEADER, address["http_token"].encode())],
+            )
 
         app_kwargs = dict(launch_kwargs.get("app_kwargs") or {})
         app_kwargs["dependencies"] = [Depends(app_dependencies)]
