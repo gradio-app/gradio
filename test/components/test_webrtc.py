@@ -4334,14 +4334,17 @@ def audio():
 globals()[sys.argv[1]]()
 # As when a stream starts
 freeze_gc_in_forked_processes()
+enabled = gc.isenabled()
 pid = os.fork()
 if pid == 0:
     gc.collect()
-    os._exit(0)
+    os._exit(0 if gc.isenabled() == enabled else 3)
 for _ in range(100):
     done, status = os.waitpid(pid, os.WNOHANG)
     if done:
         code = os.waitstatus_to_exitcode(status)
+        if code == 0 and gc.isenabled() != enabled:
+            sys.exit("the fork changed whether the GC is enabled")
         sys.exit(0 if code == 0 else f"the forked process failed: {code}")
     time.sleep(0.1)
 os.kill(pid, 9)

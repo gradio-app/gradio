@@ -274,7 +274,7 @@ class _GCPausedForForks:
     """
     Pauses automatic collection from right before a fork until the child has
     frozen what it inherited, so that the child never collects before. An app's
-    own gc.disable() is kept.
+    own gc.disable() from before a fork is kept.
     """
 
     def __init__(self) -> None:
@@ -307,12 +307,14 @@ class _GCPausedForForks:
 @functools.cache
 def freeze_gc_in_forked_processes() -> None:
     """
-    Keeps the garbage collector of a process forked from this one (a ZeroGPU
-    call, #14122) away from what existed before the fork. An ended stream's
-    FFmpeg objects, such as its audio resamplers, can be left to the collector,
-    and freeing one waits for its worker threads, which a forked process does
-    not have. They stay for this process's own collector instead. In a forked
-    process, `gc.get_objects()` and `gc.get_referrers()` do not list them.
+    Keeps the garbage collector of every process forked from this one from now
+    on (a ZeroGPU call, #14122, as well as any other) away from what existed
+    before the fork. An ended stream's FFmpeg objects, such as its audio
+    resamplers, can be left to the collector, and freeing one waits for its
+    worker threads, which a forked process does not have. They stay for this
+    process's own collector instead. A forked process never collects what it
+    inherited, even what it later drops, and its `gc.get_objects()` and
+    `gc.get_referrers()` do not list it.
     """
     if hasattr(os, "register_at_fork"):
         paused = _GCPausedForForks()

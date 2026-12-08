@@ -520,10 +520,8 @@ class HandlerVideoTrack(VideoCallback):
                 if self.thread_quit.is_set():
                     raise MediaStreamError
 
-            if self.mode == "send":
-                # Nothing plays the output (see ConnectionManager._drain)
-                return None
-            # A copy, as the handler may write into its array again meanwhile
+            # A copy, as an async handler may write into its array again on the
+            # loop meanwhile
             new_frame = await asyncio.to_thread(self.array_to_frame, np.array(array))
             pts, time_base = await self.next_timestamp()
             new_frame.pts = pts
