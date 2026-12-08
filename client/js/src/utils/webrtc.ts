@@ -498,6 +498,11 @@ export function submit_over_webrtc(
 		pc = connection;
 		if (transport.media_output !== null) {
 			connection.addEventListener("track", (event) => {
+				// A remote track is muted until its first frame comes
+				if (!event.track.muted) start_output();
+				event.track.addEventListener("unmute", () => {
+					if (pc === connection) start_output();
+				});
 				const remote = event.streams[0] ?? new MediaStream([event.track]);
 				const values: unknown[] = [];
 				values[transport.media_output!] = remote;
@@ -603,6 +608,17 @@ export function submit_over_webrtc(
 	}
 
 	let turn = false;
+	// A stream that only receives shows as starting until its first output, as
+	// an HTTP stream does: its function may take a while (e.g. loading a model)
+	let output_started = false;
+	let held_status: GradioEvent | null = null;
+	let time_limit: number | undefined;
+	const start_output = (): void => {
+		if (output_started) return;
+		output_started = true;
+		if (held_status) push(held_status);
+		held_status = null;
+	};
 	(async () => {
 		try {
 			while (true) {
@@ -645,6 +661,31 @@ export function submit_over_webrtc(
 					}
 					// No data: the stream left the line, or ended, without outputs
 					if (msg.type === "data" && (msg as any).data === undefined) continue;
+					if (
+						msg.type === "data" &&
+						Array.isArray((msg as any).data) &&
+						(msg as any).data.some((value: unknown) => value !== undefined)
+					) {
+						start_output();
+					}
+					if (msg.type === "status" && (msg as any).stage === "streaming") {
+						time_limit = (msg as any).time_limit;
+						if (!output_started && transport.mode === "receive") {
+							held_status = msg;
+							continue;
+						}
+						output_started = true;
+					} else if (
+						msg.type === "status" &&
+						(msg as any).stage === "pending" &&
+						(msg as any).progress_data &&
+						output_started
+					) {
+						// Progress of the running stream. No step of its event may
+						// come to set the status back, so it stays "streaming".
+						push({ ...msg, stage: "streaming", time_limit } as GradioEvent);
+						continue;
+					}
 					push(msg);
 				}
 				if (!rejoin || stopped) break;
@@ -654,6 +695,9 @@ export function submit_over_webrtc(
 				pc = null;
 				channel = null;
 				turn = false;
+				output_started = false;
+				held_status = null;
+				time_limit = undefined;
 				webrtc_id = new_webrtc_id();
 				// Says so explicitly: a "pending" status alone may be progress
 				push({

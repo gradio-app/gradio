@@ -698,15 +698,8 @@ class Pool:
         from gradio.server_messages import LogMessage, ProgressMessage
 
         kind, event_id, data = message
-        queue = self.blocks._queue
-        if kind == "log":
-            queue.dispatch_event_message(event_id, LogMessage(**data))
-            return
-        for job in queue.active_jobs:
-            for event in job or []:
-                if event._id == event_id:
-                    event.progress = ProgressMessage(**data)
-                    event.progress_pending = True
+        message_class = LogMessage if kind == "log" else ProgressMessage
+        self.blocks._queue.dispatch_event_message(event_id, message_class(**data))
 
     def status(self) -> dict:
         return {

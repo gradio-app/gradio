@@ -1068,6 +1068,12 @@ class Queue:
         """
         while not self.stopped:
             events = [evt for job in self.active_jobs if job is not None for evt in job]
+            # WebRTC streams, which wait for their next step without a slot
+            events += [
+                evt
+                for evt in self.event_ids_to_events.values()
+                if evt.progress_pending and evt.fn.lease
+            ]
 
             if len(events) == 0:
                 await asyncio.sleep(self.progress_update_sleep_when_free)
@@ -1104,6 +1110,10 @@ class Queue:
                 events = [
                     evt for job in self.active_jobs if job is not None for evt in job
                 ]
+                # A WebRTC stream's function runs while its event has no slot
+                waiting = self.event_ids_to_events.get(event_id)
+                if waiting is not None and waiting.fn.lease:
+                    events.append(waiting)
                 for event in events:
                     if event._id == event_id:
                         event.progress = message

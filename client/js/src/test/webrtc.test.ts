@@ -331,19 +331,25 @@ function fake_job() {
 
 class FakeTrack {
 	readyState = "live";
-	listeners: (() => void)[] = [];
+	muted = false;
+	listeners: Record<string, (() => void)[]> = {};
 	// As in browsers, stop() fires no "ended"
 	stop = vi.fn(() => {
 		this.readyState = "ended";
 	});
 	constructor(public kind: "audio" | "video") {}
 	addEventListener(type: string, listener: () => void): void {
-		if (type === "ended") this.listeners.push(listener);
+		(this.listeners[type] ??= []).push(listener);
 	}
 	// The device went away (unplugged, permission withdrawn)
 	unplug(): void {
 		this.readyState = "ended";
-		this.listeners.forEach((listener) => listener());
+		this.listeners.ended?.forEach((listener) => listener());
+	}
+	// A remote track's first packet came
+	unmute(): void {
+		this.muted = false;
+		this.listeners.unmute?.forEach((listener) => listener());
 	}
 }
 
@@ -970,6 +976,62 @@ describe("submit() of a stream with transport='webrtc'", () => {
 		await vi.waitFor(() => expect(client.webrtc_offer).toHaveBeenCalled());
 		expect(add).toHaveBeenCalledWith("video", { direction: "recvonly" });
 		expect(FakePeerConnection.instances[0].senders).toEqual([]);
+	});
+
+	it("a stream that only receives is shown as starting, with its progress, until its first frame", async () => {
+		const job_iter = submit_over_webrtc.call(
+			client,
+			"/generate",
+			[],
+			{ ...send_receive, mode: "receive", media_input: null },
+			{},
+			null,
+			true
+		);
+		const streaming = {
+			type: "status",
+			stage: "streaming",
+			time_limit: 30,
+			changed_state_ids: [3]
+		};
+		const progress = (desc: string) => ({
+			type: "status",
+			stage: "pending",
+			progress_data: [{ desc }]
+		});
+		job.send({ type: "status", stage: "pending", position: 0 });
+		job.send(streaming);
+		job.send(turn);
+		await vi.waitFor(() => expect(client.webrtc_offer).toHaveBeenCalled());
+		job.send(progress("warming up"));
+		await flush();
+		const remote = new FakeMediaStream([new FakeTrack("video")]);
+		remote.tracks[0].muted = true;
+		FakePeerConnection.instances[0].listeners.track.forEach((listener) =>
+			listener({ streams: [remote], track: remote.tracks[0] })
+		);
+		await flush();
+		remote.tracks[0].unmute();
+		// No further step sets the status back to streaming after this
+		job.send(progress("frame"));
+		const messages = await read(job_iter, 6);
+		expect(messages.map((m) => [m.type, m.stage])).toEqual([
+			["status", "pending"],
+			["data", undefined],
+			["status", "pending"],
+			["data", undefined],
+			["status", "streaming"],
+			["status", "streaming"]
+		]);
+		expect(messages[2].progress_data).toEqual([{ desc: "warming up" }]);
+		expect(messages[3].data[0]).toBe(remote);
+		expect(messages[4]).toBe(streaming);
+		expect(messages[5]).toMatchObject({
+			time_limit: 30,
+			progress_data: [{ desc: "frame" }]
+		});
+		// Its gr.State changes went out with the turn: .change would rerun
+		expect(messages[5].changed_state_ids).toBeUndefined();
 	});
 
 	it.skipIf(typeof window === "undefined")(
