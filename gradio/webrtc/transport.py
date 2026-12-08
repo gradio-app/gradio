@@ -112,8 +112,9 @@ def _check_params(fn: Any, inputs: list) -> None:
     if required:
         raise ValueError(
             f"{name}() takes {', '.join(required)} as keyword-only without a "
-            "default, which a stream cannot fill. Give it a default, or make it "
-            "an ordinary parameter."
+            "default, which a stream cannot fill. Make it an ordinary parameter. "
+            "A default only does for a plain value: a keyword-only gr.Request "
+            "or other special parameter always gets its default."
         )
     takes = len(utils.get_positional_input_parameters(fn))
     if (
@@ -1118,7 +1119,6 @@ def transport_event(
         if is_handler_class or sends_to_generator
         else list(inspect.signature(fn).parameters.values())
     )
-    # The parameters the inputs go to, in order
     names = (
         [p.name for p in utils.get_positional_input_parameters(fn)] if params else []
     )

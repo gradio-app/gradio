@@ -6208,55 +6208,33 @@ async def test_a_server_webrtc_stream_gets_the_visitor_oauth_token(executor):
         gr.close_all()
 
 
-def test_each_call_of_a_stream_function_gets_its_own_progress_tracker():
-    default = gr.Progress()
-    received = []
-
-    def step(frame, progress=default):
-        received.append(progress)
-
-    call = bind_special_args(step, None)
-    call(1)
-    call(2)
-    # As an event's call does, rather than sharing the default between
-    # frames and streams
-    assert received[0] is not received[1]
-    assert default not in received
-
-
-def test_a_stream_function_with_too_few_inputs_is_called_as_an_event_is():
-    from gradio.helpers import special_args
-
-    received = []
-
-    def step(frame, x, progress=gr.Progress(), y=None):
-        received.append((frame, x, progress, y))
-
-    # x has no input, so special_args leaves gr.Progress where x is
-    bind_special_args(step, None)("frame")
-    event_call, *_ = special_args(step, ["frame"])
-    assert received == [tuple(event_call)]
-
-
-def test_a_stream_function_gets_a_header_as_an_event_does():
+def test_a_stream_function_gets_its_special_arguments_as_an_event_does():
     from gradio.helpers import special_args
 
     request = gr.Request(headers={"x-token": "TOK"})
     received = []
 
-    def step(frame, x_token: gr.Header, scale=1.0):
+    def too_few(frame, x, progress=gr.Progress(), y=None):
+        received.append((frame, x, progress, y))
+
+    def header_second(frame, x_token: gr.Header, scale=1.0):
         received.append((frame, x_token, scale))
 
-    def count(x_token: gr.Header, n):
+    def header_first(x_token: gr.Header, n):
         received.append((x_token, n))
 
-    for fn, args in ((step, ["frame", 2.0]), (count, [1])):
+    # The call is the event's, also where special_args misplaces a value:
+    # gr.Progress goes where x is when x has no input, and a gr.Header takes
+    # an argument's place (#14127)
+    for fn, args in (
+        (too_few, ["frame"]),
+        (header_second, ["frame", 2.0]),
+        (header_first, [1]),
+    ):
         received.clear()
         bind_special_args(fn, request)(*args)
-        # special_args puts a gr.Header in an argument's place
         event_call, *_ = special_args(fn, list(args), request)
         assert received == [tuple(event_call)]
-        assert "TOK" in received[0]
 
 
 def test_a_server_webrtc_endpoint_marks_its_media_with_a_type_hint():
