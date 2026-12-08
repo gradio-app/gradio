@@ -876,6 +876,27 @@ class TestCallFn:
         ]
         assert "predict_fn_my_fn" in api_names
 
+    @pytest.mark.asyncio
+    async def test_header_param_is_filled_from_the_request(self, tmp_path):
+        def greet(x_name: gr.Header, greeting: str) -> str:
+            return f"{greeting} {x_name}"
+
+        def whoami(x_name: gr.Header) -> str:
+            return x_name
+
+        wf = Workflow(
+            graph=str(tmp_path / "wf.json"), bind={"greet": greet, "whoami": whoami}
+        )
+        fns = {fn.api_name: fn.fn for fn in wf.fns.values()}
+        request = Request(headers={"x-name": "Ada"})
+
+        greet_fn = fns["predict_fn_greet"]
+        assert await greet_fn(json.dumps(["Hello"]), request) == '["Hello Ada"]'  # type: ignore
+        # A graph saved while the header still had a port sends a value for it.
+        assert await greet_fn(json.dumps(["", "Hello"]), request) == '["Hello Ada"]'  # type: ignore
+        # The synthetic `in_0` port of a function without other parameters.
+        assert await fns["predict_fn_whoami"](json.dumps([None]), request) == '["Ada"]'  # type: ignore
+
 
 class TestCallSpaceValidation:
     def test_url_shaped_space_id_is_rejected(self):

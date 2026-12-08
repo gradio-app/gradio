@@ -40,6 +40,8 @@ from gradio.oauth import OAuthProfile, OAuthToken
 from gradio.route_utils import Header, Request
 from gradio.utils import (
     colab_check,
+    get_positional_input_parameters,
+    get_positional_parameters,
     get_space,
     get_upload_folder,
     is_in_or_equal,
@@ -75,6 +77,20 @@ def _is_injected_param(hint: object) -> bool:
         non_none = [a for a in hint.__args__ if a is not type(None)]
         return len(non_none) == 1 and non_none[0] in _INJECTED_TYPES
     return False
+
+
+def _drop_injected_args(fn: Callable, args: list) -> list:
+    """Drops the values sent for parameters that `special_args` fills in.
+
+    The canvas sends one value per port. A node saved before a parameter type was
+    injected still has a port for it, and a function with no other parameters gets
+    the synthetic `in_0` port, so both send a value for every positional parameter.
+    """
+    params = get_positional_parameters(fn)
+    input_names = {p.name for p in get_positional_input_parameters(fn)}
+    if len(args) == len(params) > len(input_names):
+        return [a for a, p in zip(args, params, strict=True) if p.name in input_names]
+    return args
 
 
 class _CuratedCache(TypedDict):
@@ -1926,6 +1942,7 @@ class Workflow(Blocks):
                 args = json.loads(args_json)
                 if not isinstance(args, list):
                     args = [args]
+                args = _drop_injected_args(fn, args)
                 args, *_ = _special_args(fn, args, request, None, token=token)
                 if inspect.iscoroutinefunction(fn):
                     import asyncio
@@ -2188,6 +2205,7 @@ class Workflow(Blocks):
                 args = json.loads(args_json)
                 if not isinstance(args, list):
                     args = [args]
+                args = _drop_injected_args(fn, args)
                 args, *_ = _special_args(fn, args, _request, None, token=_token)
                 try:
                     result = (
