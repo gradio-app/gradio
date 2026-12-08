@@ -141,7 +141,10 @@ def start_server(
             # The fastest way to check if a port is available is to try to bind to it with socket.
             # If the port is not available, socket will throw an OSError.
             s = socket.socket()
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            # On Windows SO_REUSEADDR lets bind succeed on a port that another
+            # socket is listening on, so busy ports would look free.
+            if sys.platform != "win32":
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             # Really, we should be checking if (server_name, server_port) is available, but
             # socket.bind() doesn't seem to throw an OSError with ipv6 addresses, based on my testing.
             # Instead, we just check if the port is available on localhost.
@@ -186,6 +189,12 @@ def start_server(
             else:
                 server = Server(config=config)
             server.run_in_thread()
+            if port == 0:
+                # Port 0 asks the OS to bind an available ephemeral port. Read
+                # back the assigned port after uvicorn is listening so callers
+                # can pass the real address to a front proxy without a
+                # check-then-bind race.
+                port = server.servers[0].sockets[0].getsockname()[1]
             break
         except (OSError, ServerFailedToStartError) as e:
             if _is_windows_reserved_port_error(e):
