@@ -1,6 +1,6 @@
 ---
-"@gradio/client": minor
-"gradio": minor
+"@gradio/client": patch
+"gradio": patch
 ---
 
-feat:Show WebRTC streams as starting until their first output, with their progress
+fix:Show WebRTC streams as starting until their first output, with their progress
