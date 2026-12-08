@@ -137,11 +137,26 @@ async def run_in_thread(fn: Callable, *args: Any) -> Any:
     limiter, whose `max_threads` tokens Gradio's sync event listeners share,
     so that busy streams do not hold those up.
     """
+    return await anyio.to_thread.run_sync(
+        counted(fn), *args, limiter=_stream_thread_limiter()
+    )
+
+
+async def convert_in_thread(fn: Callable, *args: Any) -> Any:
+    """
+    Runs a frame conversion in a worker thread, with the same limiter as
+    `run_in_thread`: asyncio's default executor may be taken up by the app's
+    own calls.
+    """
+    return await anyio.to_thread.run_sync(fn, *args, limiter=_stream_thread_limiter())
+
+
+def _stream_thread_limiter() -> anyio.CapacityLimiter:
     loop = asyncio.get_running_loop()
     limiter = _thread_limiters.get(loop)
     if limiter is None:
         limiter = _thread_limiters[loop] = anyio.CapacityLimiter(math.inf)
-    return await anyio.to_thread.run_sync(counted(fn), *args, limiter=limiter)
+    return limiter
 
 
 async def wait_unless_stopped(event: asyncio.Event, stopped: asyncio.Event) -> None:
@@ -330,18 +345,18 @@ class VideoCallback(VideoStreamTrack):
                 if frame.format.name == "yuv420p":
                     return frame
                 # Converted here rather than by aiortc's encoders, as in rgb_frame
-                unprocessed = await asyncio.to_thread(
-                    frame.reformat, format="yuv420p", threads=1
+                unprocessed = await convert_in_thread(
+                    functools.partial(frame.reformat, format="yuv420p", threads=1)
                 )
                 unprocessed.pts = frame.pts
                 unprocessed.time_base = frame.time_base
                 return unprocessed
-            frame_array = await asyncio.to_thread(self.frame_to_array, frame)
+            frame_array = await convert_in_thread(self.frame_to_array, frame)
             if self.thread_quit.is_set():
                 # Stopped while the frame was converted
                 raise MediaStreamError
             if self.latest_args is None:
-                unprocessed = await asyncio.to_thread(self.array_to_frame, frame_array)
+                unprocessed = await convert_in_thread(self.array_to_frame, frame_array)
                 unprocessed.pts = frame.pts
                 unprocessed.time_base = frame.time_base
                 return unprocessed
@@ -374,7 +389,7 @@ class VideoCallback(VideoStreamTrack):
             else:
                 self.last_array = array
 
-            new_frame = await asyncio.to_thread(self.array_to_frame, array)
+            new_frame = await convert_in_thread(self.array_to_frame, array)
             new_frame.pts = frame.pts
             new_frame.time_base = frame.time_base
             return new_frame
@@ -440,7 +455,7 @@ class HandlerVideoTrack(VideoCallback):
                 frame = self._newest(await self.frame_queue.get())
                 if frame is _STOPPED:
                     raise MediaStreamError
-                frame_array = await asyncio.to_thread(self.frame_to_array, frame)
+                frame_array = await convert_in_thread(self.frame_to_array, frame)
                 if self.thread_quit.is_set():
                     # Stopped while the frame was converted
                     break
@@ -520,9 +535,13 @@ class HandlerVideoTrack(VideoCallback):
                 if self.thread_quit.is_set():
                     raise MediaStreamError
 
-            # A copy, as an async handler may write into its array again on the
-            # loop meanwhile
-            new_frame = await asyncio.to_thread(self.array_to_frame, np.array(array))
+            if isinstance(
+                handler, AsyncAudioVideoStreamHandler | AsyncVideoStreamHandler
+            ):
+                # A copy, as an async handler may write into its array again
+                # on the loop meanwhile
+                array = np.array(array)
+            new_frame = await convert_in_thread(self.array_to_frame, array)
             pts, time_base = await self.next_timestamp()
             new_frame.pts = pts
             new_frame.time_base = time_base
@@ -892,7 +911,7 @@ class ServerToClientVideo(VideoStreamTrack):
                     break
                 await asyncio.sleep(EMPTY_EMIT_WAIT)
 
-            next_frame = await asyncio.to_thread(self.array_to_frame, next_array)
+            next_frame = await convert_in_thread(self.array_to_frame, next_array)
             next_frame.pts = pts
             next_frame.time_base = time_base
             return next_frame

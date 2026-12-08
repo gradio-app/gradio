@@ -463,6 +463,14 @@ class TestWebRTC:
         assert (candidate.sdpMid, candidate.sdpMLineIndex) == ("0", 0)
         assert webrtc_connection._parse_ice_candidate({"candidate": "nonsense"}) is None
 
+    def test_an_older_pyav_than_the_extra_asks_for_is_refused(self, monkeypatch):
+        # Gradio installed without the extra keeps whatever PyAV is there
+        from gradio.webrtc import require_webrtc
+
+        monkeypatch.setattr(av, "__version__", "16.0.1")
+        with pytest.raises(ImportError, match="PyAV 16.0.1 is too old"):
+            require_webrtc()
+
     @pytest.mark.parametrize(
         "video_bitrate",
         [{"maximum": 4000}, {"min": 0}, {"start": 1.5}, {"min": 2000, "max": 1000}],
@@ -4274,6 +4282,7 @@ class TestVideoTracks:
                 ),
             ),
             "audio",
+            "gc_enabled",
         ],
     )
     def test_a_process_forked_after_a_stream_converted_media_runs(self, case):
@@ -4330,6 +4339,9 @@ def audio():
     frame.sample_rate = 48000
     list(track.resample(frame))
     track.stop()
+
+def gc_enabled():
+    assert gc.isenabled()
 
 globals()[sys.argv[1]]()
 # As when a stream starts

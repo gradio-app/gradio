@@ -291,6 +291,9 @@ class _GCPausedForForks:
 
     def after_in_parent(self) -> None:
         with self.lock:
+            if self.forks == 0:
+                # Registered while another thread was forking: no before() ran
+                return
             self.forks -= 1
             if self.forks == 0 and self.was_enabled:
                 gc.enable()
