@@ -274,7 +274,7 @@ def bind_special_args(fn: Callable, request: Any, token: Any = None) -> Callable
         layout, progress_index = layouts[len(args)]
         call = [value if i is None else args[i] for i, value in layout]
         # With fewer arguments than parameters before it, gr.Progress may not
-        # be where special_args says; an event checks it is there too
+        # be where special_args says; then the call stays as special_args made it
         if progress_index is None or not isinstance(call[progress_index], Progress):
             return fn, call
         call[progress_index], target = create_tracker(
