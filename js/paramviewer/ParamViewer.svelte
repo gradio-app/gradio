@@ -8,10 +8,6 @@
 		if (prism_languages) return prism_languages;
 
 		prism_languages = (async () => {
-			// Prism checks this pre-existing global while its module evaluates.
-			// Manual mode prevents its scheduled highlightAll() from rewriting
-			// Svelte's hydration markers before the grammars are ready.
-			(globalThis as any).Prism = { manual: true };
 			const prism_module = await import("prismjs");
 			const loaded_prism =
 				(
@@ -19,6 +15,11 @@
 						default?: PrismApi;
 					}
 				).default ?? (prism_module as PrismApi);
+			// Prism's scheduled callback checks `manual` when it runs, so setting it
+			// before the next animation frame still prevents highlightAll() from
+			// rewriting Svelte's hydration markers. Do not publish a placeholder
+			// while the import is pending: Markdown's grammar loader may observe it
+			// and try to assign into a missing `languages` object.
 			loaded_prism.manual = true;
 			(globalThis as any).Prism = loaded_prism;
 			// @ts-expect-error Prism component modules do not ship declarations.
@@ -182,7 +183,7 @@
 </script>
 
 <div
-	class="wrap"
+	class="wrap paramviewer"
 	bind:this={component_root}
 	style:max-height={get_dimension(max_height)}
 >
