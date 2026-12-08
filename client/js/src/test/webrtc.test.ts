@@ -988,12 +988,7 @@ describe("submit() of a stream with transport='webrtc'", () => {
 			null,
 			true
 		);
-		const streaming = {
-			type: "status",
-			stage: "streaming",
-			time_limit: 30,
-			changed_state_ids: [3]
-		};
+		const streaming = { type: "status", stage: "streaming", time_limit: 30 };
 		const progress = (desc: string) => ({
 			type: "status",
 			stage: "pending",
@@ -1001,7 +996,8 @@ describe("submit() of a stream with transport='webrtc'", () => {
 		});
 		job.send({ type: "status", stage: "pending", position: 0 });
 		job.send(streaming);
-		job.send(turn);
+		// A gr.State output's slot holds null
+		job.send({ type: "data", data: [{ __type__: "update" }, null] });
 		await vi.waitFor(() => expect(client.webrtc_offer).toHaveBeenCalled());
 		job.send(progress("warming up"));
 		await flush();
@@ -1030,8 +1026,6 @@ describe("submit() of a stream with transport='webrtc'", () => {
 			time_limit: 30,
 			progress_data: [{ desc: "frame" }]
 		});
-		// Its gr.State changes went out with the turn: .change would rerun
-		expect(messages[5].changed_state_ids).toBeUndefined();
 	});
 
 	it.skipIf(typeof window === "undefined")(

@@ -2159,17 +2159,21 @@ def test_progress_of_a_chunk_reaches_the_page_before_the_next_chunk(executor):
 
 
 @pytest.mark.parametrize("executor", ["thread", "process"])
-def test_progress_of_a_lease_reaches_the_page_while_it_waits(executor):
+def test_progress_of_a_lease_reaches_the_page_while_it_waits(executor, tmp_path):
     # A WebRTC stream's function reports progress from its own thread while
     # its event waits without a worker slot (e.g. warming up before it sends
     # its first frame)
     import contextvars
 
+    # A file, as with executor="process" the function runs in another process
+    slot_freed = tmp_path / "slot_freed"
+
     def lease(*args):
         progress = gr.Progress()
 
         def warm_up():
-            time.sleep(0.5)
+            while not slot_freed.exists():
+                time.sleep(0.05)
             progress(0.5, desc="warming up")
 
         context = contextvars.copy_context()
@@ -2201,7 +2205,10 @@ def test_progress_of_a_lease_reaches_the_page_while_it_waits(executor):
                     for line in messages.iter_lines():
                         if line.startswith("data:"):
                             message = json.loads(line[5:])
-                            if message.get("msg") == "progress":
+                            if message.get("msg") == "process_streaming":
+                                # The queue frees the slot as it sends this
+                                slot_freed.touch()
+                            elif message.get("msg") == "progress":
                                 progress = message["progress_data"]
                                 break
             except httpx2.ReadTimeout:

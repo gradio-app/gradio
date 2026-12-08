@@ -288,6 +288,8 @@ class Queue:
         self.max_thread_count = concurrency_count
         self.update_intervals = update_intervals
         self.active_jobs: list[None | list[Event]] = []
+        # WebRTC stream events with progress to send, which may hold no slot
+        self.leases_with_progress: set[Event] = set()
         self.streams_waiting_for_worker = 0
         self.delete_lock = asyncio.Lock()
         self.server_app = None
@@ -1068,12 +1070,8 @@ class Queue:
         """
         while not self.stopped:
             events = [evt for job in self.active_jobs if job is not None for evt in job]
-            # WebRTC streams, which wait for their next step without a slot
-            events += [
-                evt
-                for evt in self.event_ids_to_events.values()
-                if evt.progress_pending and evt.fn.lease
-            ]
+            while self.leases_with_progress:
+                events.append(self.leases_with_progress.pop())
 
             if len(events) == 0:
                 await asyncio.sleep(self.progress_update_sleep_when_free)
@@ -1111,13 +1109,15 @@ class Queue:
                     evt for job in self.active_jobs if job is not None for evt in job
                 ]
                 # A WebRTC stream's function runs while its event has no slot
-                waiting = self.event_ids_to_events.get(event_id)
-                if waiting is not None and waiting.fn.lease:
-                    events.append(waiting)
+                lease = self.event_ids_to_events.get(event_id)
+                if lease is not None and lease.fn.lease:
+                    events.append(lease)
                 for event in events:
                     if event._id == event_id:
                         event.progress = message
                         event.progress_pending = True
+                if lease is not None and lease.fn.lease:
+                    self.leases_with_progress.add(lease)
             case _:
                 # Not only running events: a stream's handler logs between calls
                 event = self.event_ids_to_events.get(event_id)
@@ -1601,7 +1601,8 @@ class Queue:
                         start = time.monotonic()
                         if awake_events[0].streaming:
                             # Free the worker slot while waiting for the next chunk.
-                            # The progress loop skips events without a slot, so flush now.
+                            # The progress loop skips events without a slot (leases
+                            # aside), so flush now.
                             for event in awake_events:
                                 self.send_pending_progress(event)
                             self.active_jobs[self.active_jobs.index(job)] = None
