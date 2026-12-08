@@ -23,7 +23,6 @@
 		"drop_to_upload": "Slipp en lydfil her for å laste opp"
 	},
 	"blocks": {
-		"connection_can_break": "På mobil kan tilkoblingen brytes hvis denne fanen mister fokus eller enheten går i dvale, og du mister plassen din i køen.",
 		"long_requests_queue": "Det er en lang kø med ventende forespørsler. Dupliser denne Space for å hoppe over køen.",
 		"lost_connection": "Mistet tilkobling på grunn av at siden ble forlatt. Går tilbake til køen...",
 		"waiting_for_inputs": "Venter på at fil(er) skal bli lastet opp, vennligst prøv igjen."

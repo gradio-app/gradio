@@ -225,4 +225,67 @@ describe("sse_v4: one request per event", () => {
 			await vi.waitFor(() => expect(app.own_stream_controllers.size).toBe(0));
 		}
 	);
+
+	test("recover_connections(true) hands an active sse_v4 own_stream over to /queue/data", async () => {
+		const app = await connect_v4({
+			with_null_state: true,
+			resume_sessions: true
+		});
+		const resumed_urls: URL[] = [];
+		server.use(
+			http.post(`${direct_space_url}/queue/join`, () =>
+				event_stream(
+					[
+						{
+							msg: "estimation",
+							event_id: "ev-mobile",
+							rank: 0,
+							queue_size: 1
+						},
+						{ msg: "process_starts", event_id: "ev-mobile" }
+					],
+					true
+				)
+			),
+			http.get(`${direct_space_url}/queue/data`, ({ request }) => {
+				resumed_urls.push(new URL(request.url));
+				return event_stream([
+					{ msg: "process_starts", event_id: "ev-mobile" },
+					{
+						msg: "process_completed",
+						event_id: "ev-mobile",
+						success: true,
+						output: { data: ["recovered"], is_generating: false }
+					},
+					{ msg: "close_stream" }
+				]);
+			}),
+			http.post(`${direct_space_url}/reset`, () =>
+				HttpResponse.json({ success: true })
+			)
+		);
+
+		const iterator = app.submit("/predict", ["hi"]);
+		expect(await within(iterator.wait_for_id(), "no event id")).toBe(
+			"ev-mobile"
+		);
+		const consumer = collect(iterator);
+
+		// Simulate returning to the tab after mobile backgrounding / network switch
+		app.recover_connections(true);
+
+		const events = await within(
+			consumer,
+			"recovered sse_v4 event never completed"
+		);
+		expect(resumed_urls).toHaveLength(1);
+		expect(resumed_urls[0].searchParams.getAll("resume_event_id")).toEqual([
+			"ev-mobile"
+		]);
+		expect(
+			events.filter((event) => event.type === "data").map((e) => e.data)
+		).toEqual([["recovered"]]);
+		expect(events.at(-1)).toMatchObject({ type: "status", stage: "complete" });
+		app.close();
+	});
 });
