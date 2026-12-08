@@ -540,6 +540,14 @@ class TestWorkflowFromBind:
                 {"shout": _shout}, edges=[("shout.bogus", "shout.text")]
             )
 
+    def test_header_param_is_not_a_port(self):
+        def greet(x_name: gr.Header, greeting: str) -> str:
+            return greeting
+
+        result = json.loads(_workflow_from_bind({"greet": greet}))
+        node = result["nodes"][0]
+        assert [p["id"] for p in node["inputs"]] == ["in_greeting"]
+
     def test_zero_input_fn_gets_synthetic_input_port(self):
         def noargs() -> str:
             return ""

@@ -37,7 +37,7 @@ from gradio.components.workflowcanvas import WorkflowCanvas
 from gradio.context import Context
 from gradio.helpers import special_args as _special_args
 from gradio.oauth import OAuthProfile, OAuthToken
-from gradio.route_utils import Request
+from gradio.route_utils import Header, Request
 from gradio.utils import (
     colab_check,
     get_space,
@@ -61,7 +61,7 @@ _CURATED_DATASET_REPO = "gradio/workflow-curated"
 _CURATED_DATASET_FILE = "curated.json"
 _CURATED_TTL_SECONDS = 3600.0
 
-_INJECTED_TYPES = frozenset({OAuthToken, OAuthProfile, Request})
+_INJECTED_TYPES = frozenset({OAuthToken, OAuthProfile, Request, Header})
 
 
 def _is_injected_param(hint: object) -> bool:

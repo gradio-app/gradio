@@ -1146,18 +1146,18 @@ def special_args(
                         )
                     inputs.insert(i, oauth_token)
         elif type_hint in (Header, Optional[Header]):
-            if inputs is not None and request is not None:
+            if inputs is not None:
                 header_name = param.name.replace("_", "-").lower()
                 header_value = None
-                if hasattr(request, "headers"):
+                if request is None:
+                    if param.default is not param.empty:
+                        header_value = param.default
+                elif hasattr(request, "headers"):
                     for k, v in dict(request.headers).items():
                         if k.lower() == header_name:
                             header_value = v
                             break
-                if len(inputs) > i:
-                    inputs[i] = header_value
-                else:
-                    inputs.insert(i, header_value)
+                inputs.insert(i, header_value)
         elif (
             type_hint
             and inspect.isclass(type_hint)
