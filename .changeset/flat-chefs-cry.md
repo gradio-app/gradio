@@ -1,5 +1,5 @@
 ---
-"gradio": minor
+"gradio": patch
 ---
 
-feat:Keep forked processes (ZeroGPU) from hanging on the FFmpeg threads of WebRTC streams
+fix:Keep forked processes (ZeroGPU) from hanging on the FFmpeg threads of WebRTC streams
