@@ -1028,6 +1028,31 @@ describe("submit() of a stream with transport='webrtc'", () => {
 		});
 	});
 
+	it("a step that changed a gr.State ends the hold, so that its .change runs", async () => {
+		const job_iter = submit_over_webrtc.call(
+			client,
+			"/generate",
+			[],
+			{ ...send_receive, mode: "receive", media_input: null },
+			{},
+			null,
+			true
+		);
+		job.send({ type: "status", stage: "streaming" });
+		job.send({ type: "data", data: [{ __type__: "update" }, null] });
+		await vi.waitFor(() => expect(client.webrtc_offer).toHaveBeenCalled());
+		const changed = {
+			type: "status",
+			stage: "streaming",
+			changed_state_ids: [3]
+		};
+		job.send(changed);
+		job.send({ type: "status", stage: "pending", progress_data: [{}] });
+		const [, status, progress] = await read(job_iter, 3);
+		expect(status).toBe(changed);
+		expect(progress.stage).toBe("streaming");
+	});
+
 	it.skipIf(typeof window === "undefined")(
 		"ends the stream at once when the page is hidden",
 		async () => {

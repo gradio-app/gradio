@@ -614,7 +614,7 @@ export function submit_over_webrtc(
 	let held_status: GradioEvent | null = null;
 	let time_limit: number | undefined;
 	const start_output = (): void => {
-		if (output_started) return;
+		if (output_started || stopped) return;
 		output_started = true;
 		if (held_status) push(held_status);
 		held_status = null;

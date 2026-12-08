@@ -2172,7 +2172,10 @@ def test_progress_of_a_lease_reaches_the_page_while_it_waits(executor, tmp_path)
         progress = gr.Progress()
 
         def warm_up():
+            deadline = time.monotonic() + 10
             while not slot_freed.exists():
+                if time.monotonic() > deadline:
+                    return
                 time.sleep(0.05)
             progress(0.5, desc="warming up")
 
@@ -2216,6 +2219,21 @@ def test_progress_of_a_lease_reaches_the_page_while_it_waits(executor, tmp_path)
             assert [unit["desc"] for unit in progress] == ["warming up"]
     finally:
         demo.close()
+
+
+def test_a_message_for_a_session_dropped_from_the_cache_is_dropped():
+    # The cache of sessions' messages can drop the session of an event that
+    # outlives many newer ones, such as a long stream
+    from gradio.server_messages import ProgressMessage
+
+    with gr.Blocks() as demo:
+        pass
+    event = SimpleNamespace(
+        _id="e", alive=True, own_stream=False, session_hash="dropped", streaming=True
+    )
+    demo._queue.send_message(
+        cast(queueing.Event, event), ProgressMessage(progress_data=[])
+    )
 
 
 def test_leaving_the_line_completes_the_event_for_the_client():
