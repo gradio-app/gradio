@@ -252,31 +252,30 @@ def bind_special_args(fn: Callable, request: Any, token: Any = None) -> Callable
     sent, for when the request has no signed-in session. A `gr.Progress` gets a
     tracker of its own on each call, as an event's does.
     """
-    from gradio.helpers import create_tracker, special_args
+    from gradio.helpers import Progress, create_tracker, special_args
 
-    # Where to insert what, and where gr.Progress goes, by the number of
-    # arguments the stream passes
-    inserts: dict[int, tuple[list[tuple[int, Any]], int | None]] = {}
+    # The call special_args makes of the stream's arguments, by their number:
+    # for each slot, the index of the argument that goes there, or the value
+    # filled in (which may take an argument's place, as a gr.Header does), and
+    # where gr.Progress goes
+    layouts: dict[int, tuple[list[tuple[int | None, Any]], int | None]] = {}
 
     def prepared(args: tuple) -> tuple[Callable, list]:
-        if len(args) not in inserts:
+        if len(args) not in layouts:
             marks = [object() for _ in args]
+            index = {id(mark): i for i, mark in enumerate(marks)}
             filled, progress_index, *_ = special_args(
                 fn, list(marks), request, token=token
             )
-            inserts[len(args)] = (
-                [
-                    (i, value)
-                    for i, value in enumerate(filled)
-                    if not any(value is mark for mark in marks)
-                ],
+            layouts[len(args)] = (
+                [(index.get(id(value)), value) for value in filled],
                 progress_index,
             )
-        values, progress_index = inserts[len(args)]
-        call = list(args)
-        for i, value in values:
-            call.insert(i, value)
-        if progress_index is None:
+        layout, progress_index = layouts[len(args)]
+        call = [value if i is None else args[i] for i, value in layout]
+        # With fewer arguments than parameters before it, gr.Progress may not
+        # be where special_args says; an event checks it is there too
+        if progress_index is None or not isinstance(call[progress_index], Progress):
             return fn, call
         call[progress_index], target = create_tracker(
             fn, call[progress_index].track_tqdm

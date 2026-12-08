@@ -83,6 +83,10 @@ def _check_params(fn: Any, inputs: list) -> None:
     from gradio.events import EventData
     from gradio.streaming.reply_on_pause import ReplyOnPause
 
+    # A generator that takes none of the inputs as parameters is not passed
+    # them: a send-mode one is sent them, a receive-mode one gets none (see
+    # `call_once`). ReplyOnPause passes its generator the utterance and inputs.
+    not_passed = inspect.isgeneratorfunction(fn) or inspect.isasyncgenfunction(fn)
     if isinstance(fn, ReplyOnPause):
         fn = fn.fn
     elif _is_a(fn, (StreamHandlerBase,)) or fn is None:
@@ -112,9 +116,8 @@ def _check_params(fn: Any, inputs: list) -> None:
             "an ordinary parameter."
         )
     takes = len(utils.get_positional_input_parameters(fn))
-    # A function that takes none of the inputs as parameters is not passed them
     if (
-        takes
+        (takes or not not_passed)
         and len(inputs) > takes
         and not any(p.kind is p.VAR_POSITIONAL for p in parameters)
     ):
@@ -1345,6 +1348,10 @@ def transport_event(
         bound = bind_special_args(fn, request, token)
         if mode == "receive":
             args = await args_once(request, values, None)
+            if not names and not var_args:
+                # It takes none of the inputs, and is not passed them, as on
+                # the page (see `_check_params`)
+                args = []
             items: Any = (
                 bound(*args)
                 if inspect.isasyncgenfunction(fn)

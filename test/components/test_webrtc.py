@@ -682,12 +682,20 @@ class TestWebRTC:
                     transport="webrtc",
                 )
 
-            # A function that takes none of the inputs as parameters is not
+            # A generator that takes none of the inputs as parameters is not
             # passed them (and is not refused for it)
             def watch(request: gr.Request):
                 yield None
 
             button.click(watch, [slider], [camera], transport="webrtc")
+            # A plain function is passed every input, the media included
+            with pytest.raises(ValueError, match="takes 0 of the stream's 1"):
+                camera.stream(
+                    lambda *, frame=None: frame,
+                    [camera],
+                    [camera],
+                    transport="webrtc",
+                )
             # An input for a keyword-only parameter would be lost
             with pytest.raises(ValueError, match="keyword-only"):
                 camera.stream(
@@ -6216,6 +6224,41 @@ def test_each_call_of_a_stream_function_gets_its_own_progress_tracker():
     assert default not in received
 
 
+def test_a_stream_function_with_too_few_inputs_is_called_as_an_event_is():
+    from gradio.helpers import special_args
+
+    received = []
+
+    def step(frame, x, progress=gr.Progress(), y=None):
+        received.append((frame, x, progress, y))
+
+    # x has no input, so special_args leaves gr.Progress where x is
+    bind_special_args(step, None)("frame")
+    event_call, *_ = special_args(step, ["frame"])
+    assert received == [tuple(event_call)]
+
+
+def test_a_stream_function_gets_a_header_as_an_event_does():
+    from gradio.helpers import special_args
+
+    request = gr.Request(headers={"x-token": "TOK"})
+    received = []
+
+    def step(frame, x_token: gr.Header, scale=1.0):
+        received.append((frame, x_token, scale))
+
+    def count(x_token: gr.Header, n):
+        received.append((x_token, n))
+
+    for fn, args in ((step, ["frame", 2.0]), (count, [1])):
+        received.clear()
+        bind_special_args(fn, request)(*args)
+        # special_args puts a gr.Header in an argument's place
+        event_call, *_ = special_args(fn, list(args), request)
+        assert received == [tuple(event_call)]
+        assert "TOK" in received[0]
+
+
 def test_a_server_webrtc_endpoint_marks_its_media_with_a_type_hint():
     import inspect
 
@@ -6896,6 +6939,9 @@ def test_a_client_calls_a_stream_once_with_a_file(executor, tmp_path):
             note = f"frame {i}" if own(progress) else "shared progress"
             yield np.full((4, 6, 3), i * 10, dtype=np.uint8), note
 
+    def watch(request: gr.Request):
+        yield np.zeros((4, 6, 3), dtype=np.uint8), f"watched {request is not None}"
+
     def speak(text):
         for i in range(3):
             yield (16000, np.full(8000, 1000 * (i + 1), dtype=np.int16)), text
@@ -6916,6 +6962,9 @@ def test_a_client_calls_a_stream_once_with_a_file(executor, tmp_path):
         screen = gr.Image()
         note = gr.Textbox()
         gr.Button().click(frames, [count], [screen, note], transport="webrtc")
+        # One that takes none of its inputs as parameters is not passed them
+        watched = gr.Textbox()
+        gr.Button().click(watch, [count], [screen, watched], transport="webrtc")
         text = gr.Textbox()
         speaker = gr.Audio(streaming=True)
         said = gr.Textbox()
@@ -6957,6 +7006,7 @@ def test_a_client_calls_a_stream_once_with_a_file(executor, tmp_path):
             "/loudness",
             "/speak",
             "/track",
+            "/watch",
         ]
 
         flipped, shape_text = client.predict(
@@ -6984,6 +7034,8 @@ def test_a_client_calls_a_stream_once_with_a_file(executor, tmp_path):
         assert [out[1] for out in job.outputs()] == ["frame 0", "frame 1", "frame 2"]
         assert last_note == "frame 2"
         assert np.asarray(Image.open(last_frame))[0, 0].tolist() == [20, 20, 20]
+        _, watched_text = client.predict(3, api_name="/watch")
+        assert watched_text == "watched True"
         # Audio comes chunk by chunk, and the result is all of it
         speech, said_text = client.predict("hi", api_name="/speak")
         assert said_text == "hi"
