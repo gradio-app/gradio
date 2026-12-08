@@ -2,4 +2,4 @@
 "gradio": patch
 ---
 
-fix:Fix a gr.Header parameter before an input replacing that input's value
+fix:Fix inputs landing in the wrong parameter next to gr.Header and gr.EventData
