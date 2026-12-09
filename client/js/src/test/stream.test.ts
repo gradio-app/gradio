@@ -181,4 +181,38 @@ describe("open_stream", () => {
 			)
 		).toEqual(["event-1"]);
 	});
+
+	it("should immediately reconnect a backing-off stream and reopen a stale stream on wake-up", async () => {
+		vi.useFakeTimers();
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		app.options.resume_sessions = true;
+		const callback = vi.fn().mockResolvedValue(undefined);
+		app.event_callbacks["event-1"] = callback;
+		app.unclosed_events.add("event-1");
+
+		await app.open_stream();
+		expect(app.stream).toHaveBeenCalledTimes(1);
+
+		// Stream errors and starts backing off
+		app.stream_instance!.onerror!({
+			data: JSON.stringify("network error")
+		} as MessageEvent);
+		expect(app.stream_reconnect_timer).not.toBeNull();
+
+		// Waking up cancels the backoff timer and reconnects immediately
+		app.recover_connections(false);
+		expect(app.stream_reconnect_timer).toBeNull();
+		expect(app.stream).toHaveBeenCalledTimes(2);
+		expect(app.stream_status.open).toBe(true);
+
+		// Force-reopening (e.g. after returning from mobile background / online)
+		// reattaches with resume_event_id even if the previous fetch stream never errored
+		app.recover_connections(true);
+		expect(app.stream).toHaveBeenCalledTimes(3);
+		expect(
+			(app.stream as Mock).mock.calls[2][0].searchParams.getAll(
+				"resume_event_id"
+			)
+		).toEqual(["event-1"]);
+	});
 });

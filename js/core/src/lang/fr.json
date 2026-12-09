@@ -23,7 +23,6 @@
 		"drop_to_upload": "Déposez un fichier audio ici pour le télécharger"
 	},
 	"blocks": {
-		"connection_can_break": "Sur mobile, la connexion peut être interrompue si cet onglet perd le focus ou si l'appareil se met en veille, perdant votre position dans la file d'attente.",
 		"long_requests_queue": "Il y a une longue file d'attente de requêtes en attente. Dupliquez ce Space pour la contourner.",
 		"lost_connection": "Connexion perdue en quittant la page. Retour à la file d'attente...",
 		"waiting_for_inputs": "En attente de la fin du téléchargement des fichier(s), veuillez réessayer."
