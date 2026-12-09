@@ -104,6 +104,9 @@ class Event:
         # A WebRTC stream that a client called once with a file instead of
         # streaming to it: an ordinary event (see webrtc.transport)
         self.called_once = False
+        # Such a call whose time limit ran out while an event waits for its
+        # slot: its run ends with its next step (see Queue.ending)
+        self.ending = False
         self.eta_hint: float | None = None
 
     @property
@@ -119,8 +122,8 @@ class Event:
     @property
     def out_of_time(self) -> bool:
         """Whether the queue ends a stream because its time limit ran out (a
-        lease enforces its own)."""
-        if self.fn.time_limit is None or self.fn.lease:
+        lease enforces its own, but a stream called once has no lease)."""
+        if self.fn.time_limit is None or (self.fn.lease and not self.called_once):
             return False
         return self.run_time - self.uncounted_time >= self.fn.time_limit
 
@@ -288,6 +291,8 @@ class Queue:
         self.max_thread_count = concurrency_count
         self.update_intervals = update_intervals
         self.active_jobs: list[None | list[Event]] = []
+        # WebRTC stream events with progress to send, which may hold no slot
+        self.leases_with_progress: set[Event] = set()
         self.streams_waiting_for_worker = 0
         self.delete_lock = asyncio.Lock()
         self.server_app = None
@@ -395,6 +400,15 @@ class Queue:
         event = self.event_ids_to_events.get(event_id or "")
         return EventHandle(event, self) if event is not None else None
 
+    def ending(self, event_id: str | None) -> bool:
+        """Whether the run of event `event_id`, a stream called once without
+        the page, is to end with this step: its time limit ran out while an
+        event waits for its slot (see `process_events`)."""
+        if (worker := self.blocks._process_worker) is not None:
+            return worker.ending(event_id)
+        event = self.event_ids_to_events.get(event_id or "")
+        return event is not None and event.ending
+
     def create_event_queue_for_fn(self, block_fn: BlockFunction):
         concurrency_id = block_fn.concurrency_id
         concurrency_limit: int | None
@@ -426,6 +440,10 @@ class Queue:
     ):
         if not event.alive:
             return
+        if isinstance(event_message, ProcessCompletedMessage):
+            # Progress reported just before would otherwise follow it
+            event.progress_pending = False
+            self.leases_with_progress.discard(event)
         event_message.event_id = event._id
         # Kept for replaying to a client that resumes, so only for sessions
         # with such a client: the history would otherwise grow without bound
@@ -447,14 +465,29 @@ class Queue:
             if own_messages is not None:
                 own_messages.put_nowait(event_message)
             return
-        messages = self.pending_messages_per_session[event.session_hash]
-        messages.put_nowait(event_message)
+        messages = self.pending_messages_per_session.get(event.session_hash)
+        # Its session was dropped from the cache, so its page can no longer
+        # read any message (e.g. an event of a long stream)
+        if messages is not None:
+            messages.put_nowait(event_message)
 
     def resume_session(self, session_hash: str, event_ids: list[str]) -> None:
         requested_ids = set(event_ids)
         # Messages sent before any resuming client attached are still waiting
         # rather than in the history; take them in before replaying it
         self.start_history(session_hash)
+        # If a resuming client reconnects before the server has noticed an
+        # sse_v4 `own_stream` request dropped (e.g. half-open mobile socket),
+        # hand those events over to the session stream so future messages reach
+        # the reconnected client instead of the dead request.
+        for event_id in requested_ids:
+            event = self.event_ids_to_events.get(event_id)
+            if (
+                event is not None
+                and event.session_hash == session_hash
+                and getattr(event, "own_stream", False)
+            ):
+                self.move_to_session_stream(event_id, session_hash)
         # The replay goes in front of what is already waiting for the session's
         # other events. Messages still waiting for the replayed events are in
         # their history too, so they are not kept twice.
@@ -576,6 +609,20 @@ class Queue:
         resumable.active_streams += 1
         resumable.expires_at = None
         resumable.closing = False
+
+    def has_resumable_events(self, session_hash: str) -> bool:
+        """Whether `session_hash` still has running or unacknowledged events."""
+        if self.pending_event_ids_session.get(session_hash):
+            return True
+        if any(
+            event.session_hash == session_hash
+            for event in self.event_ids_to_events.values()
+        ):
+            return True
+        resumable = self.resumable_sessions.get(session_hash)
+        return resumable is not None and any(
+            message.event_id for message in resumable.history
+        )
 
     def mark_session_closing(self, session_hash: str) -> None:
         resumable = self.resumable_sessions.get(session_hash)
@@ -1068,6 +1115,8 @@ class Queue:
         """
         while not self.stopped:
             events = [evt for job in self.active_jobs if job is not None for evt in job]
+            while self.leases_with_progress:
+                events.append(self.leases_with_progress.pop())
 
             if len(events) == 0:
                 await asyncio.sleep(self.progress_update_sleep_when_free)
@@ -1101,13 +1150,17 @@ class Queue:
             return
         match message:
             case ProgressMessage():
-                events = [
-                    evt for job in self.active_jobs if job is not None for evt in job
-                ]
-                for event in events:
-                    if event._id == event_id:
-                        event.progress = message
-                        event.progress_pending = True
+                event = self.event_ids_to_events.get(event_id)
+                # A WebRTC stream's function runs while its event has no slot
+                if event is None or not (
+                    event.fn.lease
+                    or any(event in job for job in self.active_jobs if job)
+                ):
+                    return
+                event.progress = message
+                event.progress_pending = True
+                if event.fn.lease:
+                    self.leases_with_progress.add(event)
             case _:
                 # Not only running events: a stream's handler logs between calls
                 event = self.event_ids_to_events.get(event_id)
@@ -1528,7 +1581,9 @@ class Queue:
                 # (A lease keeps its own clock; this only sets the countdown
                 # that the page shows)
                 uncounted = (
-                    first_iteration if events[0].streaming and fn.time_limit else 0.0
+                    first_iteration
+                    if (events[0].streaming or events[0].called_once) and fn.time_limit
+                    else 0.0
                 )
                 err = None
                 for event in awake_events:
@@ -1591,7 +1646,8 @@ class Queue:
                         start = time.monotonic()
                         if awake_events[0].streaming:
                             # Free the worker slot while waiting for the next chunk.
-                            # The progress loop skips events without a slot, so flush now.
+                            # The progress loop skips events without a slot (leases
+                            # aside), so flush now.
                             for event in awake_events:
                                 self.send_pending_progress(event)
                             self.active_jobs[self.active_jobs.index(job)] = None
@@ -1685,6 +1741,19 @@ class Queue:
                                 )
                             elif fn.lease and event.closed:
                                 response["is_generating"] = False
+                            elif (
+                                event.called_once
+                                and not event.ending
+                                and fn.on_time_limit == "rejoin"
+                                and event.out_of_time
+                            ):
+                                # It cannot join the queue again: it ends if
+                                # an event waits for its slot, with its next
+                                # step, so that its outputs come whole (see
+                                # `ending`; "stop" ends it in webrtc.transport)
+                                self._extend_if_idle(fn, event)
+                                if event.out_of_time:
+                                    event.ending = True
                     except Exception as e:
                         if not isinstance(e, Error) or e.print_exception:
                             traceback.print_exc()
@@ -1905,7 +1974,12 @@ class Queue:
             if frees:
                 return True
         could_start = self.could_start
-        return self.streams_waiting_for_worker > 0 and any(
+        # A stream called once keeps its worker slot between its steps, so
+        # ending it gives a stream that waits for one its worker back
+        holds_a_worker = event.called_once and None not in self.active_jobs
+        if holds_a_worker and self.streams_waiting_for_worker > 0:
+            return True
+        return (self.streams_waiting_for_worker > 0 or holds_a_worker) and any(
             (
                 group.concurrency_limit is None
                 or group.current_concurrency < group.concurrency_limit

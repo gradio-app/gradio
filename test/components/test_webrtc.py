@@ -3354,7 +3354,10 @@ class TestGatewayPlacements:
     def pool(*events) -> Any:
         from gradio.processing.gateway import Pool
 
-        queue = SimpleNamespace(event_ids_to_events={e._id: e for e in events})
+        queue = SimpleNamespace(
+            event_ids_to_events={e._id: e for e in events},
+            ending=lambda event_id: False,
+        )
         return Pool(cast(Any, SimpleNamespace(_queue=queue)), "fingerprint", 10)
 
     @staticmethod
@@ -3675,7 +3678,10 @@ class TestGatewayPlacements:
         pool.end_event(event)
         assert drained == [True]
 
-    def test_a_stream_frees_its_slot_for_an_event_that_can_only_start_there(self):
+    @pytest.mark.parametrize("called_once", [False, True])
+    def test_a_stream_frees_its_slot_for_an_event_that_can_only_start_there(
+        self, called_once
+    ):
         from gradio.processing.gateway import Pool
 
         busy, other = FakeLink(), FakeLink()
@@ -3689,7 +3695,11 @@ class TestGatewayPlacements:
         pool.group_limits["talk"] = 1
         fn = SimpleNamespace(concurrency_id="talk")
         stream = SimpleNamespace(_id="stream", fn=fn, concurrency_id="talk")
-        pool.place("stream", cast(Any, busy), True, "a")
+        if called_once:
+            # Not placed: its process holds its slot between its steps
+            busy.held["stream"] = asyncio.Semaphore(0)
+        else:
+            pool.place("stream", cast(Any, busy), True, "a")
         busy.slots["talk"] = asyncio.Semaphore(0)
 
         def wait(session_hash, link=None):
@@ -6960,6 +6970,92 @@ def test_a_stream_called_once_ends_where_its_generator_closes_it():
         client = Client(local_url, verbose=False)
         _, last_note = client.submit(api_name="/frames").result(timeout=10)
         assert last_note == "frame 1"
+    finally:
+        demo.close()
+
+
+def _endless_speech_demo(closed, **listener):
+    """An app whose stream only sends media: a generator that yields audio
+    chunks, each with a note, until it is closed, which it notes in the file
+    `closed`."""
+    import numpy as np
+
+    def speak():
+        i = 0
+        try:
+            while True:
+                time.sleep(0.05)
+                i += 1
+                yield (16000, np.full(800, 1000, dtype=np.int16)), f"chunk {i}"
+        finally:
+            closed.write_text("closed")
+
+    with gr.Blocks() as demo:
+        speaker = gr.Audio(streaming=True)
+        note = gr.Textbox()
+        cast(Any, gr.Button()).click(
+            speak,
+            None,
+            [speaker, note],
+            transport="webrtc",
+            time_limit=1,
+            **listener,
+        )
+    return demo
+
+
+def _eventually(check, timeout=10.0):
+    deadline = time.monotonic() + timeout
+    while not check() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    return check()
+
+
+@pytest.mark.parametrize("executor", ["thread", "process"])
+def test_a_stream_called_once_stops_at_its_time_limit(executor, tmp_path):
+    from gradio_client import Client
+
+    closed = tmp_path / "closed"
+    demo = _endless_speech_demo(closed, on_time_limit="stop")
+    _, local_url, _ = demo.launch(prevent_thread_lock=True, executor=executor)
+    try:
+        # Not downloading the chunks: the cache rewrites a file whose content
+        # comes again, which would break a download of it
+        client = Client(local_url, verbose=False, download_files=False)
+        speech, last_note = client.submit(api_name="/speak").result(timeout=10)
+        assert last_note.startswith("chunk ")
+        # All the audio of the time limit, not its last chunk
+        assert _wav_frames(speech["path"]) > 800
+        assert _eventually(closed.exists)
+    finally:
+        demo.close()
+
+
+@pytest.mark.parametrize("executor", ["thread", "process"])
+def test_a_stream_called_once_makes_way_at_its_time_limit(executor, tmp_path):
+    from gradio_client import Client
+
+    closed = tmp_path / "closed"
+    demo = _endless_speech_demo(closed, concurrency_limit=1)
+    _, local_url, _ = demo.launch(prevent_thread_lock=True, executor=executor)
+    try:
+        first = Client(local_url, verbose=False, download_files=False).submit(
+            api_name="/speak"
+        )
+        # Nobody waits, so it goes on past its time limit
+        time.sleep(2.5)
+        assert not first.done()
+        second = Client(local_url, verbose=False, download_files=False).submit(
+            api_name="/speak"
+        )
+        # Then it ends, as a page makes way, with its outputs whole, and the
+        # waiting call starts
+        speech, last_note = first.result(timeout=10)
+        assert last_note.startswith("chunk ")
+        assert _wav_frames(speech["path"]) > 800
+        assert _eventually(closed.exists)
+        assert _eventually(lambda: bool(second.outputs()))
+        second.cancel()
     finally:
         demo.close()
 
