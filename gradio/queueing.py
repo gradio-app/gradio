@@ -104,6 +104,9 @@ class Event:
         # A WebRTC stream that a client called once with a file instead of
         # streaming to it: an ordinary event (see webrtc.transport)
         self.called_once = False
+        # Such a call whose time limit ran out while an event waits for its
+        # slot: its run ends with its next step (see Queue.ending)
+        self.ending = False
         self.eta_hint: float | None = None
 
     @property
@@ -119,8 +122,8 @@ class Event:
     @property
     def out_of_time(self) -> bool:
         """Whether the queue ends a stream because its time limit ran out (a
-        lease enforces its own)."""
-        if self.fn.time_limit is None or self.fn.lease:
+        lease enforces its own, but a stream called once has no lease)."""
+        if self.fn.time_limit is None or (self.fn.lease and not self.called_once):
             return False
         return self.run_time - self.uncounted_time >= self.fn.time_limit
 
@@ -394,6 +397,15 @@ class Queue:
             return cast("EventHandle | None", worker.event_handle(event_id))
         event = self.event_ids_to_events.get(event_id or "")
         return EventHandle(event, self) if event is not None else None
+
+    def ending(self, event_id: str | None) -> bool:
+        """Whether the run of event `event_id`, a stream called once without
+        the page, is to end with this step: its time limit ran out while an
+        event waits for its slot (see `process_events`)."""
+        if (worker := self.blocks._process_worker) is not None:
+            return worker.ending(event_id)
+        event = self.event_ids_to_events.get(event_id or "")
+        return event is not None and event.ending
 
     def create_event_queue_for_fn(self, block_fn: BlockFunction):
         concurrency_id = block_fn.concurrency_id
@@ -1554,7 +1566,9 @@ class Queue:
                 # (A lease keeps its own clock; this only sets the countdown
                 # that the page shows)
                 uncounted = (
-                    first_iteration if events[0].streaming and fn.time_limit else 0.0
+                    first_iteration
+                    if (events[0].streaming or events[0].called_once) and fn.time_limit
+                    else 0.0
                 )
                 err = None
                 for event in awake_events:
@@ -1711,6 +1725,19 @@ class Queue:
                                 )
                             elif fn.lease and event.closed:
                                 response["is_generating"] = False
+                            elif (
+                                event.called_once
+                                and not event.ending
+                                and fn.on_time_limit == "rejoin"
+                                and event.out_of_time
+                            ):
+                                # It cannot join the queue again: it ends if
+                                # an event waits for its slot, with its next
+                                # step, so that its outputs come whole (see
+                                # `ending`; "stop" ends it in webrtc.transport)
+                                self._extend_if_idle(fn, event)
+                                if event.out_of_time:
+                                    event.ending = True
                     except Exception as e:
                         if not isinstance(e, Error) or e.print_exception:
                             traceback.print_exc()
@@ -1931,7 +1958,12 @@ class Queue:
             if frees:
                 return True
         could_start = self.could_start
-        return self.streams_waiting_for_worker > 0 and any(
+        # A stream called once keeps its worker slot between its steps, so
+        # ending it gives a stream that waits for one its worker back
+        holds_a_worker = event.called_once and None not in self.active_jobs
+        if holds_a_worker and self.streams_waiting_for_worker > 0:
+            return True
+        return (self.streams_waiting_for_worker > 0 or holds_a_worker) and any(
             (
                 group.concurrency_limit is None
                 or group.current_concurrency < group.concurrency_limit
