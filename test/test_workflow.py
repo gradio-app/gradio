@@ -22,6 +22,7 @@ from gradio.workflow import (
     _chat_image_url,
     _classify_error,
     _dispatch_model_endpoint,
+    _drop_injected_args,
     _get_locally_saved_hf_token,
     _partition_params,
     _request_has_write_token,
@@ -540,6 +541,14 @@ class TestWorkflowFromBind:
                 {"shout": _shout}, edges=[("shout.bogus", "shout.text")]
             )
 
+    def test_header_param_is_not_a_port(self):
+        def greet(x_name: gr.Header, greeting: str) -> str:
+            return greeting
+
+        result = json.loads(_workflow_from_bind({"greet": greet}))
+        node = result["nodes"][0]
+        assert [p["id"] for p in node["inputs"]] == ["in_greeting"]
+
     def test_zero_input_fn_gets_synthetic_input_port(self):
         def noargs() -> str:
             return ""
@@ -860,6 +869,26 @@ class TestCallModelValidation:
         assert "error" not in result
 
 
+def _greet(x_name: gr.Header, greeting: str):
+    return greeting
+
+
+def _header_only(x_name: gr.Header):
+    return x_name
+
+
+def _request_and_header(request: gr.Request, x_name: gr.Header):
+    return x_name
+
+
+def _event(request: gr.Request, text: str, evt: gr.EventData):
+    return text
+
+
+def _varargs(request: gr.Request, *parts):
+    return parts
+
+
 class TestCallFn:
     def test_queue_endpoint_registered_for_bound_fn(self, tmp_path):
         wf = Workflow(graph=str(tmp_path / "wf.json"), bind={"my_fn": lambda x: x})
@@ -867,6 +896,23 @@ class TestCallFn:
             fn.api_name for fn in wf.fns.values() if isinstance(fn.api_name, str)
         ]
         assert "predict_fn_my_fn" in api_names
+
+    @pytest.mark.parametrize(
+        "fn, args, expected",
+        [
+            (_greet, ["Hello"], ["Hello"]),
+            # A graph saved while the header still had a port.
+            (_greet, ["", "Hello"], ["Hello"]),
+            # The synthetic `in_0` port of a function without inputs.
+            (_header_only, [None], []),
+            (_request_and_header, [None], []),
+            # Event data still has a port.
+            (_event, ["hi", None], ["hi"]),
+            (_varargs, ["a"], ["a"]),
+        ],
+    )
+    def test_drop_injected_args(self, fn, args, expected):
+        assert _drop_injected_args(fn, args) == expected
 
 
 class TestCallSpaceValidation:

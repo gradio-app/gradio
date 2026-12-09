@@ -1183,6 +1183,34 @@ def test_request_session_none_without_sessionmiddleware():
     assert inputs == [5, None]
 
 
+def test_header_is_inserted_before_inputs():
+    from starlette.requests import Request
+
+    def foo(x_name: gr.Header, greeting: str):
+        return greeting
+
+    request = Request(scope={"type": "http", "headers": [(b"x-name", b"Ada")]})
+    inputs, *_ = helpers.special_args(foo, inputs=["Hello"], request=request)  # type: ignore
+    assert inputs == ["Ada", "Hello"]
+
+    inputs, *_ = helpers.special_args(foo, inputs=["Hello"], request=None)
+    assert inputs == [None, "Hello"]
+
+    def bar(x_name: gr.Header = "anon", greeting: str = ""):  # type: ignore
+        return greeting
+
+    inputs, *_ = helpers.special_args(bar, inputs=["Hello"], request=None)
+    assert inputs == ["anon", "Hello"]
+
+
+def test_event_data_without_an_event_is_inserted_before_inputs():
+    def foo(evt: gr.EventData, text: str):
+        return text
+
+    inputs, *_ = helpers.special_args(foo, inputs=["hi"])
+    assert inputs == [None, "hi"]
+
+
 def test_expired_oauth_token_is_not_injected():
     def foo(token: gr.OAuthToken | None):
         return token
