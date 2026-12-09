@@ -149,6 +149,24 @@ The `gradio` command line is now built on `click`, and prints plain text instead
 
 If your app imports `pytz` or `tomlkit` itself, add them to your app's requirements.
 
+## The footer is now a corner launcher (`<gradio-launcher>`)
+
+In Gradio 7, the bottom footer has been replaced by a corner launcher tab rendered inside a `<gradio-launcher>` custom element (with its UI in a shadow root). Users can move it between the bottom-right and bottom-left corners from its menu if it overlaps app controls.
+
+If your app previously hid the footer with custom CSS (`footer { display: none; }`), that rule no longer hides the launcher. Turn it off with `footer_links=[]` instead, or target the new element in CSS:
+
+```python
+demo.launch(footer_links=[])
+```
+
+```css
+gradio-launcher {
+  display: none;
+}
+```
+
+On a `gr.Server` page that connects with `@gradio/client`, you can also disable it per page with `Client.connect(location.origin, { launcher: false })`.
+
 ## pandas 2.0 or newer is required
 
 Gradio 7 requires `pandas>=2.0`. Several other minimum versions were also raised to the oldest ones that work with Python 3.11: `numpy>=1.23.2`, `pillow>=9.2`, `fastapi>=0.133.0`, `pydantic>=2.7` and `uvicorn>=0.21.0`.

@@ -30,7 +30,7 @@ export interface Launcher {
 
 export function create_launcher(
 	OPTIONS: LauncherOptions,
-	app_config: unknown
+	app_config: unknown,
 ): Launcher {
 	const LINKS = OPTIONS.links;
 	// Everything the launcher listens to stops when it is destroyed
@@ -40,6 +40,11 @@ export function create_launcher(
 
 	const MAX_FINISHED = 5;
 	const PEEK_MS = 7000;
+	const SIDE_KEY = "gradio:launcher-side";
+	let initial_side = "right";
+	try {
+		if (sessionStorage.getItem(SIDE_KEY) === "left") initial_side = "left";
+	} catch (err) {}
 	const state = {
 		events: new Map(), // event_id -> event
 		root: OPTIONS.root ? OPTIONS.root.replace(/\/?$/, "/") : null, // the app's root URL
@@ -53,12 +58,13 @@ export function create_launcher(
 		codeEvent: null,
 		tab: "python",
 		peekUntil: 0,
+		side: initial_side, // "right" | "left"
 		runsUrl:
 			LINKS.includes("runs") && OPTIONS.root
 				? OPTIONS.root.replace(/\/?$/, "/") + "gradio_api/runs"
 				: "",
 		copied: false,
-		enter: false // play the panel's opening animation on the next render
+		enter: false, // play the panel's opening animation on the next render
 	};
 
 	function event_for(id) {
@@ -76,7 +82,9 @@ export function create_launcher(
 				started_at: null,
 				ended_at: null,
 				progress: null,
-				error: null
+				error: null,
+				automatic: false,
+				hidden: false,
 			};
 			state.events.set(id, ev);
 		}
@@ -85,13 +93,44 @@ export function create_launcher(
 
 	function prune_finished() {
 		const completed = [...state.events.values()]
-			.filter((e) => e.status === "done" || e.status === "failed")
-			.sort((a, b) => b.ended_at - a.ended_at);
-		const keep = new Set(completed.slice(0, MAX_FINISHED));
+			.filter(
+				(e) =>
+					e.status === "done" ||
+					e.status === "failed" ||
+					e.status === "cancelled",
+			)
+			.sort((a, b) => (b.ended_at || 0) - (a.ended_at || 0));
+		const keep = new Set(
+			completed
+				.filter((e) => !e.hidden && e.status !== "cancelled")
+				.slice(0, MAX_FINISHED),
+		);
 		if (state.lastRun) keep.add(state.lastRun);
+		const now = Date.now();
 		for (const ev of completed) {
+			if (ev.status === "cancelled" && now - (ev.ended_at || 0) < 30000)
+				continue;
 			if (!keep.has(ev)) state.events.delete(ev.id);
 		}
+	}
+
+	const AUTOMATIC_EVENTS = new Set(["tick", "load"]);
+	function is_automatic_dep(ev, trigger_id) {
+		const dep = dependency(ev);
+		if (!dep || trigger_id == null) return false;
+		const deps = (state.config && state.config.dependencies) || [];
+		let original = dep;
+		for (let i = 0; i < 100 && original.trigger_after != null; i++) {
+			const parent = deps.find((d) => d.id === original.trigger_after);
+			if (!parent) break;
+			original = parent;
+		}
+		const events = (original.targets || [])
+			.filter(([id]) => id === trigger_id)
+			.map(([, event]) => event);
+		return (
+			events.length > 0 && events.every((event) => AUTOMATIC_EVENTS.has(event))
+		);
 	}
 
 	function on_join(root, body, event_id) {
@@ -100,6 +139,14 @@ export function create_launcher(
 		ev.fn = body.fn_index;
 		ev.data = body.data || [];
 		ev.session = body.session_hash;
+		ev.automatic =
+			typeof body.automatic === "boolean"
+				? body.automatic
+				: is_automatic_dep(ev, body.trigger_id);
+		ev.hidden =
+			typeof body.hidden === "boolean"
+				? body.hidden
+				: dependency(ev)?.show_progress === "hidden";
 		load_config();
 		render();
 	}
@@ -107,7 +154,13 @@ export function create_launcher(
 	function on_message(msg) {
 		if (!msg || !msg.event_id || !msg.msg) return;
 		const ev = event_for(msg.event_id);
+		if (ev.status === "cancelled") return;
 		switch (msg.msg) {
+			case "cancelled":
+				ev.status = "cancelled";
+				ev.ended_at = Date.now();
+				prune_finished();
+				break;
 			case "estimation":
 				if (ev.status === "queued") {
 					ev.rank = msg.rank;
@@ -131,17 +184,26 @@ export function create_launcher(
 				break;
 			case "process_completed": {
 				ev.ended_at = Date.now();
+				if (msg.cancelled) {
+					ev.status = "cancelled";
+					prune_finished();
+					break;
+				}
 				const out = msg.output || {};
 				if (msg.success === false || out.error) {
 					ev.status = "failed";
 					ev.error = (out.error && String(out.error)) || "Error";
-					state.unseen = "err";
+					if (!ev.hidden) state.unseen = "err";
 				} else {
 					ev.status = "done";
-					state.lastRun = ev;
-					if (state.unseen !== "err") state.unseen = "done";
-					if (!state.open) state.peekUntil = Date.now() + PEEK_MS;
-					state.peekPending = true;
+					if (!ev.hidden && !ev.automatic) {
+						if (public_api_name(ev)) {
+							state.lastRun = ev;
+							if (!state.open) state.peekUntil = Date.now() + PEEK_MS;
+							state.peekPending = true;
+						}
+						if (state.unseen !== "err") state.unseen = "done";
+					}
 				}
 				prune_finished();
 				break;
@@ -150,7 +212,7 @@ export function create_launcher(
 				ev.status = "failed";
 				ev.error = msg.message || "Unexpected error";
 				ev.ended_at = Date.now();
-				state.unseen = "err";
+				if (!ev.hidden) state.unseen = "err";
 				prune_finished();
 				break;
 			default:
@@ -160,10 +222,10 @@ export function create_launcher(
 	}
 
 	addEventListener("online", () => ((state.offline = false), render()), {
-		signal
+		signal,
 	});
 	addEventListener("offline", () => ((state.offline = true), render()), {
-		signal
+		signal,
 	});
 
 	// ------------------------------------------------------------------
@@ -198,14 +260,29 @@ export function create_launcher(
 		const deps = (state.config && state.config.dependencies) || [];
 		return deps.find((d) => d.id === ev.fn) || deps[ev.fn] || null;
 	}
-	function api_name(ev) {
+	function dep_name(ev) {
+		if (ev.status === "example" && ev.api_name) return ev.api_name;
 		const dep = dependency(ev);
 		if (dep && typeof dep.api_name === "string" && dep.api_name)
 			return dep.api_name;
 		return null;
 	}
+	function public_api_name(ev) {
+		if (ev.status === "example" && ev.api_name) return ev.api_name;
+		const dep = dependency(ev);
+		if (!dep || typeof dep.api_name !== "string" || !dep.api_name) return null;
+		if (dep.api_visibility !== "public") return null;
+		if (
+			state.info &&
+			state.info.named_endpoints &&
+			!state.info.named_endpoints["/" + dep.api_name]
+		) {
+			return null;
+		}
+		return dep.api_name;
+	}
 	function label(ev) {
-		const name = api_name(ev);
+		const name = dep_name(ev);
 		return name ? "/" + name : ev.fn != null ? `fn ${ev.fn}` : "event";
 	}
 
@@ -254,27 +331,54 @@ export function create_launcher(
 		if (Array.isArray(v)) return v.map(plain);
 		if (v && typeof v === "object")
 			return Object.fromEntries(
-				Object.entries(v).map(([k, x]) => [k, plain(x)])
+				Object.entries(v).map(([k, x]) => [k, plain(x)]),
 			);
 		return v;
 	}
 
+	function component_for(id) {
+		const comps = (state.config && state.config.components) || [];
+		return comps.find((c) => c.id === id) || null;
+	}
+	function is_password_component(comp) {
+		return comp?.type === "textbox" && comp.props?.type === "password";
+	}
+	function sanitized_values(ev) {
+		const values = ev.data || [];
+		const dep = dependency(ev);
+		if (
+			ev.status !== "example" &&
+			dep &&
+			Array.isArray(dep.inputs) &&
+			dep.inputs.length === values.length
+		) {
+			const out = [];
+			for (let i = 0; i < values.length; i++) {
+				const comp = component_for(dep.inputs[i]);
+				if (comp?.type === "state") continue;
+				out.push(is_password_component(comp) ? null : values[i]);
+			}
+			return out;
+		}
+		return values;
+	}
+
 	function params(ev) {
-		const name = api_name(ev);
+		const name = public_api_name(ev);
 		const ep =
 			name &&
 			state.info &&
 			state.info.named_endpoints &&
 			state.info.named_endpoints["/" + name];
-		const values = ev.data || [];
-		if (!ep) return values.map((v, i) => ({ name: null, value: v }));
+		const values = sanitized_values(ev);
+		if (!ep) return values.map((v) => ({ name: null, value: v }));
 		const p = ep.parameters || [];
 		let vals = values;
 		if (values.length !== p.length)
 			vals = values.filter((v) => v !== undefined).slice(0, p.length);
 		return p.map((param, i) => ({
 			name: param.parameter_name || null,
-			value: i < vals.length ? vals[i] : (param.example_input ?? null)
+			value: i < vals.length ? vals[i] : (param.example_input ?? null),
 		}));
 	}
 	function target() {
@@ -282,18 +386,18 @@ export function create_launcher(
 		return sid || (state.root || location.origin + "/").replace(/\/$/, "");
 	}
 	function snippet(ev, tab) {
-		const name = api_name(ev) || String(ev.fn);
+		const name = public_api_name(ev) || String(ev.fn);
 		const ps = params(ev);
 		const uses_file = ps.some(
 			(p) =>
 				JSON.stringify(p.value || "").includes("gradio.FileData") ||
-				is_file(p.value)
+				is_file(p.value),
 		);
 		const named = ps.every((p) => p.name);
 		const root = (state.root || location.origin + "/").replace(/\/$/, "");
 		if (tab === "python") {
 			const args = ps.map(
-				(p) => `    ${named ? p.name + "=" : ""}${py(p.value)},`
+				(p) => `    ${named ? p.name + "=" : ""}${py(p.value)},`,
 			);
 			return [
 				`from gradio_client import Client${uses_file ? ", handle_file" : ""}`,
@@ -303,7 +407,7 @@ export function create_launcher(
 				...args,
 				`    api_name=${JSON.stringify("/" + name)},`,
 				`)`,
-				`print(result)`
+				`print(result)`,
 			].join("\n");
 		}
 		if (tab === "js") {
@@ -315,7 +419,7 @@ export function create_launcher(
 				"",
 				`const client = await Client.connect(${JSON.stringify(target())});`,
 				`const result = await client.predict(${JSON.stringify("/" + name)}, ${body});`,
-				`console.log(result.data);`
+				`console.log(result.data);`,
 			].join("\n");
 		}
 		if (tab === "curl") {
@@ -325,7 +429,7 @@ export function create_launcher(
 				`  -H "Content-Type: application/json" \\`,
 				`  -d '${data.replace(/'/g, "'\\''")}' \\`,
 				`  | awk -F'"' '{ print $4 }')`,
-				`curl -N ${root}/gradio_api/call/${name}/$EVENT_ID`
+				`curl -N ${root}/gradio_api/call/${name}/$EVENT_ID`,
 			].join("\n");
 		}
 		// MCP
@@ -336,15 +440,15 @@ export function create_launcher(
 			JSON.stringify(
 				{
 					mcpServers: {
-						[target().split("/").pop()]: { url: `${root}/gradio_api/mcp/` }
-					}
+						[target().split("/").pop()]: { url: `${root}/gradio_api/mcp/` },
+					},
 				},
 				null,
-				2
+				2,
 			),
 			"",
 			`// 2. The tool call for this run`,
-			`${name}(${JSON.stringify(args, null, 2)})`
+			`${name}(${JSON.stringify(args, null, 2)})`,
 		].join("\n");
 	}
 
@@ -368,7 +472,9 @@ export function create_launcher(
 		back: `<svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>`,
 		copy: `<svg class="i" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`,
 		bot: `<svg class="i" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>`,
-		arrow: `<svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>`
+		arrow: `<svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>`,
+		moveLeft: `<svg class="i" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>`,
+		moveRight: `<svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>`,
 	};
 
 	const CSS = `
@@ -508,9 +614,15 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 .pf { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; color: var(--subdued); }
 .pf button { color: var(--accent-strong); font-weight: 600; }
 
+/* bottom-left dock */
+.root.left .tab { left: 0; right: auto; border-width: 1px 1px 0 0; border-radius: 0 12px 0 0; box-shadow: 6px -6px 18px -10px rgba(24,24,27,.28); }
+.root.left .bar { left: 0; right: 11px; }
+.root.left .badge { left: auto; right: -8px; }
+.root.left .pop { left: 10px; right: auto; }
+
 @media (max-width: 640px) {
   .scrim.show { display: block; }
-  .pop, .pop.wide { left: 0; right: 0; bottom: 0; width: auto; border-radius: 16px 16px 0 0; border-width: 1px 0 0; max-height: 80vh; }
+  .pop, .pop.wide, .root.left .pop, .root.left .pop.wide { left: 0; right: 0; bottom: 0; width: auto; border-radius: 16px 16px 0 0; border-width: 1px 0 0; max-height: 80vh; }
   .tab.open { display: none; }
   .pop::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: var(--chip-hover); align-self: center; margin-top: 7px; flex: none; }
 }
@@ -523,9 +635,14 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 	const mount = () => {
 		if (!host.isConnected) document.body.appendChild(host);
 		apply_theme();
+		apply_side();
 	};
 	if (document.body) mount();
 	else document.addEventListener("DOMContentLoaded", mount, { signal });
+
+	function apply_side() {
+		root_el.classList.toggle("left", state.side === "left");
+	}
 
 	function apply_theme() {
 		const dark = BLOCKS
@@ -537,12 +654,12 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 	const theme_observer = new MutationObserver(apply_theme);
 	theme_observer.observe(document.documentElement, {
 		attributes: true,
-		subtree: false
+		subtree: false,
 	});
 	const watch_body = () => {
 		theme_observer.observe(document.body, {
 			attributes: true,
-			attributeFilter: ["class"]
+			attributeFilter: ["class"],
 		});
 		apply_theme();
 	};
@@ -551,14 +668,14 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 	matchMedia("(prefers-color-scheme: dark)").addEventListener(
 		"change",
 		apply_theme,
-		{ signal }
+		{ signal },
 	);
 
 	// ---- formatting ----
 	const esc = (s) =>
 		String(s).replace(
 			/[&<>"]/g,
-			(c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]
+			(c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
 		);
 	function dur(ms) {
 		const s = Math.max(0, Math.round(ms / 1000));
@@ -594,11 +711,13 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 
 	const active = () =>
 		[...state.events.values()].filter(
-			(e) => e.status === "queued" || e.status === "running"
+			(e) => !e.hidden && (e.status === "queued" || e.status === "running"),
 		);
 	const finished = () =>
 		[...state.events.values()]
-			.filter((e) => e.status === "done" || e.status === "failed")
+			.filter(
+				(e) => !e.hidden && (e.status === "done" || e.status === "failed"),
+			)
 			.sort((a, b) => b.ended_at - a.ended_at)
 			.slice(0, MAX_FINISHED);
 
@@ -627,14 +746,14 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		}
 		return `<div class="ev"><span class="st ok">${I.check}</span><div class="body">
       <div class="l1"><code>${esc(label(e))}</code><span class="t">${ago(e.ended_at)} · ${dur(e.ended_at - (e.started_at || e.queued_at))}</span></div></div>
-      ${api_name(e) ? `<button class="go" data-code="${esc(e.id)}">Code</button>` : ""}</div>`;
+      ${public_api_name(e) ? `<button class="go" data-code="${esc(e.id)}">Code</button>` : ""}</div>`;
 	}
 
 	function list_view() {
 		const run = active();
 		const done = finished();
 		const last =
-			state.lastRun && api_name(state.lastRun) ? state.lastRun : null;
+			state.lastRun && public_api_name(state.lastRun) ? state.lastRun : null;
 		let html = "";
 		if (last) {
 			html += `<div class="last"><div class="l1"><span style="color:var(--ok);display:flex">${I.check}</span><code>${esc(label(last))}</code>· ${dur(last.ended_at - (last.started_at || last.queued_at))} · ${ago(last.ended_at)}</div>
@@ -653,16 +772,19 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		const menu = [];
 		if (LINKS.includes("api"))
 			menu.push(
-				`<button class="mi" data-act="api">${I.code}Use via API${mcp_on() ? " or MCP" : ""}</button>`
+				`<button class="mi" data-act="api">${I.code}Use via API${mcp_on() ? " or MCP" : ""}</button>`,
 			);
 		if (state.runsUrl)
 			menu.push(
-				`<a class="mi" href="${esc(state.runsUrl)}" target="_blank">${I.history}Runs</a>`
+				`<a class="mi" href="${esc(state.runsUrl)}" target="_blank">${I.history}Runs</a>`,
 			);
 		if (BLOCKS && LINKS.includes("settings"))
 			menu.push(
-				`<button class="mi" data-act="settings">${I.gear}Settings</button>`
+				`<button class="mi" data-act="settings">${I.gear}Settings</button>`,
 			);
+		menu.push(
+			`<button class="mi" data-act="move">${state.side === "left" ? I.moveRight : I.moveLeft}Move to ${state.side === "left" ? "bottom-right" : "bottom-left"}</button>`,
+		);
 		if (menu.length) html += `<div class="menu">${menu.join("")}</div>`;
 		if (LINKS.includes("gradio"))
 			html += `<a class="foot" href="https://gradio.app" target="_blank" rel="noreferrer">${I.logo}Built with Gradio<span class="r">gradio.app ↗</span></a>`;
@@ -679,7 +801,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		const tabs = [
 			["python", "Python"],
 			["js", "JavaScript"],
-			["curl", "cURL"]
+			["curl", "cURL"],
 		];
 		if (mcp_on()) tabs.push(["mcp", `${I.bot}MCP`]);
 		if (!tabs.some(([k]) => k === state.tab)) state.tab = "python";
@@ -708,11 +830,14 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			state.unseen !== "err" &&
 			state.peekUntil > Date.now() &&
 			state.lastRun &&
-			api_name(state.lastRun);
+			public_api_name(state.lastRun);
 		let inner = state.open ? I.x : I.logo;
 		if (peek) {
 			cls.push("peek");
-			inner = `<span class="msg">Run <code>${esc(label(state.lastRun))}</code> from code ${I.arrow}</span><span class="sep"></span>${I.logo}`;
+			inner =
+				state.side === "left"
+					? `${I.logo}<span class="sep"></span><span class="msg">Run <code>${esc(label(state.lastRun))}</code> from code ${I.arrow}</span>`
+					: `<span class="msg">Run <code>${esc(label(state.lastRun))}</code> from code ${I.arrow}</span><span class="sep"></span>${I.logo}`;
 		}
 		let extra = "";
 		if (state.offline) extra += `<span class="bar off"></span>`;
@@ -763,10 +888,11 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		return {
 			id: "example",
 			fn: dep ? (dep.id ?? deps.indexOf(dep)) : null,
+			api_name: names[0].replace(/^\//, ""),
 			data: (state.info.named_endpoints[names[0]].parameters || []).map(
-				(p) => p.example_input ?? null
+				(p) => p.example_input ?? null,
 			),
-			status: "example"
+			status: "example",
 		};
 	}
 
@@ -828,6 +954,12 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		} else if (act === "settings") {
 			state.open = false;
 			open_in_blocks("settings");
+		} else if (act === "move") {
+			state.side = state.side === "left" ? "right" : "left";
+			try {
+				sessionStorage.setItem(SIDE_KEY, state.side);
+			} catch (err) {}
+			apply_side();
 		}
 		render();
 	});
@@ -839,7 +971,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 				render();
 			}
 		},
-		{ signal }
+		{ signal },
 	);
 	document.addEventListener(
 		"click",
@@ -849,7 +981,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 				render();
 			}
 		},
-		{ signal }
+		{ signal },
 	);
 
 	// Keep the clocks and the peek moving. A run that finished while others
@@ -881,6 +1013,6 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			theme_observer.disconnect();
 			clearInterval(ticker);
 			host.remove();
-		}
+		},
 	};
 }

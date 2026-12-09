@@ -13,7 +13,7 @@ import type { Launcher, LauncherOptions } from "../launcher/ui";
 
 const LINKS: Record<LauncherOptions["mode"], string[]> = {
 	blocks: ["api", "gradio", "settings", "runs"],
-	server: ["api", "gradio", "runs"]
+	server: ["api", "gradio", "runs"],
 };
 // Events reported while the launcher loads wait for it, up to this many
 const MAX_QUEUED = 500;
@@ -37,7 +37,7 @@ function launcher_state(): LauncherState | null {
 		launcher: null,
 		loading: false,
 		disabled: false,
-		queue: []
+		queue: [],
 	});
 }
 
@@ -57,7 +57,7 @@ export function launcher_options(config: Config): LauncherOptions | null {
 		(link) =>
 			typeof link === "string" &&
 			LINKS[mode].includes(link) &&
-			(link !== "runs" || config.run_history !== false)
+			(link !== "runs" || config.run_history !== false),
 	);
 	return links.length ? { links, root: config.root, mode } : null;
 }
@@ -111,8 +111,15 @@ function report(kind: keyof Launcher, ...args: unknown[]): void {
 /** Tells the launcher that the page queued an event. */
 export function report_launcher_join(
 	root: string,
-	body: { fn_index: number; data: unknown[]; session_hash: string },
-	event_id: string
+	body: {
+		fn_index: number;
+		data: unknown[];
+		session_hash: string;
+		trigger_id?: number | null;
+		automatic?: boolean;
+		hidden?: boolean;
+	},
+	event_id: string,
 ): void {
 	report("join", root, body, event_id);
 }
