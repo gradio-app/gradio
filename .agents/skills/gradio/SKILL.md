@@ -5,7 +5,7 @@ description: Build Gradio web apps, APIs, and ML demos in Python with gr.App (pr
 
 # Gradio
 
-Gradio is a Python library for building web apps, APIs, and ML demos. **`gr.App`** (formerly `gr.Server`, which remains an alias) is the primary way to build Gradio apps — it is included in core `pip install gradio` and gives you a FastAPI server with Gradio's queue, SSE/WebRTC streaming, Python/JS clients, MCP tools, ZeroGPU, and Spaces hosting, paired with any frontend you want.
+Gradio is a Python library for building web apps, APIs, and ML demos. **`gr.App`** (formerly `gr.Server`) is the primary way to build Gradio apps — it is included in core `pip install gradio` and gives you a FastAPI server with Gradio's queue, SSE/WebRTC streaming, Python/JS clients, MCP tools, ZeroGPU, and Spaces hosting, paired with any frontend you want.
 
 ## Choosing the Right Approach
 

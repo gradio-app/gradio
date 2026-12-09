@@ -35,7 +35,7 @@ from gradio.ipython_ext import load_ipython_extension
 from gradio.oauth import OAuthProfile, OAuthToken
 from gradio.route_utils import Header
 from gradio.routes import Request, mount_gradio_app
-from gradio.server import Server
+from gradio.server import Server as App
 from gradio.themes import Base as Theme
 from gradio.utils import NO_RELOAD, FileSize, get_package_version, set_static_paths
 
@@ -412,7 +412,6 @@ __all__ = [
     "Accordion",
     "App",
     "AnnotatedImage",
-    "Server",
     "Annotatedimage",
     "Audio",
     "BarPlot",
@@ -565,5 +564,3 @@ if not _components_package.is_installed():
 if not _has_numpy:
     # likewise without numpy
     __all__ = [name for name in __all__ if name not in _NEEDS_NUMPY]  # noqa: PLE0605
-
-App = Server

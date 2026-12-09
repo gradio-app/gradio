@@ -739,7 +739,7 @@ class TestWebRTC:
             with pytest.raises(ValueError, match='transport="webrtc"'):
                 gr.on([camera.change], Handler, inputs=[camera], outputs=[camera])
             with pytest.raises(ValueError, match='transport="webrtc"'):
-                gr.Server().api(name="handler")(Handler)
+                gr.App().api(name="handler")(Handler)
             # Settings a stream with transport= would otherwise drop silently
             for kwargs in (
                 {"queue": False},
@@ -5725,7 +5725,7 @@ class TestCleanUp:
 )
 async def test_a_server_webrtc_endpoint_streams_like_the_component(executor, mode):
     forget_earlier_streams()
-    server = gr.Server()
+    server = gr.App()
 
     if mode == "send":
         # Camera in, values out (like a captioner)
@@ -5875,7 +5875,7 @@ async def test_a_server_stream_checks_the_files_among_its_inputs(
     # Outside the upload folder (GRADIO_TEMP_DIR is the test's tmp_path)
     secret = tmp_path_factory.mktemp("elsewhere") / "secret.txt"
     secret.write_text("secret")
-    server = gr.Server()
+    server = gr.App()
 
     @server.api(name="echo", time_limit=30, transport="webrtc")
     def echo(frame: gr.VideoFrame, ref: dict) -> str:
@@ -6038,7 +6038,7 @@ def test_a_server_webrtc_handler_that_takes_the_token_asks_for_sign_in():
 
     assert _takes_oauth(with_token)
     assert not _takes_oauth(flip)
-    server = gr.Server()
+    server = gr.App()
     server.api(with_token, name="echo", transport="webrtc")
     assert with_token in server._oauth_candidates()
 
@@ -6052,7 +6052,7 @@ async def test_a_server_webrtc_stream_gets_the_visitor_oauth_token(executor):
     def issue_credentials(token: gr.OAuthToken | None):
         return {"iceServers": [], "signed_in": token is not None}
 
-    server = gr.Server()
+    server = gr.App()
 
     @server.api(
         name="echo",
@@ -6068,7 +6068,7 @@ async def test_a_server_webrtc_stream_gets_the_visitor_oauth_token(executor):
     _, local_url, _ = server.launch(prevent_thread_lock=True, executor=executor)
     try:
         async with httpx2.AsyncClient(timeout=10, base_url=local_url) as http:
-            # gr.Server has the login routes, since a function takes the token
+            # gr.App has the login routes, since a function takes the token
             login = await http.get("login/callback", params={"_target_url": "/"})
             http.cookies.set("session", login.cookies["session"])
             # and its api() functions get the signed-in visitor too
@@ -6122,14 +6122,14 @@ def test_a_server_webrtc_endpoint_marks_its_media_with_a_type_hint():
         return cast(Any, frame)
 
     with pytest.raises(ValueError, match="does not batch"):
-        gr.Server().api(echo, name="echo", transport="webrtc", batch=True)
+        gr.App().api(echo, name="echo", transport="webrtc", batch=True)
     with pytest.raises(ValueError, match="api_visibility"):
-        gr.Server().api(
+        gr.App().api(
             echo, name="echo", transport="webrtc", api_visibility="undocumented"
         )
     # Without transport=, an endpoint is no stream
     with pytest.raises(ValueError, match="on_time_limit"):
-        gr.Server().api(echo, name="echo", on_time_limit="stop")
+        gr.App().api(echo, name="echo", on_time_limit="stop")
 
     class Both(AsyncAudioVideoStreamHandler):
         async def receive(
@@ -6936,7 +6936,7 @@ def test_a_server_stream_called_once_with_a_file(tmp_path):
     from PIL import Image
 
     image, wav = _image_and_wav(tmp_path)
-    server = gr.Server()
+    server = gr.App()
 
     @server.api(name="flip", transport="webrtc")
     def flip(frame: gr.VideoFrame, dim: float) -> tuple[gr.VideoFrame, str]:
@@ -7002,7 +7002,7 @@ def test_a_server_stream_keeps_the_defaults_of_its_parameters(tmp_path):
     from gradio.streaming import ReplyOnPause
 
     image, _ = _image_and_wav(tmp_path)
-    server = gr.Server()
+    server = gr.App()
 
     @server.api(name="flip", transport="webrtc")
     def flip(
@@ -7087,7 +7087,7 @@ def test_a_stream_called_once_reads_only_uploaded_files(kind, tmp_path_factory):
             heard = gr.Textbox()
             mic.stream(lambda c: str(c[1].shape), [mic], [heard], transport="webrtc")
     else:
-        app = gr.Server()
+        app = gr.App()
 
         @app.api(name="lambda", transport="webrtc")
         def see(frame: gr.VideoFrame) -> str:

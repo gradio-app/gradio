@@ -2,7 +2,7 @@
 
 Tags: API, MCP, FASTAPI, SERVER
 
-`gr.App` (formerly `gr.Server`, which remains available as an alias) is the primary way to build Gradio applications. It gives you a FastAPI server with Gradio's API engine built in — including queuing, SSE and WebRTC streaming, Python and JavaScript clients, MCP tool support, ZeroGPU support, and hosting on Hugging Face Spaces — paired with complete flexibility over your frontend (plain HTML/JS/CSS, a React, Svelte, or Vue app, or no UI at all).
+`gr.App` (formerly `gr.Server`) is the primary way to build Gradio applications. It gives you a FastAPI server with Gradio's API engine built in — including queuing, SSE and WebRTC streaming, Python and JavaScript clients, MCP tool support, ZeroGPU support, and hosting on Hugging Face Spaces — paired with complete flexibility over your frontend (plain HTML/JS/CSS, a React, Svelte, or Vue app, or no UI at all).
 
 ## When to use `gr.App`
 

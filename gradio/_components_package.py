@@ -66,7 +66,7 @@ def _message(feature: str) -> str:
         f"Starting with Gradio 7, {feature} needs the `gradio_components` package, "
         "which is no longer installed with `pip install gradio`. Install it with:\n\n"
         '    pip install "gradio[components]"\n\n'
-        "Core Gradio (`gr.Server`, the queue and the API) works without it."
+        "Core Gradio (`gr.App`, the queue and the API) works without it."
     )
 
 

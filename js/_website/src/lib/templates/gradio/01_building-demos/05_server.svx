@@ -16,7 +16,7 @@
 
 <!--- Usage -->
 ```python
-gradio.Server(···)
+gradio.App(···)
 ```
 
 <!--- Description -->

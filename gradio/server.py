@@ -63,10 +63,9 @@ def import_gateway(path: str) -> tuple[fastapi.APIRouter, list]:
 @document("api", "launch")
 class Server(App):
     """
-    `gr.App` (also available as `gr.Server`) is the Gradio API engine exposed on
-    a FastAPI application. It inherits from FastAPI, so all standard FastAPI
-    methods (.get(), .post(), .include_router(), etc.) work directly on this
-    instance.
+    `gr.App` is the Gradio API engine exposed on a FastAPI application. It
+    inherits from FastAPI, so all standard FastAPI methods (.get(), .post(),
+    .include_router(), etc.) work directly on this instance.
 
     New methods added on top of FastAPI:
         queue(): Decorator to register a Gradio API endpoint with queue,
