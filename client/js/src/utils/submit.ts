@@ -714,24 +714,7 @@ export function submit(
 			const controller = new AbortController();
 			own_stream_controller = controller;
 			own_stream_active = true;
-			let own_stream_handing_over = false;
 			that.own_stream_controllers.add(controller);
-			const handover_own_stream = (): void => {
-				if (
-					!own_stream_active ||
-					own_stream_cancelled ||
-					own_stream_finished ||
-					!own_stream_callback ||
-					!event_id
-				) {
-					return;
-				}
-				own_stream_handing_over = true;
-				controller.abort();
-			};
-			if (options.resume_sessions) {
-				that.own_stream_handovers.add(handover_own_stream);
-			}
 			const deliver = (message: any): void => {
 				const callback = own_stream_callback;
 				if (own_stream_cancelled || !callback) return;
@@ -852,7 +835,7 @@ export function submit(
 					}
 				} catch (e) {}
 				if (own_stream_finished) return;
-				if (controller.signal.aborted && !own_stream_handing_over) {
+				if (controller.signal.aborted) {
 					if (!own_stream_cancelled && !options.resume_sessions) close();
 				} else if (!own_stream_callback || !event_id) {
 					report_join_error({ error: BROKEN_CONNECTION_MSG }, 500);
@@ -874,7 +857,6 @@ export function submit(
 			} finally {
 				own_stream_active = false;
 				that.own_stream_controllers.delete(controller);
-				that.own_stream_handovers.delete(handover_own_stream);
 				resolve_own_stream_started();
 			}
 		}

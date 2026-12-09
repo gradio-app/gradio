@@ -23,6 +23,7 @@
 		"drop_to_upload": "Arrossega un fitxer d'àudio aquí per pujar-lo"
 	},
 	"blocks": {
+		"connection_can_break": "En dispositius mòbils, la connexió es pot trencar si aquesta pestanya perd el focus o el dispositiu s'adorm, perdent la vostra posició a la cua.",
 		"long_requests_queue": "Hi ha una llarga cua de sol·licituds pendents. Dupliqueu aquest Space per saltar-la.",
 		"lost_connection": "S'ha perdut la connexió en deixar la pàgina. Tornant a la cua...",
 		"waiting_for_inputs": "Esperant la finalització de la pujada dels fitxers, si us plau, torna a provar."

@@ -268,13 +268,9 @@ class OwnEventStreamResponse(StreamingResponse):
         messages = self.queue.pending_messages_per_event[self.event_id]
         heartbeat_rate = utils.get_heartbeat_rate()
         while True:
-            if self.event_id not in self.queue.pending_messages_per_event:
-                return
             try:
                 message = await asyncio.wait_for(messages.get(), timeout=heartbeat_rate)
             except TimeoutError:
-                if self.event_id not in self.queue.pending_messages_per_event:
-                    return
                 message = HeartbeatMessage()
             if self.queue.stopped:
                 message = UnexpectedErrorMessage(
@@ -1775,10 +1771,9 @@ class App(FastAPI):
                     return
                 del app.heartbeat_sessions[session_hash]
                 del app.heartbeat_disconnects[session_hash]
-                # The queue closes sessions that still have jobs running or
-                # unacknowledged results waiting, and runs their `unload`
-                # events then.
-                if queue.has_resumable_events(session_hash):
+                # The queue closes sessions that still have jobs running, and
+                # runs their `unload` events then.
+                if queue.pending_event_ids_session.get(session_hash):
                     queue.remember_unload_request(
                         session_hash,
                         request,
