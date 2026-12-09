@@ -3,4 +3,4 @@
 "website": minor
 ---
 
-feat:Docs and agent guidance for gr.App as the primary Gradio workflow
+feat:Rename gr.Server to gr.App and make it the primary Gradio workflow
