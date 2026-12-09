@@ -1,6 +1,8 @@
 # Customizing your demo with CSS and Javascript
 
-Gradio allows you to customize your demo in several ways. You can customize the layout of your demo, add custom HTML, and add custom theming as well. This tutorial will go beyond that and walk you through how to add custom CSS and JavaScript code to your demo in order to add custom styling, animations, custom UI functionality, analytics, and more.
+> **Note:** Want full control over your app's styling, layout, or client-side JavaScript? Use [`gr.Server`](/guides/server-mode) with static files (HTML/JS/CSS, React, Svelte, Vue, etc.) instead of overriding Gradio's built-in DOM. Treat custom CSS and JavaScript as **escape hatches** for small tweaks inside an existing `gr.Blocks` app.
+
+Gradio allows you to customize a `gr.Blocks` demo in several ways, including themes, custom CSS, and custom JavaScript for minor styling adjustments, animations, or analytics.
 
 ## Adding custom CSS to your demo
 

@@ -1,6 +1,8 @@
 # Custom Components with `gr.HTML`
 
-If you wish to create custom HTML in your app, use the `gr.HTML` component. Here's a basic "HTML-only" example:
+> **Note:** Building a custom UI or full-page frontend? Use [`gr.Server`](/guides/server-mode) with static files (HTML/JS/CSS, React, Svelte, Vue, etc.) instead — it is the primary, cleanest way to build custom Gradio apps. Treat `gr.HTML` as an **escape hatch** when you are already building a `gr.Blocks` app and need a single custom widget or display alongside built-in Gradio components.
+
+If you need a custom HTML widget inside a `gr.Blocks` app, use the `gr.HTML` component. Here's a basic "HTML-only" example:
 
 ```python
 gr.HTML(value="<h1>Hello World!</h1>")
@@ -9,7 +11,7 @@ gr.HTML(value="<h1>Hello World!</h1>")
 You can also use html-templates to organize your HTML. Take a look at the example below:
 
 ```python
-gr.HTML(value="John", html_template"<h1>Hello, {{value}}!</h1><p>${value.length} letters</p>")
+gr.HTML(value="John", html_template="<h1>Hello, {{value}}!</h1><p>${value.length} letters</p>")
 ```
 
 "John" becomes `value` when injected into the template, resulting in:
@@ -23,7 +25,7 @@ Notice how we support two types of templating syntaxes: `${}` for custom JavaScr
 Let's look at another example for displaying a list of items:
 
 ```python
-gr.HTML(value=["apple", "banana", "cherry"], html_templates="""
+gr.HTML(value=["apple", "banana", "cherry"], html_template="""
     <h1>${value.length} fruits:</h1>
     <ul>
       {{#each value}}

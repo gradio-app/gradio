@@ -28,17 +28,16 @@ gradio.Server(···)
 {#if obj.example}
 ### Example Usage
 ```python
-from gradio import Server
+from fastapi.staticfiles import StaticFiles
+import gradio as gr
 
-app = Server()
+app = gr.Server()
 
 @app.api(name="hello")
 def hello(name: str) -> str:
     return f"Hello {name}"
 
-@app.get("/")
-def root():
-    return {"message": "Hello World"}
+app.mount("/", StaticFiles(directory="static", html=True))
 
 app.launch()
 ```
