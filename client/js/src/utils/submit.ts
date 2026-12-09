@@ -7,7 +7,7 @@ import type {
 	ApiInfo,
 	Config,
 	Dependency,
-	SubmitIterable,
+	SubmitIterable
 } from "../types";
 
 import { skip_queue, handle_payload, sign_file_urls } from "../helpers/data";
@@ -15,7 +15,7 @@ import { get_zerogpu_headers } from "../helpers/zerogpu";
 import {
 	handle_message,
 	map_data_to_params,
-	process_endpoint,
+	process_endpoint
 } from "../helpers/api_info";
 import {
 	BROKEN_CONNECTION_MSG,
@@ -28,7 +28,7 @@ import {
 	SSE_DATA_URL,
 	RESET_URL,
 	CANCEL_URL,
-	WS_PROTOCOL_MSG,
+	WS_PROTOCOL_MSG
 } from "../constants";
 import { events } from "fetch-event-stream";
 import { apply_diff_stream, close_stream, streams_per_event } from "./stream";
@@ -43,7 +43,7 @@ import {
 	read_run_history_storage,
 	start_run_history,
 	update_run_history,
-	update_run_inputs,
+	update_run_inputs
 } from "./run_history";
 
 // Late messages come within moments, so the oldest acknowledged events can be forgotten
@@ -57,7 +57,7 @@ export function submit(
 	trigger_id?: number | null,
 	all_events?: boolean,
 	additional_headers?: Record<string, string>,
-	resume_event_id?: string,
+	resume_event_id?: string
 ): SubmitIterable<GradioEvent> {
 	try {
 		const { token } = this.options;
@@ -75,7 +75,7 @@ export function submit(
 			unclosed_events,
 			post_data,
 			options,
-			api_prefix,
+			api_prefix
 		} = this;
 
 		const base_headers = additional_headers || { "x-gradio-user": "api" };
@@ -92,7 +92,7 @@ export function submit(
 			api_info,
 			endpoint,
 			api_map,
-			config,
+			config
 		);
 
 		// A WebRTC stream sends its media over its own connection. Resuming one
@@ -129,7 +129,7 @@ export function submit(
 				trigger_id,
 				all_events,
 				endpoint_info?.parameters.map((param) => param.parameter_name) ?? [],
-				additional_headers,
+				additional_headers
 			);
 		}
 
@@ -142,19 +142,19 @@ export function submit(
 		const post_with_state = async (
 			url: string,
 			body: Record<string, unknown>,
-			headers: any,
+			headers: any
 		): Promise<[any, number]> => {
 			const result = (await post_data(
 				url,
 				{ ...body, state: state_payload() },
-				headers,
+				headers
 			)) as [any, number];
 			const missing = result[0]?.detail?.missing_state;
 			if (result[1] === 409 && Array.isArray(missing)) {
 				return (await post_data(
 					url,
 					{ ...body, state: state_payload(missing) },
-					headers,
+					headers
 				)) as [any, number];
 			}
 			return result;
@@ -191,7 +191,7 @@ export function submit(
 				component_class_id: component.component_class_id,
 				props: passwords.has(id)
 					? { ...component.props, value: null }
-					: component.props,
+					: component.props
 			};
 		};
 		// The run history covers the same endpoints the API page documents, which
@@ -207,22 +207,22 @@ export function submit(
 		const streamed_inputs = new Set(
 			dependency.targets
 				.filter(([, event]) => event === "stream")
-				.map(([id]) => id),
+				.map(([id]) => id)
 		);
 		// A password is never saved in the run history either.
 		const passwords = new Set(
 			config.components
 				.filter((c) => c.type === "textbox" && c.props.type === "password")
-				.map((c) => c.id),
+				.map((c) => c.id)
 		);
 		const blank_inputs = new Set([...streamed_inputs, ...passwords]);
 		const history_inputs = (values: unknown[]): unknown[] =>
 			values.map((value, index) =>
-				blank_inputs.has(dependency.inputs[index]) ? null : value,
+				blank_inputs.has(dependency.inputs[index]) ? null : value
 			);
 		const launcher_inputs = (values: unknown[]): unknown[] =>
 			values.map((value, index) =>
-				passwords.has(dependency.inputs[index]) ? null : value,
+				passwords.has(dependency.inputs[index]) ? null : value
 			);
 		const report_to_launcher =
 			config.mode === "server" || dependency.show_progress !== "hidden";
@@ -231,7 +231,7 @@ export function submit(
 		const output_ids = options.with_null_state
 			? dependency.outputs
 			: dependency.outputs.filter(
-					(id) => config.components.find((c) => c.id === id)?.type !== "state",
+					(id) => config.components.find((c) => c.id === id)?.type !== "state"
 				);
 		const history_event = (event: GradioEvent): GradioEvent =>
 			event.type === "data" && Array.isArray(event.data)
@@ -250,7 +250,7 @@ export function submit(
 								else passwords.delete(id);
 							}
 							return passwords.has(id) ? null : value;
-						}),
+						})
 					}
 				: event;
 		// Either side may opt out: the app for everyone who uses it, and this
@@ -261,14 +261,14 @@ export function submit(
 			root: config.root,
 			app_key: config.app_key,
 			app_id: config.app_id,
-			username: config.username,
+			username: config.username
 		};
 		const history_storage = read_run_history_storage(history_scope);
 		const addt_headers = {
 			...base_headers,
 			...(history_enabled && history_storage.type === "bucket"
 				? { "x-gradio-history-bucket": history_storage.bucket_id }
-				: {}),
+				: {})
 		};
 		const history_run_id =
 			resume_event_id ||
@@ -290,11 +290,11 @@ export function submit(
 								dependency,
 								config.components,
 								"input",
-								true,
-							),
+								true
+							)
 						),
 						input_components: dependency.inputs.map(component_metadata),
-						output_components: dependency.outputs.map(component_metadata),
+						output_components: dependency.outputs.map(component_metadata)
 					});
 		let chunk_inputs = "";
 
@@ -331,7 +331,7 @@ export function submit(
 					acc[event] = true;
 					return acc;
 				},
-				{} as Record<string, boolean>,
+				{} as Record<string, boolean>
 			) || {};
 
 		// event subscription methods
@@ -350,7 +350,7 @@ export function submit(
 			if (report_to_launcher && cancel_event_id) {
 				report_launcher_message({
 					msg: "cancelled",
-					event_id: cancel_event_id,
+					event_id: cancel_event_id
 				});
 			}
 			if (own_stream_active && !own_stream_cancelled) {
@@ -366,7 +366,7 @@ export function submit(
 						output: {},
 						success: true,
 						cancelled: true,
-						event_id,
+						event_id
 					});
 					await new Promise((resolve) => setTimeout(resolve, 0));
 				}
@@ -389,8 +389,8 @@ export function submit(
 						{
 							headers: { "Content-Type": "application/json" },
 							method: "POST",
-							body: JSON.stringify(cancel_request),
-						},
+							body: JSON.stringify(cancel_request)
+						}
 					);
 					const result = await response.json().catch(() => null);
 					if (result?.found !== false) break;
@@ -399,11 +399,11 @@ export function submit(
 				await fetch(`${config.root}${api_prefix}/${RESET_URL}`, {
 					headers: { "Content-Type": "application/json" },
 					method: "POST",
-					body: JSON.stringify(reset_request),
+					body: JSON.stringify(reset_request)
 				});
 			} catch (e) {
 				console.warn(
-					"The `/reset` endpoint could not be called. Subsequent endpoint results may be unreliable.",
+					"The `/reset` endpoint could not be called. Subsequent endpoint results may be unreliable."
 				);
 			}
 			await acknowledge();
@@ -428,7 +428,7 @@ export function submit(
 				.fetch(`${config!.root}${api_prefix}/${RESET_URL}`, {
 					headers: { "Content-Type": "application/json" },
 					method: "POST",
-					body: JSON.stringify({ event_id: event_id_final }),
+					body: JSON.stringify({ event_id: event_id_final })
 				})
 				.catch(() => null);
 			if (response?.ok) clear_resumable_event(event_id_final);
@@ -451,15 +451,15 @@ export function submit(
 			}
 			config.components = [
 				...config.components.filter((c) => c.props.rendered_in !== render_id),
-				...render_config.components,
+				...render_config.components
 			];
 			config.dependencies = [
 				...config.dependencies.filter((d) => d.rendered_in !== render_id),
-				...render_config.dependencies,
+				...render_config.dependencies
 			];
 			const any_state = config.components.some((c) => c.type === "state");
 			const any_unload = config.dependencies.some((d) =>
-				d.targets.some((t) => t[1] === "unload"),
+				d.targets.some((t) => t[1] === "unload")
 			);
 			config.connect_heartbeat = any_state || any_unload;
 			await resolve_heartbeat(config);
@@ -467,12 +467,12 @@ export function submit(
 				type: "render",
 				data: render_config,
 				endpoint: _endpoint,
-				fn_index,
+				fn_index
 			});
 		}
 
 		function create_queue_callback(
-			queue_event_id: string,
+			queue_event_id: string
 		): (data: unknown) => Promise<void> {
 			if (report_to_launcher) {
 				report_launcher_join(
@@ -485,10 +485,10 @@ export function submit(
 						automatic: is_automatic_run(
 							config?.dependencies ?? [],
 							dependency,
-							trigger_id,
-						),
+							trigger_id
+						)
 					},
-					queue_event_id,
+					queue_event_id
 				);
 			}
 			return async function (_data: unknown): Promise<void> {
@@ -498,7 +498,7 @@ export function submit(
 				try {
 					const { type, status, data, original_msg } = handle_message(
 						_data,
-						last_status[fn_index],
+						last_status[fn_index]
 					);
 
 					if (type == "heartbeat") {
@@ -512,7 +512,7 @@ export function submit(
 							fn_index,
 							time: new Date(),
 							original_msg,
-							...status,
+							...status
 						});
 					} else if (type === "complete") {
 						complete = status;
@@ -537,7 +537,7 @@ export function submit(
 							broken,
 							session_not_found: status?.session_not_found,
 							fn_index,
-							time: new Date(),
+							time: new Date()
 						});
 					} else if (type === "log") {
 						fire_event({
@@ -548,7 +548,7 @@ export function submit(
 							endpoint: _endpoint,
 							duration: data.duration,
 							visible: data.visible,
-							fn_index,
+							fn_index
 						});
 						return;
 					} else if (type === "generating" || type === "streaming") {
@@ -559,7 +559,7 @@ export function submit(
 							stage: status?.stage!,
 							queue: true,
 							endpoint: _endpoint,
-							fn_index,
+							fn_index
 						});
 						if (
 							data &&
@@ -576,7 +576,7 @@ export function submit(
 						that.session_store.record(
 							dependency.outputs,
 							data.data || [],
-							config!.components,
+							config!.components
 						);
 						fire_event({
 							type: "data",
@@ -587,11 +587,11 @@ export function submit(
 										dependency,
 										config!.components,
 										"output",
-										options.with_null_state,
+										options.with_null_state
 									)
 								: data.data,
 							endpoint: _endpoint,
-							fn_index,
+							fn_index
 						});
 						if (data.render_config) {
 							await handle_render_config(data.render_config);
@@ -605,7 +605,7 @@ export function submit(
 								stage: status?.stage!,
 								queue: true,
 								endpoint: _endpoint,
-								fn_index,
+								fn_index
 							});
 							close();
 						}
@@ -625,7 +625,7 @@ export function submit(
 						queue: true,
 						endpoint: _endpoint,
 						fn_index,
-						time: new Date(),
+						time: new Date()
 					});
 					if (own_stream_active) {
 						abort_own_stream();
@@ -657,7 +657,7 @@ export function submit(
 							"sse_v2",
 							"sse_v2.1",
 							"sse_v3",
-							"sse_v4",
+							"sse_v4"
 						].includes(protocol)
 					) {
 						unclosed_events.delete(queue_event_id);
@@ -694,7 +694,7 @@ export function submit(
 					endpoint: _endpoint,
 					fn_index,
 					time: new Date(),
-					visible: true,
+					visible: true
 				});
 			} else if (status === 503) {
 				fire_event({
@@ -705,7 +705,7 @@ export function submit(
 					endpoint: _endpoint,
 					fn_index,
 					time: new Date(),
-					visible: true,
+					visible: true
 				});
 			} else if (status === 422) {
 				fire_event({
@@ -717,7 +717,7 @@ export function submit(
 					fn_index,
 					code: "validation_error",
 					time: new Date(),
-					visible: true,
+					visible: true
 				});
 			} else if (status !== 200) {
 				const is_connection_error = response?.error === BROKEN_CONNECTION_MSG;
@@ -732,7 +732,7 @@ export function submit(
 					endpoint: _endpoint,
 					fn_index,
 					time: new Date(),
-					visible: true,
+					visible: true
 				});
 			} else {
 				return false;
@@ -743,7 +743,7 @@ export function submit(
 
 		async function stream_own_event(
 			headers: Record<string, string>,
-			on_event_id: () => void,
+			on_event_id: () => void
 		): Promise<void> {
 			if (!config) throw new Error("Could not resolve app config");
 			const controller = new AbortController();
@@ -771,7 +771,7 @@ export function submit(
 			};
 			try {
 				const url = new URL(
-					`${config.root}${api_prefix}/${SSE_DATA_URL}?${url_params}`,
+					`${config.root}${api_prefix}/${SSE_DATA_URL}?${url_params}`
 				);
 				if (options.resume_sessions) {
 					url.searchParams.set("acknowledgements", "true");
@@ -789,14 +789,14 @@ export function submit(
 								: {}),
 							...Object.fromEntries(
 								Object.entries(headers).filter(
-									([key]) => key.toLowerCase() !== "accept",
-								),
+									([key]) => key.toLowerCase() !== "accept"
+								)
 							),
-							Accept: "text/event-stream",
+							Accept: "text/event-stream"
 						},
 						body: JSON.stringify({ ...payload, session_hash, state }),
 						credentials: options.credentials ?? "same-origin",
-						signal: controller.signal,
+						signal: controller.signal
 					});
 				let response: Response;
 				try {
@@ -832,13 +832,13 @@ export function submit(
 						const on_abort = (): void => reject(new Error("aborted"));
 						if (controller.signal.aborted) return on_abort();
 						controller.signal.addEventListener("abort", on_abort, {
-							once: true,
+							once: true
 						});
 						messages
 							.next()
 							.then(resolve, reject)
 							.finally(() =>
-								controller.signal.removeEventListener("abort", on_abort),
+								controller.signal.removeEventListener("abort", on_abort)
 							);
 					});
 				try {
@@ -853,7 +853,7 @@ export function submit(
 							if (options.resume_sessions) {
 								track_resumable_event(config, session_hash, {
 									event_id,
-									fn_index,
+									fn_index
 								});
 							}
 							own_stream_callback = create_queue_callback(event_id);
@@ -899,7 +899,7 @@ export function submit(
 		const job = this.handle_blob(
 			config.root,
 			resolved_data,
-			endpoint_info,
+			endpoint_info
 		).then(async (_payload) => {
 			if (resume_event_id) {
 				fire_event({
@@ -908,7 +908,7 @@ export function submit(
 					queue: true,
 					endpoint: _endpoint,
 					fn_index,
-					time: new Date(),
+					time: new Date()
 				});
 				await register_queue_event(resume_event_id);
 				return;
@@ -918,12 +918,12 @@ export function submit(
 				dependency,
 				config.components,
 				"input",
-				true,
+				true
 			);
 			update_run_inputs(
 				history_scope,
 				history_run_id,
-				history_inputs(input_data || []),
+				history_inputs(input_data || [])
 			);
 			that.session_store.record(
 				dependency.inputs,
@@ -934,7 +934,7 @@ export function submit(
 						? undefined
 						: value;
 				}),
-				config.components,
+				config.components
 			);
 			payload = {
 				data: input_data || [],
@@ -943,7 +943,7 @@ export function submit(
 				trigger_id,
 				...(options.oauth_token && endpoint_info?.oauth_token
 					? { oauth_token: options.oauth_token }
-					: {}),
+					: {})
 			};
 			if (skip_queue(fn_index, config)) {
 				fire_event({
@@ -952,7 +952,7 @@ export function submit(
 					stage: "pending",
 					queue: false,
 					fn_index,
-					time: new Date(),
+					time: new Date()
 				});
 
 				post_with_state(
@@ -961,9 +961,9 @@ export function submit(
 					}${url_params ? "?" + url_params : ""}`,
 					{
 						...payload,
-						session_hash,
+						session_hash
 					},
-					addt_headers,
+					addt_headers
 				)
 					.then(async ([output, status_code]: any) => {
 						const data = output.data;
@@ -973,7 +973,7 @@ export function submit(
 							that.session_store.record(
 								dependency.outputs,
 								data || [],
-								config.components,
+								config.components
 							);
 							fire_event({
 								type: "data",
@@ -984,11 +984,11 @@ export function submit(
 									dependency,
 									config.components,
 									"output",
-									options.with_null_state,
+									options.with_null_state
 								),
 								time: new Date(),
 								event_data,
-								trigger_id,
+								trigger_id
 							});
 							if (output.render_config) {
 								await handle_render_config(output.render_config);
@@ -1001,7 +1001,7 @@ export function submit(
 								stage: "complete",
 								eta: output.average_duration,
 								queue: false,
-								time: new Date(),
+								time: new Date()
 							});
 						} else {
 							const is_connection_error =
@@ -1014,7 +1014,7 @@ export function submit(
 								message: output.error,
 								broken: is_connection_error,
 								queue: false,
-								time: new Date(),
+								time: new Date()
 							});
 						}
 					})
@@ -1026,7 +1026,7 @@ export function submit(
 							endpoint: _endpoint,
 							fn_index,
 							queue: false,
-							time: new Date(),
+							time: new Date()
 						});
 					});
 			} else if (protocol == "sse") {
@@ -1036,16 +1036,16 @@ export function submit(
 					queue: true,
 					endpoint: _endpoint,
 					fn_index,
-					time: new Date(),
+					time: new Date()
 				});
 				var params = new URLSearchParams({
 					fn_index: fn_index.toString(),
-					session_hash: session_hash,
+					session_hash: session_hash
 				}).toString();
 				let url = new URL(
 					`${config.root}${api_prefix}/${SSE_URL}?${
 						url_params ? url_params + "&" : ""
-					}${params}`,
+					}${params}`
 				);
 
 				if (this.jwt) {
@@ -1056,7 +1056,7 @@ export function submit(
 
 				if (!stream) {
 					return Promise.reject(
-						new Error("Cannot connect to SSE endpoint: " + url.toString()),
+						new Error("Cannot connect to SSE endpoint: " + url.toString())
 					);
 				}
 
@@ -1064,7 +1064,7 @@ export function submit(
 					const _data = JSON.parse(event.data);
 					const { type, status, data } = handle_message(
 						_data,
-						last_status[fn_index],
+						last_status[fn_index]
 					);
 
 					if (type === "update" && status && !complete) {
@@ -1074,7 +1074,7 @@ export function submit(
 							endpoint: _endpoint,
 							fn_index,
 							time: new Date(),
-							...status,
+							...status
 						});
 						if (status.stage === "error") {
 							stream?.close();
@@ -1086,9 +1086,9 @@ export function submit(
 							{
 								...payload,
 								session_hash,
-								event_id,
+								event_id
 							},
-							addt_headers,
+							addt_headers
 						);
 						if (status !== 200) {
 							fire_event({
@@ -1098,7 +1098,7 @@ export function submit(
 								queue: true,
 								endpoint: _endpoint,
 								fn_index,
-								time: new Date(),
+								time: new Date()
 							});
 							stream?.close();
 							close();
@@ -1114,7 +1114,7 @@ export function submit(
 							endpoint: _endpoint,
 							duration: data.duration,
 							visible: data.visible,
-							fn_index,
+							fn_index
 						});
 					} else if (type === "generating" || type === "streaming") {
 						fire_event({
@@ -1124,7 +1124,7 @@ export function submit(
 							stage: status?.stage!,
 							queue: true,
 							endpoint: _endpoint,
-							fn_index,
+							fn_index
 						});
 					}
 					if (data) {
@@ -1136,12 +1136,12 @@ export function submit(
 								dependency,
 								config.components,
 								"output",
-								options.with_null_state,
+								options.with_null_state
 							),
 							endpoint: _endpoint,
 							fn_index,
 							event_data,
-							trigger_id,
+							trigger_id
 						});
 
 						if (complete) {
@@ -1152,7 +1152,7 @@ export function submit(
 								stage: status?.stage!,
 								queue: true,
 								endpoint: _endpoint,
-								fn_index,
+								fn_index
 							});
 							stream?.close();
 							close();
@@ -1173,17 +1173,17 @@ export function submit(
 					queue: true,
 					endpoint: _endpoint,
 					fn_index,
-					time: new Date(),
+					time: new Date()
 				});
 				const post_data_promise = get_join_headers().then((combined_headers) =>
 					post_with_state(
 						`${config.root}${api_prefix}/${SSE_DATA_URL}?${url_params}`,
 						{
 							...payload,
-							session_hash,
+							session_hash
 						},
-						combined_headers,
-					),
+						combined_headers
+					)
 				);
 
 				return post_data_promise.then(async ([response, status]: any) => {
@@ -1197,7 +1197,7 @@ export function submit(
 						if (options.resume_sessions) {
 							track_resumable_event(config, session_hash, {
 								event_id,
-								fn_index,
+								fn_index
 							});
 						}
 						await register_queue_event(event_id);
@@ -1210,16 +1210,16 @@ export function submit(
 					queue: true,
 					endpoint: _endpoint,
 					fn_index,
-					time: new Date(),
+					time: new Date()
 				});
 				return get_join_headers().then(
 					(combined_headers) =>
 						new Promise<void>((resolve_id, reject) => {
 							stream_own_event(combined_headers, resolve_id).then(
 								resolve_id,
-								reject,
+								reject
 							);
-						}),
+						})
 				);
 			}
 		});
@@ -1235,7 +1235,7 @@ export function submit(
 				queue: !skip_queue(fn_index, config),
 				endpoint: _endpoint,
 				fn_index,
-				time: new Date(),
+				time: new Date()
 			});
 			close();
 		});
@@ -1243,7 +1243,7 @@ export function submit(
 		let done = false;
 		const values: (IteratorResult<GradioEvent> | PromiseLike<never>)[] = [];
 		const resolvers: ((
-			value: IteratorResult<GradioEvent> | PromiseLike<never>,
+			value: IteratorResult<GradioEvent> | PromiseLike<never>
 		) => void)[] = [];
 
 		function close(): void {
@@ -1251,12 +1251,12 @@ export function submit(
 			while (resolvers.length > 0)
 				(resolvers.shift() as (typeof resolvers)[0])({
 					value: undefined,
-					done: true,
+					done: true
 				});
 		}
 
 		function push(
-			data: { value: GradioEvent; done: boolean } | PromiseLike<never>,
+			data: { value: GradioEvent; done: boolean } | PromiseLike<never>
 		): void {
 			if (resolvers.length > 0) {
 				(resolvers.shift() as (typeof resolvers)[0])(data);
@@ -1292,7 +1292,7 @@ export function submit(
 			suffix: string,
 			body: unknown,
 			keepalive = false,
-			timeout_ms?: number,
+			timeout_ms?: number
 		): Promise<number | null> =>
 			job.then(
 				async () => {
@@ -1307,7 +1307,7 @@ export function submit(
 						body,
 						undefined,
 						keepalive,
-						controller?.signal,
+						controller?.signal
 					);
 					if (timer !== null) clearTimeout(timer);
 					if (controller?.signal.aborted) return null;
@@ -1325,12 +1325,12 @@ export function submit(
 						endpoint: _endpoint,
 						fn_index,
 						time: new Date(),
-						visible: true,
+						visible: true
 					});
 					close();
 					return took;
 				},
-				() => 0,
+				() => 0
 			);
 
 		// The server reads only a stream's newest chunk, so for camera frames,
@@ -1340,7 +1340,7 @@ export function submit(
 		const latest_frame_only =
 			streamed_inputs.size > 0 &&
 			[...streamed_inputs].every((id) =>
-				is_streaming_webcam(config.components.find((c) => c.id === id)),
+				is_streaming_webcam(config.components.find((c) => c.id === id))
 			);
 		let frame_in_flight = false;
 		let waiting_frame: unknown = null;
@@ -1361,7 +1361,7 @@ export function submit(
 					took === null
 						? frame_timeout * 2
 						: Math.max(2 * took, FRAME_POST_TIMEOUT_MS),
-					FRAME_POST_MAX_TIMEOUT_MS,
+					FRAME_POST_MAX_TIMEOUT_MS
 				);
 				frame_in_flight = false;
 				const next = waiting_frame;
@@ -1398,8 +1398,8 @@ export function submit(
 									dependency,
 									config.components,
 									"input",
-									true,
-								),
+									true
+								)
 							);
 							const key = JSON.stringify(inputs);
 							if (key === chunk_inputs) return;
@@ -1409,7 +1409,7 @@ export function submit(
 							console.warn("Could not update the run history.", error);
 						}
 					},
-					() => {},
+					() => {}
 				);
 			},
 			close_stream: (options?: {
@@ -1427,7 +1427,7 @@ export function submit(
 				await job;
 				return event_id;
 			},
-			acknowledge,
+			acknowledge
 		};
 
 		return iterator;
@@ -1441,8 +1441,8 @@ function thenable_reject<T>(error: T): PromiseLike<never> {
 	return {
 		then: (
 			resolve: (value: never) => PromiseLike<never>,
-			reject: (error: T) => PromiseLike<never>,
-		) => reject(error),
+			reject: (error: T) => PromiseLike<never>
+		) => reject(error)
 	};
 }
 
@@ -1450,7 +1450,7 @@ function get_endpoint_info(
 	api_info: ApiInfo<JsApiData>,
 	endpoint: string | number,
 	api_map: Record<string, number>,
-	config: Config,
+	config: Config
 ): {
 	fn_index: number;
 	endpoint_info: EndpointInfo<JsApiData>;
@@ -1474,7 +1474,7 @@ function get_endpoint_info(
 			api_info.named_endpoints[endpoint.trim()] ??
 			api_info.named_endpoints[`/${trimmed_endpoint}`];
 		dependency = config.dependencies.find(
-			(dep) => dep.id == api_map[trimmed_endpoint],
+			(dep) => dep.id == api_map[trimmed_endpoint]
 		);
 	}
 
@@ -1488,7 +1488,7 @@ function get_endpoint_info(
 				(valid_endpoints
 					? `Valid named endpoints are: ${valid_endpoints}. `
 					: "This app exposes no named endpoints. ") +
-				"An fn_index (number) of an existing dependency can also be used.",
+				"An fn_index (number) of an existing dependency can also be used."
 		);
 	}
 	return { fn_index, endpoint_info, dependency };

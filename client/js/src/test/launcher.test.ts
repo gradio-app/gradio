@@ -5,7 +5,7 @@ import {
 	launcher_options,
 	mount_launcher,
 	report_launcher_join,
-	report_launcher_message,
+	report_launcher_message
 } from "../utils/launcher";
 
 const in_browser = typeof window !== "undefined";
@@ -19,7 +19,7 @@ function app_config(overrides: Partial<Config> = {}): Config {
 		run_history: true,
 		dependencies: [],
 		components: [],
-		...overrides,
+		...overrides
 	} as unknown as Config;
 }
 
@@ -28,26 +28,26 @@ describe("launcher_options", () => {
 		const links = ["api", "gradio", "settings", "runs"];
 		expect(
 			launcher_options(app_config({ mode: "blocks", footer_links: links }))
-				?.links,
+				?.links
 		).toEqual(links);
 		expect(
-			launcher_options(app_config({ footer_links: links }))?.links,
+			launcher_options(app_config({ footer_links: links }))?.links
 		).toEqual(["api", "gradio", "runs"]);
 		expect(
 			launcher_options(app_config({ footer_links: links, run_history: false }))
-				?.links,
+				?.links
 		).toEqual(["api", "gradio"]);
 	});
 
 	test("is null when the app has no links for it", () => {
 		expect(launcher_options(app_config({ footer_links: [] }))).toBeNull();
 		expect(
-			launcher_options(app_config({ footer_links: ["settings"] })),
+			launcher_options(app_config({ footer_links: ["settings"] }))
 		).toBeNull();
 		expect(
 			launcher_options(
-				app_config({ footer_links: ["runs"], run_history: false }),
-			),
+				app_config({ footer_links: ["runs"], run_history: false })
+			)
 		).toBeNull();
 	});
 });
@@ -83,11 +83,11 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 
 	test("leaves other sites and apps without links alone", async () => {
 		expect(
-			mount_launcher(app_config({ root: "https://someone-else.hf.space" })),
+			mount_launcher(app_config({ root: "https://someone-else.hf.space" }))
 		).toBe(false);
 		expect(mount_launcher(app_config({ footer_links: [] }))).toBe(false);
 		expect(mount_launcher(app_config({ footer_links: ["settings"] }))).toBe(
-			false,
+			false
 		);
 		report_launcher_message({ msg: "process_starts", event_id: "a" });
 		await new Promise((r) => setTimeout(r, 50));
@@ -100,7 +100,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		report_launcher_join(
 			window.location.origin,
 			{ fn_index: 0, data: ["hi"], session_hash: "s" },
-			"a",
+			"a"
 		);
 		report_launcher_message({ msg: "process_starts", event_id: "a" });
 		await shown();
@@ -111,7 +111,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 			msg: "process_completed",
 			event_id: "a",
 			success: true,
-			output: { data: ["HI"] },
+			output: { data: ["HI"] }
 		});
 		await vi.waitFor(() => expect(tab()).toBe("Gradio"));
 	});
@@ -137,7 +137,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 	test("launcher: false for another site does not affect this page", async () => {
 		mount_launcher(
 			app_config({ root: "https://someone-else.hf.space" }),
-			false,
+			false
 		);
 		expect(mount_launcher(app_config())).toBe(true);
 		await shown();
@@ -155,7 +155,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 						inputs: [],
 						outputs: [],
 						targets: [[1, "click"]],
-						show_progress: "full",
+						show_progress: "full"
 					},
 					{
 						id: 1,
@@ -164,7 +164,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 						inputs: [],
 						outputs: [],
 						targets: [[2, "click"]],
-						show_progress: "full",
+						show_progress: "full"
 					},
 					{
 						id: 2,
@@ -173,39 +173,39 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 						inputs: [],
 						outputs: [],
 						targets: [[3, "click"]],
-						show_progress: "full",
-					},
-				] as any,
-			}),
+						show_progress: "full"
+					}
+				] as any
+			})
 		);
 		await shown();
 		const shadow = (): ShadowRoot => launchers()[0].shadowRoot!;
 
 		for (const [id, fn_index] of [
 			["u1", 0],
-			["p1", 1],
+			["p1", 1]
 		] as const) {
 			report_launcher_join(
 				window.location.origin,
 				{ fn_index, data: [], session_hash: "s" },
-				id,
+				id
 			);
 			report_launcher_message({
 				msg: "process_completed",
 				event_id: id,
 				success: true,
-				output: { data: [] },
+				output: { data: [] }
 			});
 		}
 		await vi.waitFor(() =>
-			expect(shadow().querySelector(".badge.done")).not.toBeNull(),
+			expect(shadow().querySelector(".badge.done")).not.toBeNull()
 		);
 		expect(shadow().querySelector(".tab.peek")).toBeNull();
 
 		// Open panel: neither undocumented nor private should have a Code button or lastRun card
 		shadow().querySelector<HTMLButtonElement>(".tab")!.click();
 		await vi.waitFor(() =>
-			expect(shadow().querySelector(".pop")).not.toBeNull(),
+			expect(shadow().querySelector(".pop")).not.toBeNull()
 		);
 		expect(shadow().querySelector(".last")).toBeNull();
 		expect(shadow().querySelector("[data-code]")).toBeNull();
@@ -216,18 +216,18 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		report_launcher_join(
 			window.location.origin,
 			{ fn_index: 2, data: [], session_hash: "s" },
-			"pub1",
+			"pub1"
 		);
 		report_launcher_message({
 			msg: "process_completed",
 			event_id: "pub1",
 			success: true,
-			output: { data: [] },
+			output: { data: [] }
 		});
 		await vi.waitFor(() =>
 			expect(shadow().querySelector(".tab.peek")?.textContent).toContain(
-				"/public_ep",
-			),
+				"/public_ep"
+			)
 		);
 	});
 
@@ -242,12 +242,12 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 							"/with_state": {
 								parameters: [
 									{ parameter_name: "name", example_input: "Bob" },
-									{ parameter_name: "pw", example_input: "" },
-								],
-							},
-						},
+									{ parameter_name: "pw", example_input: "" }
+								]
+							}
+						}
 					}),
-					{ status: 200, headers: { "Content-Type": "application/json" } },
+					{ status: 200, headers: { "Content-Type": "application/json" } }
 				);
 			}
 			return orig_fetch(input, init);
@@ -259,7 +259,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 				components: [
 					{ id: 10, type: "state", props: {} },
 					{ id: 11, type: "textbox", props: { type: "text" } },
-					{ id: 12, type: "textbox", props: { type: "password" } },
+					{ id: 12, type: "textbox", props: { type: "password" } }
 				] as any,
 				dependencies: [
 					{
@@ -269,10 +269,10 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 						inputs: [10, 11, 12],
 						outputs: [],
 						targets: [[13, "click"]],
-						show_progress: "full",
-					},
-				] as any,
-			}),
+						show_progress: "full"
+					}
+				] as any
+			})
 		);
 		await shown();
 		const shadow = (): ShadowRoot => launchers()[0].shadowRoot!;
@@ -282,18 +282,18 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 			{
 				fn_index: 0,
 				data: [null, "Alice", "top-secret-pw"],
-				session_hash: "s",
+				session_hash: "s"
 			},
-			"ev1",
+			"ev1"
 		);
 		report_launcher_message({
 			msg: "process_completed",
 			event_id: "ev1",
 			success: true,
-			output: { data: [] },
+			output: { data: [] }
 		});
 		await vi.waitFor(() =>
-			expect(shadow().querySelector(".tab.peek")).not.toBeNull(),
+			expect(shadow().querySelector(".tab.peek")).not.toBeNull()
 		);
 		shadow().querySelector<HTMLButtonElement>(".tab.peek")!.click();
 
@@ -333,10 +333,10 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 						inputs: [],
 						outputs: [],
 						targets: [[1, "click"]],
-						show_progress: "full",
-					},
-				] as any,
-			}),
+						show_progress: "full"
+					}
+				] as any
+			})
 		);
 		await shown();
 		const shadow = (): ShadowRoot => launchers()[0].shadowRoot!;
@@ -344,11 +344,11 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		report_launcher_join(
 			window.location.origin,
 			{ fn_index: 0, data: [], session_hash: "s" },
-			"c1",
+			"c1"
 		);
 		report_launcher_message({ msg: "process_starts", event_id: "c1" });
 		await vi.waitFor(() =>
-			expect(shadow().querySelector(".badge")?.textContent).toBe("1"),
+			expect(shadow().querySelector(".badge")?.textContent).toBe("1")
 		);
 
 		report_launcher_message({ msg: "cancelled", event_id: "c1" });
@@ -357,14 +357,14 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 			event_id: "c1",
 			success: true,
 			cancelled: true,
-			output: {},
+			output: {}
 		});
 		await vi.waitFor(() => expect(shadow().querySelector(".badge")).toBeNull());
 		expect(shadow().querySelector(".tab.peek")).toBeNull();
 
 		shadow().querySelector<HTMLButtonElement>(".tab")!.click();
 		await vi.waitFor(() =>
-			expect(shadow().querySelector(".pop")).not.toBeNull(),
+			expect(shadow().querySelector(".pop")).not.toBeNull()
 		);
 		expect(shadow().querySelector(".last")).toBeNull();
 		expect(shadow().querySelector(".ev")).toBeNull();
@@ -382,7 +382,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 						inputs: [],
 						outputs: [],
 						targets: [[0, "load"]],
-						show_progress: "full",
+						show_progress: "full"
 					},
 					{
 						id: 1,
@@ -391,10 +391,10 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 						inputs: [],
 						outputs: [],
 						targets: [[2, "tick"]],
-						show_progress: "hidden",
-					},
-				] as any,
-			}),
+						show_progress: "hidden"
+					}
+				] as any
+			})
 		);
 		await shown();
 		const shadow = (): ShadowRoot => launchers()[0].shadowRoot!;
@@ -403,7 +403,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		report_launcher_join(
 			window.location.origin,
 			{ fn_index: 1, data: [], session_hash: "s", trigger_id: 2 },
-			"h1",
+			"h1"
 		);
 		report_launcher_message({ msg: "process_starts", event_id: "h1" });
 		await new Promise((r) => setTimeout(r, 50));
@@ -413,20 +413,20 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 			msg: "process_completed",
 			event_id: "h1",
 			success: true,
-			output: { data: [] },
+			output: { data: [] }
 		});
 
 		// Automatic demo.load event does not slide out or set done badge
 		report_launcher_join(
 			window.location.origin,
 			{ fn_index: 0, data: [], session_hash: "s", trigger_id: 0 },
-			"l1",
+			"l1"
 		);
 		report_launcher_message({
 			msg: "process_completed",
 			event_id: "l1",
 			success: true,
-			output: { data: [] },
+			output: { data: [] }
 		});
 		await new Promise((r) => setTimeout(r, 50));
 		expect(shadow().querySelector(".tab.peek")).toBeNull();
@@ -445,10 +445,10 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 						inputs: [1],
 						outputs: [2],
 						targets: [],
-						show_progress: "hidden",
-					},
-				] as any,
-			}),
+						show_progress: "hidden"
+					}
+				] as any
+			})
 		);
 		await shown();
 		const shadow = (): ShadowRoot => launchers()[0].shadowRoot!;
@@ -456,22 +456,22 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		report_launcher_join(
 			window.location.origin,
 			{ fn_index: 0, data: ["Gradio"], session_hash: "s" },
-			"s1",
+			"s1"
 		);
 		report_launcher_message({ msg: "process_starts", event_id: "s1" });
 		await vi.waitFor(() =>
-			expect(shadow().querySelector(".badge")?.textContent).toBe("1"),
+			expect(shadow().querySelector(".badge")?.textContent).toBe("1")
 		);
 		report_launcher_message({
 			msg: "process_completed",
 			event_id: "s1",
 			success: true,
-			output: { data: ["Hello, Gradio"] },
+			output: { data: ["Hello, Gradio"] }
 		});
 		await vi.waitFor(() =>
 			expect(shadow().querySelector(".tab.peek")?.textContent).toContain(
-				"/greet",
-			),
+				"/greet"
+			)
 		);
 	});
 
@@ -484,17 +484,17 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		expect(root().classList.contains("left")).toBe(false);
 		shadow().querySelector<HTMLButtonElement>(".tab")!.click();
 		await vi.waitFor(() =>
-			expect(shadow().querySelector('[data-act="move"]')).not.toBeNull(),
+			expect(shadow().querySelector('[data-act="move"]')).not.toBeNull()
 		);
 		shadow().querySelector<HTMLButtonElement>('[data-act="move"]')!.click();
 		await vi.waitFor(() =>
-			expect(root().classList.contains("left")).toBe(true),
+			expect(root().classList.contains("left")).toBe(true)
 		);
 		expect(sessionStorage.getItem("gradio:launcher-side")).toBe("left");
 
 		shadow().querySelector<HTMLButtonElement>('[data-act="move"]')!.click();
 		await vi.waitFor(() =>
-			expect(root().classList.contains("left")).toBe(false),
+			expect(root().classList.contains("left")).toBe(false)
 		);
 		expect(sessionStorage.getItem("gradio:launcher-side")).toBe("right");
 	});
@@ -504,7 +504,7 @@ describe.skipIf(in_browser)("launcher outside a browser", () => {
 	test("does nothing", () => {
 		expect(mount_launcher(app_config())).toBe(false);
 		expect(() =>
-			report_launcher_message({ msg: "process_starts", event_id: "a" }),
+			report_launcher_message({ msg: "process_starts", event_id: "a" })
 		).not.toThrow();
 	});
 });

@@ -23,7 +23,7 @@ the Blocks page."""
 
 def server_footer_links(
     footer_links: list[Any] | None, *, runs_page: bool
-) -> list[str]:
+) -> list[str | dict[str, str]]:
     """The items of a `gr.Server` app's `footer_links` that its launcher can
     show. "runs" needs the run history page, which is part of the Gradio UI
     (`gradio_components`)."""
