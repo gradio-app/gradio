@@ -4058,6 +4058,16 @@ def video_frame(pts: int):
     return frame
 
 
+def as_sent(array):
+    """
+    An RGB array after the yuv420p round trip that sent frames go through. Its
+    rounding depends on which CPU code FFmpeg runs, so tests compare against
+    this rather than against fixed pixel values.
+    """
+    frame = av.VideoFrame.from_ndarray(array, format="rgb24")
+    return frame.reformat(format="yuv420p", threads=1).to_ndarray(format="rgb24")
+
+
 def left_column_frame():
     import fractions
 
@@ -4263,22 +4273,22 @@ class TestVideoTracks:
         array[0] = top
         frame = rgb_frame(array)
         assert frame.format.name == "yuv420p"
-        sent = frame.to_ndarray(format="rgb24")
-        assert sent.shape == (16, 16, 3)
-        assert sent[0, 0].tolist() == [255, 255, 255]
-        assert sent[-1, 0].tolist() == [0, 0, 0]
+        expected = np.zeros((16, 16, 3), dtype=np.uint8)
+        expected[0] = 255
+        np.testing.assert_array_equal(
+            frame.to_ndarray(format="rgb24"), as_sent(expected)
+        )
 
     def test_frames_of_odd_size_are_padded_to_even(self):
         import numpy as np
 
         from gradio.webrtc.tracks import rgb_frame
 
-        # Gray, which yuv420p keeps up to rounding: only its color is subsampled
-        gray = np.random.default_rng(0).integers(0, 256, (67, 101, 1), np.uint8)
-        array = np.repeat(gray, 3, axis=2)
-        sent = rgb_frame(array).to_ndarray(format="rgb24")
-        assert sent.shape == (68, 102, 3)
-        assert np.abs(sent[:67, :101].astype(int) - array).max() <= 1
+        array = np.random.default_rng(0).integers(0, 256, (67, 101, 3), np.uint8)
+        padded = np.pad(array, ((0, 1), (0, 1), (0, 0)), mode="edge")
+        np.testing.assert_array_equal(
+            rgb_frame(array).to_ndarray(format="rgb24"), as_sent(padded)
+        )
 
     @pytest.mark.skipif(not hasattr(os, "fork"), reason="Requires fork")
     @pytest.mark.parametrize(
@@ -4692,12 +4702,9 @@ sys.exit("the forked process hung")
         incoming.pts, incoming.time_base = 0, fractions.Fraction(1, 90000)
         cb.frame_queue.put_nowait(incoming)
         out = await cb.recv()
-        # Like the numpy arrays of gr.Image and gr.Video; what is sent is
-        # yuv420p, which keeps colors up to rounding
+        # Like the numpy arrays of gr.Image and gr.Video
         assert received[0][0, 0].tolist() == [255, 0, 0]
-        assert out.to_ndarray(format="rgb24")[0, 0].tolist() == pytest.approx(
-            [255, 0, 0], abs=2
-        )
+        np.testing.assert_array_equal(out.to_ndarray(format="rgb24"), as_sent(red))
 
         def generate():
             yield red
@@ -4705,9 +4712,7 @@ sys.exit("the forked process hung")
         track = ServerToClientVideo(generate, context=Context("id"))
         track.set_args([])
         frame = await track.recv()
-        assert frame.to_ndarray(format="rgb24")[0, 0].tolist() == pytest.approx(
-            [255, 0, 0], abs=2
-        )
+        np.testing.assert_array_equal(frame.to_ndarray(format="rgb24"), as_sent(red))
 
     @pytest.mark.asyncio
     async def test_sync_handler_does_not_block_the_event_loop(self):
