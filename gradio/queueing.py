@@ -291,6 +291,8 @@ class Queue:
         self.max_thread_count = concurrency_count
         self.update_intervals = update_intervals
         self.active_jobs: list[None | list[Event]] = []
+        # WebRTC stream events with progress to send, which may hold no slot
+        self.leases_with_progress: set[Event] = set()
         self.streams_waiting_for_worker = 0
         self.delete_lock = asyncio.Lock()
         self.server_app = None
@@ -438,6 +440,10 @@ class Queue:
     ):
         if not event.alive:
             return
+        if isinstance(event_message, ProcessCompletedMessage):
+            # Progress reported just before would otherwise follow it
+            event.progress_pending = False
+            self.leases_with_progress.discard(event)
         event_message.event_id = event._id
         # Kept for replaying to a client that resumes, so only for sessions
         # with such a client: the history would otherwise grow without bound
@@ -459,8 +465,11 @@ class Queue:
             if own_messages is not None:
                 own_messages.put_nowait(event_message)
             return
-        messages = self.pending_messages_per_session[event.session_hash]
-        messages.put_nowait(event_message)
+        messages = self.pending_messages_per_session.get(event.session_hash)
+        # Its session was dropped from the cache, so its page can no longer
+        # read any message (e.g. an event of a long stream)
+        if messages is not None:
+            messages.put_nowait(event_message)
 
     def resume_session(self, session_hash: str, event_ids: list[str]) -> None:
         requested_ids = set(event_ids)
@@ -1106,6 +1115,8 @@ class Queue:
         """
         while not self.stopped:
             events = [evt for job in self.active_jobs if job is not None for evt in job]
+            while self.leases_with_progress:
+                events.append(self.leases_with_progress.pop())
 
             if len(events) == 0:
                 await asyncio.sleep(self.progress_update_sleep_when_free)
@@ -1139,13 +1150,17 @@ class Queue:
             return
         match message:
             case ProgressMessage():
-                events = [
-                    evt for job in self.active_jobs if job is not None for evt in job
-                ]
-                for event in events:
-                    if event._id == event_id:
-                        event.progress = message
-                        event.progress_pending = True
+                event = self.event_ids_to_events.get(event_id)
+                # A WebRTC stream's function runs while its event has no slot
+                if event is None or not (
+                    event.fn.lease
+                    or any(event in job for job in self.active_jobs if job)
+                ):
+                    return
+                event.progress = message
+                event.progress_pending = True
+                if event.fn.lease:
+                    self.leases_with_progress.add(event)
             case _:
                 # Not only running events: a stream's handler logs between calls
                 event = self.event_ids_to_events.get(event_id)
@@ -1631,7 +1646,8 @@ class Queue:
                         start = time.monotonic()
                         if awake_events[0].streaming:
                             # Free the worker slot while waiting for the next chunk.
-                            # The progress loop skips events without a slot, so flush now.
+                            # The progress loop skips events without a slot (leases
+                            # aside), so flush now.
                             for event in awake_events:
                                 self.send_pending_progress(event)
                             self.active_jobs[self.active_jobs.index(job)] = None
