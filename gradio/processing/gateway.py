@@ -437,17 +437,22 @@ class Pool:
         its limit, which adds up the processes (see `scale_limits`). None
         when the stream has no process yet."""
         placement = self.placements.get(event._id)
+        # A stream called once is not placed, but its process holds its slot
+        own = (
+            placement.link
+            if placement is not None
+            else next((link for link in self.links if event._id in link.held), None)
+        )
         limit = self.process_limit(event.fn)
         group = self.blocks._queue.event_queue_per_concurrency_id.get(
             event.concurrency_id
         )
-        if placement is None or limit is None or group is None:
+        if own is None or limit is None or group is None:
             return None
 
         def full(link: Link) -> bool:
             return link.slot(event.concurrency_id, limit)._value <= 0
 
-        own = placement.link
         with self.lock:
             nowhere = all(full(link) for link in self.serving() or self.links)
             if own.draining and group.queue and not nowhere:
@@ -698,15 +703,8 @@ class Pool:
         from gradio.server_messages import LogMessage, ProgressMessage
 
         kind, event_id, data = message
-        queue = self.blocks._queue
-        if kind == "log":
-            queue.dispatch_event_message(event_id, LogMessage(**data))
-            return
-        for job in queue.active_jobs:
-            for event in job or []:
-                if event._id == event_id:
-                    event.progress = ProgressMessage(**data)
-                    event.progress_pending = True
+        message_class = LogMessage if kind == "log" else ProgressMessage
+        self.blocks._queue.dispatch_event_message(event_id, message_class(**data))
 
     def status(self) -> dict:
         return {
@@ -844,6 +842,7 @@ async def forward_event(
                 "root_path": root_path,
                 "probe_cache": probing,
                 "concurrency_limit": pool.process_limit(fn),
+                "ending": pool.blocks._queue.ending(queue_event_id),
             },
         )
         actions = output.pop("event_actions", None)

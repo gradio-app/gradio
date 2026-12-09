@@ -74,12 +74,15 @@ class RunningEvent:
         session_hash: str | None,
         concurrency_limit: int | None = None,
         lease: bool = False,
+        ending: bool = False,
     ):
         self._id = event_id
         self.session_hash = session_hash
         self.concurrency_limit = concurrency_limit
         self.lease = lease
         self.alive = True
+        # `Queue.ending` of the gateway's queue, for this call
+        self.ending = ending
 
 
 class RemoteEventHandle:
@@ -228,6 +231,11 @@ class Worker:
     def forward_message(self, event_id: str, message: EventMessage):
         data = message.model_dump(exclude={"msg", "event_id"})
         self.send((message.msg, event_id, data))
+
+    def ending(self, event_id: str | None) -> bool:
+        """`Queue.ending` for an event running here."""
+        running = self.running.get(event_id or "")
+        return running is not None and running.ending
 
     def event_handle(self, event_id: str | None) -> RemoteEventHandle | None:
         """`Queue.event_handle` for an event running here."""
@@ -427,7 +435,11 @@ class Worker:
         running = None
         if event_id is not None:
             running = RunningEvent(
-                event_id, body.session_hash, p.get("concurrency_limit"), fn.lease
+                event_id,
+                body.session_hash,
+                p.get("concurrency_limit"),
+                fn.lease,
+                p.get("ending", False),
             )
             self.running[event_id] = running
         try:
