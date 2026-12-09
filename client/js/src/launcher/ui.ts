@@ -146,7 +146,7 @@ export function create_launcher(
 		ev.hidden =
 			typeof body.hidden === "boolean"
 				? body.hidden
-				: dependency(ev)?.show_progress === "hidden";
+				: BLOCKS && dependency(ev)?.show_progress === "hidden";
 		load_config();
 		render();
 	}

@@ -224,7 +224,8 @@ export function submit(
 			values.map((value, index) =>
 				passwords.has(dependency.inputs[index]) ? null : value,
 			);
-		const report_to_launcher = dependency.show_progress !== "hidden";
+		const report_to_launcher =
+			config.mode === "server" || dependency.show_progress !== "hidden";
 		// Matches `handle_payload`, which drops `gr.State` outputs unless
 		// `with_null_state` is set.
 		const output_ids = options.with_null_state

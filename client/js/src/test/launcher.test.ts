@@ -433,6 +433,48 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		expect(shadow().querySelector(".badge.done")).toBeNull();
 	});
 
+	test("gr.Server endpoints (which default to show_progress='hidden') still show in the launcher", async () => {
+		mount_launcher(
+			app_config({
+				mode: "server",
+				dependencies: [
+					{
+						id: 0,
+						api_name: "greet",
+						api_visibility: "public",
+						inputs: [1],
+						outputs: [2],
+						targets: [],
+						show_progress: "hidden",
+					},
+				] as any,
+			}),
+		);
+		await shown();
+		const shadow = (): ShadowRoot => launchers()[0].shadowRoot!;
+
+		report_launcher_join(
+			window.location.origin,
+			{ fn_index: 0, data: ["Gradio"], session_hash: "s" },
+			"s1",
+		);
+		report_launcher_message({ msg: "process_starts", event_id: "s1" });
+		await vi.waitFor(() =>
+			expect(shadow().querySelector(".badge")?.textContent).toBe("1"),
+		);
+		report_launcher_message({
+			msg: "process_completed",
+			event_id: "s1",
+			success: true,
+			output: { data: ["Hello, Gradio"] },
+		});
+		await vi.waitFor(() =>
+			expect(shadow().querySelector(".tab.peek")?.textContent).toContain(
+				"/greet",
+			),
+		);
+	});
+
 	test("can be moved between bottom-right and bottom-left corners", async () => {
 		mount_launcher(app_config());
 		await shown();
