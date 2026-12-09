@@ -410,7 +410,6 @@ __version__ = get_package_version()
 
 __all__ = [
     "Accordion",
-    "App",
     "AnnotatedImage",
     "Server",
     "Annotatedimage",
