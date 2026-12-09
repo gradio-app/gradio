@@ -1,5 +1,11 @@
 # gradio
 
+## 6.33.1
+
+### Fixes
+
+- [#14129](https://github.com/gradio-app/gradio/pull/14129) [`cd7056e`](https://github.com/gradio-app/gradio/commit/cd7056eac61b508e67ac59e434f41356388e8aa7) - Fix inputs landing in the wrong parameter next to gr.Header and gr.EventData.  Thanks @hysts!
+
 ## 6.33.0
 
 ### Features
