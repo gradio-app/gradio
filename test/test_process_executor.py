@@ -991,7 +991,7 @@ def test_gateway_module_serves_routes_and_middleware(executor, tmp_path, monkeyp
     (tmp_path / "site" / "index.html").write_text("<h1>landing</h1>")
     monkeypatch.syspath_prepend(str(tmp_path))
 
-    app = gr.Server(gateway="webgate:router")
+    app = gr.App(gateway="webgate:router")
     routed = APIRouter(prefix="/routed")
 
     @routed.get("/pid")
@@ -1032,8 +1032,8 @@ def test_gateway_module_serves_routes_and_middleware(executor, tmp_path, monkeyp
 
 def test_gateway_paths_are_checked():
     with pytest.raises(ValueError, match="import paths"):
-        gr.Server(gateway="webgate.router")
-    app = gr.Server(gateway="os:path")
+        gr.App(gateway="webgate.router")
+    app = gr.App(gateway="os:path")
     with pytest.raises(ValueError, match="APIRouter"):
         app.launch(executor="thread", prevent_thread_lock=True)
 
@@ -1041,7 +1041,7 @@ def test_gateway_paths_are_checked():
 def test_server_middleware_points_to_the_gateway_module():
     from starlette.middleware.base import BaseHTTPMiddleware
 
-    server = gr.Server()
+    server = gr.App()
     server.add_middleware(
         BaseHTTPMiddleware,
         dispatch=lambda r, call_next: call_next(r),
@@ -1055,8 +1055,8 @@ def test_server_middleware_points_to_the_gateway_module():
         server.launch(executor="process", prevent_thread_lock=True)
 
 
-def test_server_queue_decorator():
-    app = gr.Server()
+def test_server_queue_and_app_alias():
+    app = gr.App()
 
     @app.queue(name="echo")
     def echo(x: str) -> str:

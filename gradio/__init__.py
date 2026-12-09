@@ -410,6 +410,7 @@ __version__ = get_package_version()
 
 __all__ = [
     "Accordion",
+    "App",
     "AnnotatedImage",
     "Server",
     "Annotatedimage",
@@ -564,3 +565,5 @@ if not _components_package.is_installed():
 if not _has_numpy:
     # likewise without numpy
     __all__ = [name for name in __all__ if name not in _NEEDS_NUMPY]  # noqa: PLE0605
+
+App = Server

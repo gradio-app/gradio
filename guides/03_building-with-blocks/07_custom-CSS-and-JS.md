@@ -1,6 +1,6 @@
 # Customizing your demo with CSS and Javascript
 
-> **Note:** Want full control over your app's styling, layout, or client-side JavaScript? Use [`gr.Server`](/guides/server-mode) with static files (HTML/JS/CSS, React, Svelte, Vue, etc.) instead of overriding Gradio's built-in DOM. Treat custom CSS and JavaScript as **escape hatches** for small tweaks inside an existing `gr.Blocks` app.
+> **Note:** Want full control over your app's styling, layout, or client-side JavaScript? Use [`gr.App`](/guides/server-mode) with static files (HTML/JS/CSS, React, Svelte, Vue, etc.) instead of overriding Gradio's built-in DOM. Treat custom CSS and JavaScript as **escape hatches** for small tweaks inside an existing `gr.Blocks` app.
 
 Gradio allows you to customize a `gr.Blocks` demo in several ways, including themes, custom CSS, and custom JavaScript for minor styling adjustments, animations, or analytics.
 

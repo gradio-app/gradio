@@ -31,7 +31,7 @@ gradio.Server(···)
 from fastapi.staticfiles import StaticFiles
 import gradio as gr
 
-app = gr.Server()
+app = gr.App()
 
 @app.api(name="hello")
 def hello(name: str) -> str:

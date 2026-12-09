@@ -1,6 +1,6 @@
 # Custom Components with `gr.HTML`
 
-> **Note:** Building a custom UI or full-page frontend? Use [`gr.Server`](/guides/server-mode) with static files (HTML/JS/CSS, React, Svelte, Vue, etc.) instead — it is the primary, cleanest way to build custom Gradio apps. Treat `gr.HTML` as an **escape hatch** when you are already building a `gr.Blocks` app and need a single custom widget or display alongside built-in Gradio components.
+> **Note:** Building a custom UI or full-page frontend? Use [`gr.App`](/guides/server-mode) with static files (HTML/JS/CSS, React, Svelte, Vue, etc.) instead — it is the primary, cleanest way to build custom Gradio apps. Treat `gr.HTML` as an **escape hatch** when you are already building a `gr.Blocks` app and need a single custom widget or display alongside built-in Gradio components.
 
 If you need a custom HTML widget inside a `gr.Blocks` app, use the `gr.HTML` component. Here's a basic "HTML-only" example:
 

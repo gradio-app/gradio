@@ -1,12 +1,12 @@
-# Server mode (`gr.Server`)
+# Building Apps with `gr.App` (Server Mode)
 
 Tags: API, MCP, FASTAPI, SERVER
 
-`gr.Server` is the primary way to build Gradio applications. It gives you a FastAPI server with Gradio's API engine built in — including queuing, SSE and WebRTC streaming, Python and JavaScript clients, MCP tool support, ZeroGPU support, and hosting on Hugging Face Spaces — paired with complete flexibility over your frontend (plain HTML/JS/CSS, a React, Svelte, or Vue app, or no UI at all).
+`gr.App` (formerly `gr.Server`, which remains available as an alias) is the primary way to build Gradio applications. It gives you a FastAPI server with Gradio's API engine built in — including queuing, SSE and WebRTC streaming, Python and JavaScript clients, MCP tool support, ZeroGPU support, and hosting on Hugging Face Spaces — paired with complete flexibility over your frontend (plain HTML/JS/CSS, a React, Svelte, or Vue app, or no UI at all).
 
-## When to use `gr.Server`
+## When to use `gr.App`
 
-Start with `gr.Server` by default for Gradio apps, especially when:
+Start with `gr.App` by default for Gradio apps, especially when:
 
 - You want a **custom UI** (your own HTML/JS/CSS, React, Svelte, Vue, or AI-generated frontend) powered by Gradio's backend
 - You want **full FastAPI control** (custom GET/POST routes, routers, middleware, dependency injection) alongside Gradio API endpoints
@@ -14,16 +14,16 @@ Start with `gr.Server` by default for Gradio apps, especially when:
 
 If you want to prototype quickly with pre-built Python UI components without writing any HTML or JavaScript, install `pip install "gradio[components]"` and use `gr.Interface`, `gr.Blocks`, or `gr.ChatInterface`.
 
-### `gr.Server` vs `gr.HTML` and custom CSS
+### `gr.App` vs `gr.HTML` and custom CSS
 
-If you want a custom UI, custom layout, or custom styling, **use `gr.Server` with static files** rather than building around `gr.HTML` or overriding `gr.Blocks` with custom CSS.
+If you want a custom UI, custom layout, or custom styling, **use `gr.App` with static files** rather than building around `gr.HTML` or overriding `gr.Blocks` with custom CSS.
 
-- **`gr.Server`** gives you clean HTML, CSS, and JavaScript served directly by the gateway process, with no Gradio DOM quirks or CSS specificity battles to fight.
+- **`gr.App`** gives you clean HTML, CSS, and JavaScript served directly by the gateway process, with no Gradio DOM quirks or CSS specificity battles to fight.
 - **`gr.HTML` and custom CSS** are **escape hatches** for existing `gr.Blocks` apps: use `gr.HTML` when you need one small custom widget alongside standard Gradio components, and use custom CSS only for minor styling adjustments to an existing `gr.Blocks` layout.
 
 ## Installation
 
-`gr.Server` is included in the core `gradio` package (no `gradio[components]` extra required):
+`gr.App` is included in the core `gradio` package (no `gradio[components]` extra required):
 
 ```bash
 pip install --upgrade gradio
@@ -38,12 +38,12 @@ pip install "gradio[webrtc]"
 
 ## A Minimal Example
 
-Here's the simplest possible `gr.Server` app — a single API endpoint with no UI:
+Here's the simplest possible `gr.App` — a single API endpoint with no UI:
 
 ```python
 import gradio as gr
 
-app = gr.Server()
+app = gr.App()
 
 @app.api(name="hello")
 def hello(name: str) -> str:
@@ -76,7 +76,7 @@ The recommended way to add a frontend is to keep it in plain files (an `index.ht
 from fastapi.staticfiles import StaticFiles
 import gradio as gr
 
-app = gr.Server()
+app = gr.App()
 
 @app.api(name="hello")
 def hello(name: str) -> str:
@@ -149,12 +149,12 @@ Don't put anything private in the static folder, since those files are served to
 
 ## Custom Routes
 
-Since `gr.Server` inherits from FastAPI, you can add any route directly:
+Since `gr.App` inherits from FastAPI, you can add any route directly:
 
 ```python
 import gradio as gr
 
-app = gr.Server()
+app = gr.App()
 
 @app.api(name="hello")
 def hello(name: str) -> str:
@@ -188,7 +188,7 @@ async def health():
 # app.py
 import gradio as gr
 
-app = gr.Server(gateway="web:router")
+app = gr.App(gateway="web:router")
 ```
 
 You can also use all standard FastAPI features, such as `app.include_router()`, dependency injection and exception handlers. Middleware is the exception: because the gateway serves Gradio's routes, define it in a `middleware` list in a `gateway` module instead of calling `app.add_middleware()`.
@@ -200,7 +200,7 @@ To expose your API endpoints as MCP tools, add the `@app.mcp.tool()` decorator a
 ```python
 import gradio as gr
 
-app = gr.Server()
+app = gr.App()
 
 @app.mcp.tool(name="hello")
 @app.api(name="hello")
@@ -341,7 +341,7 @@ import numpy as np
 from fastapi.responses import HTMLResponse
 import gradio as gr
 
-app = gr.Server()
+app = gr.App()
 
 @app.api(name="flip", transport="webrtc", time_limit=60)
 def flip(frame: gr.VideoFrame, brightness: float) -> tuple[gr.VideoFrame, float]:

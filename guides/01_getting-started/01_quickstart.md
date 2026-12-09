@@ -1,6 +1,6 @@
 # Quickstart
 
-Gradio is an open-source Python package for building web applications and APIs for machine learning models or any Python function. With **`gr.Server`**, you get a FastAPI server backed by Gradio's queuing, SSE and WebRTC streaming, Python and JavaScript clients, MCP tool support, ZeroGPU, and instant sharing — paired with any frontend you want (plain HTML/JS/CSS, React, Svelte, Vue, and more).
+Gradio is an open-source Python package for building web applications and APIs for machine learning models or any Python function. With **`gr.App`**, you get a FastAPI server backed by Gradio's queuing, SSE and WebRTC streaming, Python and JavaScript clients, MCP tool support, ZeroGPU, and instant sharing — paired with any frontend you want (plain HTML/JS/CSS, React, Svelte, Vue, and more).
 
 It just takes a few lines of Python to build your first app, so let's get started 💫
 
@@ -16,7 +16,7 @@ We recommend installing Gradio using `pip`, which is included by default in Pyth
 pip install --upgrade gradio
 ```
 
-This installs core Gradio: `gr.Server`, the queue, the API engine, and the Python client. If you also want Gradio's pre-built Python UI components (`gr.Blocks`, `gr.Interface`, `gr.ChatInterface`), install the `components` extra:
+This installs core Gradio: `gr.App`, the queue, the API engine, and the Python client. If you also want Gradio's pre-built Python UI components (`gr.Blocks`, `gr.Interface`, `gr.ChatInterface`), install the `components` extra:
 
 ```bash
 pip install "gradio[components]"
@@ -24,9 +24,9 @@ pip install "gradio[components]"
 
 Tip: It is best to install Gradio in a virtual environment. Detailed installation instructions for all common operating systems <a href="https://www.gradio.app/main/guides/installing-gradio-in-a-virtual-environment">are provided here</a>.
 
-## Building Your First App with `gr.Server`
+## Building Your First App with `gr.App`
 
-`gr.Server` is the primary way to build Gradio apps. Register Python functions as queued API endpoints with `@app.api()`, mount your frontend as static files at `/`, and call `app.launch()`.
+`gr.App` is the primary way to build Gradio apps. Register Python functions as queued API endpoints with `@app.api()`, mount your frontend as static files at `/`, and call `app.launch()`.
 
 Create `app.py`:
 
@@ -34,7 +34,7 @@ Create `app.py`:
 from fastapi.staticfiles import StaticFiles
 import gradio as gr
 
-app = gr.Server()
+app = gr.App()
 
 @app.api(name="greet")
 def greet(name: str, intensity: int = 1) -> str:
@@ -92,7 +92,7 @@ Gradio lets you easily share your app without having to worry about hosting on a
 ```python
 import gradio as gr
 
-app = gr.Server()
+app = gr.App()
 
 @app.api(name="greet")
 def greet(name: str) -> str:
@@ -112,7 +112,7 @@ To learn more about sharing, read our dedicated guide on [sharing your Gradio ap
 
 ## An Overview of Gradio
 
-`gr.Server` gives you complete frontend flexibility with Gradio's backend engine. If you prefer to build quick demos entirely in Python using pre-built UI components, install `pip install "gradio[components]"` to unlock Gradio's component-based APIs:
+`gr.App` gives you complete frontend flexibility with Gradio's backend engine. If you prefer to build quick demos entirely in Python using pre-built UI components, install `pip install "gradio[components]"` to unlock Gradio's component-based APIs:
 
 ### Quick Demos with `gr.Interface`
 
@@ -134,13 +134,13 @@ Learn more in our guide on [the Interface class](https://www.gradio.app/guides/t
 
 Gradio is an entire ecosystem of Python and JavaScript libraries that let you build machine learning applications, or query them programmatically:
 
-* [Server mode](https://www.gradio.app/guides/server-mode) (`gr.Server`): build web apps with any frontend powered by Gradio's backend — queue, streaming, WebRTC, MCP, ZeroGPU, and Spaces hosting included.
+* [Server mode](https://www.gradio.app/guides/server-mode) (`gr.App`, formerly `gr.Server`): build web apps with any frontend powered by Gradio's backend — queue, streaming, WebRTC, MCP, ZeroGPU, and Spaces hosting included.
 * [Gradio Python Client](https://www.gradio.app/guides/getting-started-with-the-python-client) (`gradio_client`): query any Gradio app programmatically in Python.
 * [Gradio JavaScript Client](https://www.gradio.app/guides/getting-started-with-the-js-client) (`@gradio/client`): query any Gradio app programmatically in JavaScript.
 * [Hugging Face Spaces](https://huggingface.co/spaces): the most popular place to host Gradio applications — for free!
 
 ## What's Next?
 
-Start by exploring the [Server mode guide](https://www.gradio.app/guides/server-mode) to learn everything `gr.Server` can do, or explore [the Interface class](https://www.gradio.app/guides/the-interface-class) and [Blocks](https://www.gradio.app/guides/blocks-and-event-listeners) if you want pre-built Python UI components.
+Start by exploring the [Server mode guide](https://www.gradio.app/guides/server-mode) to learn everything `gr.App` can do, or explore [the Interface class](https://www.gradio.app/guides/the-interface-class) and [Blocks](https://www.gradio.app/guides/blocks-and-event-listeners) if you want pre-built Python UI components.
 
 Or, if you already know the basics and are looking for something specific, you can search the more [technical API documentation](https://www.gradio.app/docs/).

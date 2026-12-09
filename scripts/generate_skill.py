@@ -252,18 +252,18 @@ def generate_skill_md(organized, guide_links):
 
     skill_md = f"""---
 name: gradio
-description: Build Gradio web apps, APIs, and ML demos in Python with gr.Server (primary) or built-in UI components (gr.Blocks, gr.Interface). Use when creating, modifying, debugging, or answering questions about Gradio.
+description: Build Gradio web apps, APIs, and ML demos in Python with gr.App (primary, formerly gr.Server) or built-in UI components (gr.Blocks, gr.Interface). Use when creating, modifying, debugging, or answering questions about Gradio.
 ---
 
 # Gradio
 
-Gradio is a Python library for building web apps, APIs, and ML demos. **`gr.Server`** is the primary way to build Gradio apps — it is included in core `pip install gradio` and gives you a FastAPI server with Gradio's queue, SSE/WebRTC streaming, Python/JS clients, MCP tools, ZeroGPU, and Spaces hosting, paired with any frontend you want.
+Gradio is a Python library for building web apps, APIs, and ML demos. **`gr.App`** (formerly `gr.Server`, which remains an alias) is the primary way to build Gradio apps — it is included in core `pip install gradio` and gives you a FastAPI server with Gradio's queue, SSE/WebRTC streaming, Python/JS clients, MCP tools, ZeroGPU, and Spaces hosting, paired with any frontend you want.
 
 ## Choosing the Right Approach
 
-- **Default to `gr.Server`** for custom apps, custom UIs, custom styling/layouts, full FastAPI control, APIs, or MCP services. Serve your frontend (plain HTML/JS/CSS, React, Svelte, Vue, etc.) as static files mounted at `/` and call `@app.api()` endpoints with `@gradio/client`.
+- **Default to `gr.App`** for custom apps, custom UIs, custom styling/layouts, full FastAPI control, APIs, or MCP services. Serve your frontend (plain HTML/JS/CSS, React, Svelte, Vue, etc.) as static files mounted at `/` and call `@app.api()` endpoints with `@gradio/client`.
 - **Use `gr.Interface`, `gr.Blocks`, or `gr.ChatInterface`** (requires `pip install "gradio[components]"`) when the user specifically wants a quick Python-only demo built from Gradio's pre-built components.
-- **Treat `gr.HTML` and custom CSS as escape hatches, not the default.** Do not reach for `gr.HTML` or heavy custom CSS overrides to build a custom UI inside `gr.Blocks` — use `gr.Server` instead.
+- **Treat `gr.HTML` and custom CSS as escape hatches, not the default.** Do not reach for `gr.HTML` or heavy custom CSS overrides to build a custom UI inside `gr.Blocks` — use `gr.App` instead.
 
 ## References
 - `references/examples.md` - Illustrative examples showcasing the core Gradio API.
@@ -276,15 +276,15 @@ Detailed guides on specific topics (read these when relevant):
 
 {guide_list}
 
-## Primary Pattern: `gr.Server`
+## Primary Pattern: `gr.App`
 
-`gr.Server` inherits from FastAPI and adds `@app.api()` (alias `@app.queue()`), `@app.mcp`, and `app.launch()`. Register compute functions with `@app.api()`, and serve the frontend as static files mounted at `/`:
+`gr.App` inherits from FastAPI and adds `@app.api()` (alias `@app.queue()`), `@app.mcp`, and `app.launch()`. Register compute functions with `@app.api()`, and serve the frontend as static files mounted at `/`:
 
 ```python
 from fastapi.staticfiles import StaticFiles
 import gradio as gr
 
-app = gr.Server()
+app = gr.App()
 
 @app.api(name="hello")
 def hello(name: str) -> str:
@@ -308,9 +308,9 @@ In `static/index.html`, call the endpoint with the JavaScript client:
 
 Always prefer static files mounted at `/` (HTML, JS, CSS, images, or the build output of a React/Svelte/Vue app) over returning HTML from a Python route such as `@app.get("/")`. A Gradio app runs in two processes: static files are served by the gateway process, so the page loads instantly while the model is busy, whereas a Python route runs in the same process as the model and waits for it.
 
-Key rules for `gr.Server`:
+Key rules for `gr.App`:
 - Don't put files or folders named `gradio_api`, `config`, `login`, `logout`, or `monitoring` at the top of the static folder: Gradio serves its API at those paths, and `launch()` raises an error.
-- Use `@app.get()`/`@app.post()` only for light routes. If a Python route must stay responsive while functions run, define it on a FastAPI `APIRouter` in a separate module and pass it as `gr.Server(gateway="web:router")`.
+- Use `@app.get()`/`@app.post()` only for light routes. If a Python route must stay responsive while functions run, define it on a FastAPI `APIRouter` in a separate module and pass it as `gr.App(gateway="web:router")`.
 - Don't call `app.add_middleware()` with the default process executor; define a `middleware` list in the `gateway` module instead.
 - Generator functions decorated with `@app.api()` automatically stream results over SSE.
 - For low-latency webcam/microphone streaming, pass `transport="webrtc"` to `@app.api()` and annotate media with `gr.VideoFrame` / `gr.AudioChunk` (requires `pip install "gradio[webrtc]"`).
@@ -395,14 +395,14 @@ the full JSON format, deployment and ZeroGPU quotas.
 
 ## Escape Hatches: `gr.HTML` and Custom CSS
 
-Prefer `gr.Server` whenever a user asks for a custom UI, custom layout, or bespoke styling. Only reach for `gr.HTML` or custom CSS as escape hatches inside an existing `gr.Blocks` app:
+Prefer `gr.App` whenever a user asks for a custom UI, custom layout, or bespoke styling. Only reach for `gr.HTML` or custom CSS as escape hatches inside an existing `gr.Blocks` app:
 
 - **`gr.HTML`**: Use when you already have a `gr.Blocks` app and need a single custom widget or display alongside standard Gradio components. It supports `html_template` (with `${{}}` JS expressions and `{{{{}}}}` Handlebars syntax), `css_template` for scoped styles, and `js_on_load` for interactivity (`props.value` updates the value, `trigger('event_name')` fires Gradio events). For reuse, subclass `gr.HTML` and define `api_info()` for API/MCP support. See the [Custom HTML Components guide](https://www.gradio.app/guides/custom-HTML-components).
-- **Custom CSS (`css=` in `launch()`)**: Use only for minor styling tweaks to an existing `gr.Blocks` app. Prefer Gradio themes (`theme=`) over CSS overrides, and avoid brittle DOM selectors targeting Gradio's internal markup. If the styling needs are substantial, switch to `gr.Server` with your own HTML/CSS. See the [Custom CSS and JS guide](https://www.gradio.app/guides/custom-CSS-and-JS).
+- **Custom CSS (`css=` in `launch()`)**: Use only for minor styling tweaks to an existing `gr.Blocks` app. Prefer Gradio themes (`theme=`) over CSS overrides, and avoid brittle DOM selectors targeting Gradio's internal markup. If the styling needs are substantial, switch to `gr.App` with your own HTML/CSS. See the [Custom CSS and JS guide](https://www.gradio.app/guides/custom-CSS-and-JS).
 
 ## MCP Server
 
-Any Gradio app — whether `gr.Server` or `gr.Blocks` — can also be an MCP server: `app.launch(mcp_server=True)` (requires `pip install "gradio[mcp]"`). With `gr.Server`, tag functions with `@app.mcp.tool()`. Each MCP tool is served at `/gradio_api/mcp/`, with the tool description and argument schema taken from the function's docstring and type hints, so write both carefully.
+Any Gradio app — whether `gr.App` or `gr.Blocks` — can also be an MCP server: `app.launch(mcp_server=True)` (requires `pip install "gradio[mcp]"`). With `gr.App`, tag functions with `@app.mcp.tool()`. Each MCP tool is served at `/gradio_api/mcp/`, with the tool description and argument schema taken from the function's docstring and type hints, so write both carefully.
 
 See the [full guide](https://www.gradio.app/guides/building-mcp-server-with-gradio).
 """
