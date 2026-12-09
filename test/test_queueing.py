@@ -787,6 +787,70 @@ class TestOwnEventStream:
         finally:
             demo.close()
 
+    def test_resuming_while_own_stream_still_open_hands_over_to_session_stream(self):
+        gate = threading.Event()
+
+        def slow(x):
+            gate.wait(timeout=10)
+            return f"done:{x}"
+
+        with gr.Blocks() as demo:
+            t, out = gr.Textbox(), gr.Textbox()
+            gr.Button().click(slow, t, out)
+        demo.launch(prevent_thread_lock=True)
+        try:
+            # Keep the original sse_v4 request open (simulating a half-open
+            # mobile socket whose FIN never reached the server) while the
+            # client reconnects on /queue/data?resume_event_id=...
+            with self.join(
+                demo, ["mobile"], "halfopen", params={"acknowledgements": "true"}
+            ) as stale:
+                started = self.read(stale.iter_lines(), until="process_starts")
+                event_id = started[-1]["event_id"]
+                with httpx2.stream(
+                    "GET",
+                    f"{demo.local_url}{API_PREFIX.lstrip('/')}/queue/data",
+                    params={
+                        "session_hash": "halfopen",
+                        "resume_event_id": event_id,
+                        "acknowledgements": "true",
+                    },
+                    timeout=10,
+                ) as resumed:
+                    gate.set()
+                    messages = self.read(
+                        resumed.iter_lines(), until="process_completed"
+                    )
+            assert messages[-1]["event_id"] == event_id
+            assert messages[-1]["output"]["data"] == ["done:mobile"]
+        finally:
+            gate.set()
+            demo.close()
+
+
+def test_has_resumable_events_tracks_own_stream_and_unacknowledged_history():
+    with gr.Blocks() as demo:
+        gr.Textbox()
+    queue = demo._queue
+    assert not queue.has_resumable_events("s")
+
+    # Active sse_v4 own_stream event (not in pending_event_ids_session yet)
+    queue.event_ids_to_events["e1"] = type(
+        "E", (), {"session_hash": "s", "own_stream": True}
+    )()
+    assert queue.has_resumable_events("s")
+    queue.event_ids_to_events.pop("e1")
+    assert not queue.has_resumable_events("s")
+
+    # Finished-but-unacknowledged event waiting in resumable history
+    resumable = queue.resumable_sessions.setdefault(
+        "s", queueing.ResumableSession(acknowledges=True)
+    )
+    resumable.history.append(
+        ProcessCompletedMessage(output={"data": ["ok"]}, success=True, event_id="e1")
+    )
+    assert queue.has_resumable_events("s")
+
 
 def test_resuming_one_event_keeps_messages_waiting_for_another():
     from gradio.server_messages import ProcessStartsMessage
@@ -2034,6 +2098,7 @@ def test_a_lease_hands_over_at_its_time_limit_when_streams_hold_the_workers():
         closed=False,
         concurrency_id="streams",
         told_it_goes_on=False,
+        called_once=False,
     )
     waiting = queueing.EventQueue("click", 1)
     waiting.queue.append(cast(queueing.Event, object()))
@@ -2049,6 +2114,33 @@ def test_a_lease_hands_over_at_its_time_limit_when_streams_hold_the_workers():
     queue.could_start = None
     queue.time_up(cast(queueing.Event, event))
     assert closed == ["lease"]
+
+
+def test_a_stream_called_once_makes_way_for_an_event_waiting_for_a_worker():
+    from types import SimpleNamespace
+
+    with gr.Blocks() as demo:
+        gr.Textbox()
+    demo.queue()
+    queue = demo._queue
+    # Unlike a page's stream, it keeps its worker slot between its steps
+    event = SimpleNamespace(concurrency_id="streams", called_once=True)
+    waiting = queueing.EventQueue("click", 1)
+    waiting.queue.append(cast(queueing.Event, object()))
+    queue.event_queue_per_concurrency_id = {
+        "streams": queueing.EventQueue("streams", None),
+        "click": waiting,
+    }
+    queue.active_jobs = [cast(Any, [event])]
+    assert queue._slot_wanted(cast(queueing.Event, event))
+    # A free worker would start the waiting event anyway
+    queue.active_jobs = [None]
+    assert not queue._slot_wanted(cast(queueing.Event, event))
+    # A stream waiting to take a worker back needs no queued event
+    waiting.queue.clear()
+    queue.active_jobs = [cast(Any, [event])]
+    queue.streams_waiting_for_worker = 1
+    assert queue._slot_wanted(cast(queueing.Event, event))
 
 
 @pytest.mark.asyncio
@@ -2156,6 +2248,84 @@ def test_progress_of_a_chunk_reaches_the_page_before_the_next_chunk(executor):
             assert [unit["desc"] for unit in progress] == ["half way"]
     finally:
         demo.close()
+
+
+@pytest.mark.parametrize("executor", ["thread", "process"])
+def test_progress_of_a_lease_reaches_the_page_while_it_waits(executor, tmp_path):
+    # A WebRTC stream's function reports progress from its own thread while
+    # its event waits without a worker slot (e.g. warming up before it sends
+    # its first frame)
+    import contextvars
+
+    # A file, as with executor="process" the function runs in another process
+    slot_freed = tmp_path / "slot_freed"
+
+    def lease(*args):
+        progress = gr.Progress()
+
+        def warm_up():
+            deadline = time.monotonic() + 10
+            while not slot_freed.exists():
+                if time.monotonic() > deadline:
+                    return
+                time.sleep(0.05)
+            progress(0.5, desc="warming up")
+
+        context = contextvars.copy_context()
+        threading.Thread(target=context.run, args=(warm_up,), daemon=True).start()
+        yield "admitted"
+        while True:
+            yield None
+
+    with gr.Blocks() as demo:
+        audio = gr.Audio(sources=["microphone"], streaming=True)
+        heard = gr.Textbox()
+        lease.runs_a_stream = True  # ty: ignore[missing-attribute]
+        audio.stream(lease, audio, heard)
+    demo.fns[0].lease = True
+    demo.fns[0].sends_to_generator = False
+    _, local_url, _ = demo.launch(prevent_thread_lock=True, executor=executor)
+    api = f"{local_url.rstrip('/')}{API_PREFIX}"
+    try:
+        with httpx2.Client(timeout=10) as http:
+            _join(http, api, "s")
+            progress = []
+            try:
+                with http.stream(
+                    "GET",
+                    f"{api}/queue/data",
+                    params={"session_hash": "s"},
+                    timeout=5,
+                ) as messages:
+                    for line in messages.iter_lines():
+                        if line.startswith("data:"):
+                            message = json.loads(line[5:])
+                            if message.get("msg") == "process_streaming":
+                                # The queue frees the slot as it sends this
+                                slot_freed.touch()
+                            elif message.get("msg") == "progress":
+                                progress = message["progress_data"]
+                                break
+            except httpx2.ReadTimeout:
+                pass
+            assert [unit["desc"] for unit in progress] == ["warming up"]
+    finally:
+        demo.close()
+
+
+def test_a_message_for_a_session_dropped_from_the_cache_is_dropped():
+    # The cache of sessions' messages can drop the session of an event that
+    # outlives many newer ones, such as a long stream
+    from gradio.server_messages import ProgressMessage
+
+    with gr.Blocks() as demo:
+        pass
+    event = SimpleNamespace(
+        _id="e", alive=True, own_stream=False, session_hash="dropped", streaming=True
+    )
+    demo._queue.send_message(
+        cast(queueing.Event, event), ProgressMessage(progress_data=[])
+    )
 
 
 def test_leaving_the_line_completes_the_event_for_the_client():
@@ -2332,10 +2502,19 @@ def test_a_lease_is_not_finished_by_its_time_limit():
     fn = SimpleNamespace(connection="stream", time_limit=1, lease=True)
     # Its calls add up past its time limit; the stream keeps that limit itself
     event = SimpleNamespace(
-        fn=fn, closed=False, run_time=5.0, uncounted_time=0.0, streaming=True
+        fn=fn,
+        closed=False,
+        run_time=5.0,
+        uncounted_time=0.0,
+        streaming=True,
+        called_once=False,
     )
     out_of_time = cast(Any, queueing.Event.out_of_time).fget
     assert out_of_time(event) is False
+    # Called once without the page, it has no stream to keep the limit
+    event.called_once = True
+    assert out_of_time(event) is True
+    event.called_once = False
     fn.lease = False
     assert out_of_time(event) is True
 

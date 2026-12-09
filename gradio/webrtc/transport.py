@@ -17,6 +17,7 @@ import copy
 import inspect
 import queue
 import threading
+import time
 import warnings
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import aclosing
@@ -1509,11 +1510,19 @@ def transport_event(
             # the page would have played it
             chunks: list[tuple[int, Any]] = []
             last: list[Any] = [skip()] * len(outputs)
+            # The time limit ends the run here, as on a page, so that audio
+            # still comes back whole: at the limit with on_time_limit="stop",
+            # and with "rejoin" when the queue says so (`Queue.ending`)
+            stops_at = None
+            event_queue = launched()._queue
+            event_id = LocalContext.event_id.get(None)
             try:
                 async for item in items:
                     if isinstance(item, CloseStream):
                         # It ends the stream, as on a page
                         break
+                    if stops_at is None and time_limit and on_time_limit == "stop":
+                        stops_at = time.monotonic() + time_limit
                     out = values_once(item)
                     last = [
                         prev if is_skip(v) else v
@@ -1524,6 +1533,10 @@ def transport_event(
                         if chunk is not None and not is_skip(chunk):
                             chunks.append(chunk)
                     yield outputs_once(out)
+                    if (
+                        stops_at is not None and time.monotonic() >= stops_at
+                    ) or event_queue.ending(event_id):
+                        break
             finally:
                 await items.aclose()
             if len(chunks) > 1:
