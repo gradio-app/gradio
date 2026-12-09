@@ -111,6 +111,9 @@ export class Client {
 	abort_controller: AbortController | null = null;
 	stream_instance: EventSource | null = null;
 	own_stream_controllers: Set<AbortController> = new Set();
+	own_stream_handovers: Set<() => void> = new Set();
+	private hidden_at: number | null = null;
+	private lifecycle_cleanups: (() => void)[] = [];
 	current_payload: any;
 
 	get_url_config(url: string | null = null): Config {
@@ -369,6 +372,7 @@ export class Client {
 				}
 			}
 			await this._resolve_heartbeat(config);
+			this.attach_lifecycle_listeners();
 		}
 
 		try {
@@ -432,12 +436,115 @@ export class Client {
 			resumable = has_shown_page(config, session_hash);
 		}
 		track_session(config, this.session_hash);
+		return resumable;
+	}
+
+	/**
+	 * Keeps the session and active event streams alive across mobile app
+	 * switches, screen locks, bfcache restores, and WiFi/cellular handoffs.
+	 */
+	private attach_lifecycle_listeners(): void {
+		if (this.lifecycle_cleanups.length > 0) return;
+
 		if (typeof document !== "undefined") {
-			document.addEventListener("visibilitychange", () =>
-				set_session_in_use(document.visibilityState === "visible")
+			const on_visibility_change = (): void => {
+				if (document.visibilityState === "hidden") {
+					this.hidden_at = Date.now();
+					if (this.options.resume_sessions) {
+						set_session_in_use(false);
+						void this.session_store.flush();
+					}
+					return;
+				}
+				const was_hidden_ms =
+					this.hidden_at !== null ? Date.now() - this.hidden_at : 0;
+				this.hidden_at = null;
+				if (this.options.resume_sessions) {
+					set_session_in_use(true);
+				}
+				this.recover_connections(was_hidden_ms >= 1000);
+			};
+			document.addEventListener("visibilitychange", on_visibility_change);
+			this.lifecycle_cleanups.push(() =>
+				document.removeEventListener("visibilitychange", on_visibility_change)
 			);
 		}
-		return resumable;
+
+		if (typeof window !== "undefined") {
+			const on_pageshow = (event: PageTransitionEvent): void => {
+				if (!event.persisted) return;
+				this.hidden_at = null;
+				if (this.options.resume_sessions) {
+					set_session_in_use(true);
+				}
+				this.recover_connections(true);
+			};
+			const on_online = (): void => {
+				this.recover_connections(true);
+			};
+			window.addEventListener("pageshow", on_pageshow);
+			window.addEventListener("online", on_online);
+			this.lifecycle_cleanups.push(() => {
+				window.removeEventListener("pageshow", on_pageshow);
+				window.removeEventListener("online", on_online);
+			});
+		}
+	}
+
+	/**
+	 * Immediately reconnects any backing-off heartbeat or SSE stream, and when
+	 * `force_reopen` is true (e.g. after returning from background/sleep or
+	 * coming back online), reattaches active streams so half-open mobile sockets
+	 * deliver progress or completed outputs right away.
+	 */
+	recover_connections(force_reopen = false): void {
+		if (this.closed || !this.config) return;
+
+		if (this.heartbeat_wanted) {
+			if (this.heartbeat_retry_timer) {
+				clearTimeout(this.heartbeat_retry_timer);
+				this.heartbeat_retry_timer = null;
+			}
+			if (force_reopen && this.heartbeat_event) {
+				this.heartbeat_controller?.abort();
+				this.heartbeat_controller = null;
+				this.heartbeat_event = null;
+			}
+			if (!this.heartbeat_event) {
+				this.heartbeat_attempts = 0;
+				this.open_heartbeat();
+			}
+		}
+
+		if (!this.options.resume_sessions) return;
+
+		if (force_reopen && this.own_stream_handovers.size > 0) {
+			const handovers = [...this.own_stream_handovers];
+			handovers.forEach((handover) => handover());
+		}
+
+		const has_active_events =
+			this.unclosed_events.size > 0 ||
+			Object.keys(this.event_callbacks).length > 0;
+		if (!has_active_events) return;
+
+		if (this.stream_reconnect_timer) {
+			clearTimeout(this.stream_reconnect_timer);
+			this.stream_reconnect_timer = null;
+			this.stream_reconnect_attempts = 0;
+			void this.open_stream();
+		} else if (force_reopen && this.stream_status.open) {
+			close_stream(this.stream_status, this.abort_controller);
+			this.unclosed_events.forEach((event_id) => {
+				this.events_to_resume.add(event_id);
+				delete this.pending_diff_streams[event_id];
+			});
+			this.stream_reconnect_attempts = 0;
+			void this.open_stream();
+		} else if (!this.stream_status.open) {
+			this.stream_reconnect_attempts = 0;
+			void this.open_stream();
+		}
 	}
 
 	async _resolve_heartbeat(_config: Config): Promise<void> {
@@ -606,6 +713,9 @@ export class Client {
 			void this.session_store.flush();
 		}
 		this.closed = true;
+		this.lifecycle_cleanups.forEach((cleanup) => cleanup());
+		this.lifecycle_cleanups = [];
+		this.own_stream_handovers.clear();
 		if (this.stream_reconnect_timer) {
 			clearTimeout(this.stream_reconnect_timer);
 			this.stream_reconnect_timer = null;

@@ -55,7 +55,6 @@
 		"waiting": "Laukiama"
 	},
 	"blocks": {
-		"connection_can_break": "Mobiliajame įrenginyje ryšys gali nutrūkti, jei šis skirtukas bus neaktyvus arba įrenginys užmigs, todėl galite prarasti savo vietą eilėje.",
 		"long_requests_queue": "Yra ilga laukiančių užklausų eilė. Dubliuokite šią erdvę, kad praleistumėte eilę.",
 		"lost_connection": "Ryšys nutrūko išėjus iš puslapio. Vėl jungiamasi į eilę...",
 		"waiting_for_inputs": "Laukiama, kol bus baigti įkelti failai, prašome bandyti dar kartą."
