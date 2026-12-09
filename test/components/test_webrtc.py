@@ -6358,6 +6358,16 @@ def test_a_server_webrtc_endpoint_marks_its_media_with_a_type_hint():
         def scaled(frame: gr.VideoFrame, *, scale: float = 1.0) -> gr.VideoFrame:
             return frame
 
+        # special_args fills no keyword-only parameter, so these would keep
+        # their defaults, shared by every call
+        def tracked(
+            frame: gr.VideoFrame, *, progress=gr.Progress(track_tqdm=True)
+        ) -> gr.VideoFrame:
+            return frame
+
+        def kept(frame: gr.VideoFrame, *, cache=gr.Cache()) -> gr.VideoFrame:
+            return frame
+
         def tapped(frame: gr.VideoFrame, evt: gr.EventData) -> gr.VideoFrame:
             return frame
 
@@ -6373,7 +6383,7 @@ def test_a_server_webrtc_endpoint_marks_its_media_with_a_type_hint():
             def copy(self):
                 return ScaledHandler()
 
-        for fn in (scaled, ScaledHandler):
+        for fn in (scaled, tracked, kept, ScaledHandler):
             with pytest.raises(ValueError, match="keyword-only"):
                 api_stream(fn, **kwargs)
         with pytest.raises(ValueError, match="gr.EventData"):

@@ -386,19 +386,25 @@ def _return_types(fn: Callable) -> list:
 def _input_params(fn: Callable, method: bool = False) -> list:
     """The parameters of a gr.Server endpoint's function, or of a handler's
     receive() (`method`), that are its inputs, as `utils.get_function_params`
-    gives them. A function's gr.Progress and gr.Cache, known by their defaults,
-    are filled in like gr.Request; a handler's method gets its inputs by
-    position as they are. The stream passes the inputs by position, so a
-    keyword-only one is refused."""
+    gives them. A function's positional gr.Progress and gr.Cache, known by
+    their defaults, are filled in like gr.Request; a handler's method gets its
+    inputs by position as they are. The stream passes the inputs by position,
+    so a keyword-only one is refused, and so is a keyword-only gr.Progress or
+    gr.Cache, which special_args does not fill."""
     from gradio.caching import Cache
     from gradio.helpers import Progress
 
+    kinds = inspect.signature(fn).parameters
     params = [
         p
         for p in utils.get_function_params(fn)
-        if (p[0] != "self" if method else not isinstance(p[2], Progress | Cache))
+        if (
+            p[0] != "self"
+            if method
+            else not isinstance(p[2], Progress | Cache)
+            or kinds[p[0]].kind is kinds[p[0]].KEYWORD_ONLY
+        )
     ]
-    kinds = inspect.signature(fn).parameters
     names = [
         name for name, *_ in params if kinds[name].kind is kinds[name].KEYWORD_ONLY
     ]
