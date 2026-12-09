@@ -63,9 +63,10 @@ def import_gateway(path: str) -> tuple[fastapi.APIRouter, list]:
 @document("api", "launch")
 class Server(App):
     """
-    Server is the Gradio API engine exposed on a FastAPI application (Server mode).
-    It inherits from FastAPI, so all standard FastAPI methods (.get(), .post(),
-    .include_router(), etc.) work directly on this instance.
+    Server is the Gradio API engine exposed on a FastAPI application (Server mode),
+    also available as `gr.App`. It inherits from FastAPI, so all standard FastAPI
+    methods (.get(), .post(), .add_middleware(), .include_router(), etc.) work
+    directly on this instance.
 
     New methods added on top of FastAPI:
         queue(): Decorator to register a Gradio API endpoint with queue,
@@ -84,9 +85,9 @@ class Server(App):
         import gradio as gr
         from fastapi.staticfiles import StaticFiles
 
-        app = gr.Server()
+        app = gr.App()
 
-        @app.api(name="hello")
+        @app.queue(name="hello")
         def hello(name: str) -> str:
             return f"Hello {name}"
 
@@ -540,8 +541,8 @@ class Server(App):
         threads. The gateway runs the middleware of `gateway` modules."""
         if self.user_middleware:
             raise ValueError(
-                "With executor='process', a gr.Server's middleware has to run in the "
+                "With executor='process', a gr.App's middleware has to run in the "
                 "gateway process, which serves Gradio's routes. Define it in a "
-                "`middleware` list in a module passed as gr.Server(gateway=...) "
+                "`middleware` list in a module passed as gr.App(gateway=...) "
                 "instead of calling add_middleware(), or use executor='thread'."
             )
