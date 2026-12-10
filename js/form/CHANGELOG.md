@@ -1,5 +1,12 @@
 # @gradio/form
 
+## 0.4.4-dev.0
+
+### Dependency updates
+
+- @gradio/utils@0.16.0-dev.0
+- @gradio/atoms@0.27.0-dev.0
+
 ## 0.4.3
 
 ### Dependency updates

@@ -1,0 +1,11 @@
+# gradio_components
+
+## 7.0.0-dev.1
+
+### Features
+
+- [#14114](https://github.com/gradio-app/gradio/pull/14114) [`65cf50d`](https://github.com/gradio-app/gradio/commit/65cf50d13f4264d5f7f00aa828fab4d2a4521186) - Upgrade `ty` to `1.0.0`.  Thanks @abidlabs!
+- [#13965](https://github.com/gradio-app/gradio/pull/13965) [`13250d5`](https://github.com/gradio-app/gradio/commit/13250d53bf71ef3077b9b6e318d2295de1bb8f87) - Stream audio and video over WebRTC with `transport=`, each stream waiting its turn in the queue.  Thanks @hysts!
+- [#14079](https://github.com/gradio-app/gradio/pull/14079) [`d5d75b1`](https://github.com/gradio-app/gradio/commit/d5d75b13c8264fffeb25edc1b2f5932aeb1aa20d) - Add a fullscreen button to ImageEditor, Sketchpad and Paint.  Thanks @dawoodkhan82!
+- [#14082](https://github.com/gradio-app/gradio/pull/14082) [`08a0e72`](https://github.com/gradio-app/gradio/commit/08a0e720e113f2a3e804dcf3db69ede0174dc432) - Move components to a separate gradio_components package behind gradio[components].  Thanks @abidlabs!
+- [#14111](https://github.com/gradio-app/gradio/pull/14111) [`17638c6`](https://github.com/gradio-app/gradio/commit/17638c666aa6258b87cdf32f571997a215760e41) - Apply the configured timezone to "now" values in gr.DateTime.  Thanks @hysts!

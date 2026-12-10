@@ -1,5 +1,18 @@
 # @gradio/multimodaltextbox
 
+## 0.15.0-dev.1
+
+### Dependency updates
+
+- @gradio/client@2.8.0-dev.1
+- @gradio/statustracker@0.17.0-dev.0
+- @gradio/utils@0.16.0-dev.0
+- @gradio/atoms@0.27.0-dev.0
+- @gradio/upload@0.20.0-dev.1
+- @gradio/image@0.29.0-dev.1
+- @gradio/video@0.24.0-dev.1
+- @gradio/audio@0.25.0-dev.1
+
 ## 0.15.0-dev.0
 
 ### Features

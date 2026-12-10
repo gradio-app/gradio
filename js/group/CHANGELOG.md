@@ -1,5 +1,11 @@
 # @gradio/group
 
+## 0.3.10-dev.0
+
+### Dependency updates
+
+- @gradio/utils@0.16.0-dev.0
+
 ## 0.3.9
 
 ### Dependency updates
