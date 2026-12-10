@@ -6,6 +6,7 @@ import re
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -148,10 +149,23 @@ class Tunnel:
                 ]
             )
         self.proc = subprocess.Popen(
-            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
         )
         atexit.register(self.kill)
-        return self._read_url_from_tunnel_stream()
+        url = self._read_url_from_tunnel_stream()
+        # frpc keeps logging after the share link is up, for example when it
+        # reconnects to the share server. If nothing reads these logs, the pipe
+        # fills up and frpc blocks on its next write, so the share link stops.
+        threading.Thread(
+            target=self._drain_output, args=(self.proc,), daemon=True
+        ).start()
+        return url
+
+    @staticmethod
+    def _drain_output(proc: subprocess.Popen) -> None:
+        if proc.stdout is not None:
+            for _ in proc.stdout:
+                pass
 
     def _read_url_from_tunnel_stream(self) -> str:
         start_timestamp = time.time()
