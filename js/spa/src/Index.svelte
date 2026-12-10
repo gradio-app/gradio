@@ -374,7 +374,10 @@
 			with_null_state: true,
 			resume_sessions: true,
 			events: ["data", "log", "status", "render"],
-			query_params
+			query_params,
+			// The launcher belongs to the app's own page, not to an embed or the
+			// run history page
+			launcher: !is_embed && !run_history
 		});
 		window.addEventListener("pagehide", (event) => {
 			if (!event.persisted) app.close();

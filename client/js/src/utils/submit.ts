@@ -32,6 +32,7 @@ import {
 } from "../constants";
 import { events } from "fetch-event-stream";
 import { apply_diff_stream, close_stream, streams_per_event } from "./stream";
+import { report_launcher_join, report_launcher_message } from "./launcher";
 import { is_streaming_webcam } from "./browser_storage";
 import { clear_resumable_event, track_resumable_event } from "./session";
 import { submit_over_webrtc } from "./webrtc";
@@ -219,6 +220,12 @@ export function submit(
 			values.map((value, index) =>
 				blank_inputs.has(dependency.inputs[index]) ? null : value
 			);
+		const launcher_inputs = (values: unknown[]): unknown[] =>
+			values.map((value, index) =>
+				passwords.has(dependency.inputs[index]) ? null : value
+			);
+		const report_to_launcher =
+			config.mode === "server" || dependency.show_progress !== "hidden";
 		// Matches `handle_payload`, which drops `gr.State` outputs unless
 		// `with_null_state` is set.
 		const output_ids = options.with_null_state
@@ -339,6 +346,13 @@ export function submit(
 		}
 
 		async function cancel(): Promise<void> {
+			const cancel_event_id = event_id || event_id_final;
+			if (report_to_launcher && cancel_event_id) {
+				report_launcher_message({
+					msg: "cancelled",
+					event_id: cancel_event_id
+				});
+			}
 			if (own_stream_active && !own_stream_cancelled) {
 				own_stream_cancelled = true;
 				if (!own_stream_callback) {
@@ -351,6 +365,7 @@ export function submit(
 						msg: "process_completed",
 						output: {},
 						success: true,
+						cancelled: true,
 						event_id
 					});
 					await new Promise((resolve) => setTimeout(resolve, 0));
@@ -459,7 +474,27 @@ export function submit(
 		function create_queue_callback(
 			queue_event_id: string
 		): (data: unknown) => Promise<void> {
+			if (report_to_launcher) {
+				report_launcher_join(
+					config?.root ?? "",
+					{
+						fn_index,
+						data: launcher_inputs(payload?.data ?? []),
+						session_hash,
+						trigger_id,
+						automatic: is_automatic_run(
+							config?.dependencies ?? [],
+							dependency,
+							trigger_id
+						)
+					},
+					queue_event_id
+				);
+			}
 			return async function (_data: unknown): Promise<void> {
+				if (report_to_launcher) {
+					report_launcher_message(_data);
+				}
 				try {
 					const { type, status, data, original_msg } = handle_message(
 						_data,

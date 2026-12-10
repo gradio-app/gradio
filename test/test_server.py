@@ -257,3 +257,35 @@ def test_mounts_that_hide_gradio_routes_raise(tmp_path):
     app.mount("/", gr.Server())
     with pytest.raises(ValueError, match="receives every request"):
         app.launch(prevent_thread_lock=True)
+
+
+@pytest.mark.parametrize("executor", ["thread", "process"])
+def test_server_pages_are_served_unchanged(tmp_path, executor):
+    """@gradio/client shows the launcher, so the app's own pages are served as
+    they are: no <script> tag is added to them."""
+    page = "<html><head><title>home</title></head><body><h1>home</h1></body></html>"
+    (tmp_path / "index.html").write_text(page)
+    app = gr.Server()
+    app.mount("/", StaticFiles(directory=tmp_path, html=True))
+    _, url, _ = app.launch(executor=executor, prevent_thread_lock=True)
+    try:
+        assert httpx2.get(url).text == page
+        assert httpx2.get(url + "gradio_api/launcher.js").status_code == 404
+        # The links the client's launcher shows: no settings panel on a gr.Server
+        config = httpx2.get(url + "config").json()
+        assert config["mode"] == "server"
+        assert config["footer_links"] == ["api", "gradio", "runs"]
+    finally:
+        app.get_blocks().close()
+
+
+def test_server_launcher_can_be_turned_off(tmp_path):
+    (tmp_path / "index.html").write_text("<body>home</body>")
+    app = gr.Server()
+    app.mount("/", StaticFiles(directory=tmp_path, html=True))
+    _, url, _ = app.launch(footer_links=[], prevent_thread_lock=True)
+    try:
+        assert httpx2.get(url).text == "<body>home</body>"
+        assert httpx2.get(url + "config").json()["footer_links"] == []
+    finally:
+        app.get_blocks().close()

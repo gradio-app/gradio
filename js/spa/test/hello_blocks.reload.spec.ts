@@ -254,19 +254,19 @@ if __name__ == "__main__":
 			}
 		});
 
-		await page.getByLabel("a").fill("a");
-		await page.getByLabel("b").fill("b");
-		await page.getByLabel("c").fill("c");
-		await page.getByLabel("d").fill("d");
-		await page.getByLabel("e").fill("e");
+		await page.getByLabel("a", { exact: true }).fill("a");
+		await page.getByLabel("b", { exact: true }).fill("b");
+		await page.getByLabel("c", { exact: true }).fill("c");
+		await page.getByLabel("d", { exact: true }).fill("d");
+		await page.getByLabel("e", { exact: true }).fill("e");
 
 		await page.getByRole("button", { name: "Button" }).click();
 
-		await expect(page.getByLabel("a")).toHaveValue("e");
-		await expect(page.getByLabel("b")).toHaveValue("a");
-		await expect(page.getByLabel("c")).toHaveValue("b");
-		await expect(page.getByLabel("d")).toHaveValue("c");
-		await expect(page.getByLabel("e")).toHaveValue("d");
+		await expect(page.getByLabel("a", { exact: true })).toHaveValue("e");
+		await expect(page.getByLabel("b", { exact: true })).toHaveValue("a");
+		await expect(page.getByLabel("c", { exact: true })).toHaveValue("b");
+		await expect(page.getByLabel("d", { exact: true })).toHaveValue("c");
+		await expect(page.getByLabel("e", { exact: true })).toHaveValue("d");
 
 		const demo4 = `
 import gradio as gr
@@ -298,18 +298,18 @@ if __name__ == "__main__":
 			}
 		});
 
-		await expect(page.getByLabel("a")).toHaveValue("e");
-		await expect(page.getByLabel("b")).toHaveValue("a");
-		await expect(page.getByLabel("x")).toHaveValue("");
-		await expect(page.getByLabel("c")).toHaveValue("b");
-		await expect(page.getByLabel("d")).toHaveValue("");
-		await expect(page.getByLabel("e")).toHaveValue("");
+		await expect(page.getByLabel("a", { exact: true })).toHaveValue("e");
+		await expect(page.getByLabel("b", { exact: true })).toHaveValue("a");
+		await expect(page.getByLabel("x", { exact: true })).toHaveValue("");
+		await expect(page.getByLabel("c", { exact: true })).toHaveValue("b");
+		await expect(page.getByLabel("d", { exact: true })).toHaveValue("");
+		await expect(page.getByLabel("e", { exact: true })).toHaveValue("");
 
 		await page.getByRole("button", { name: "Button" }).click();
 
-		await expect(page.getByLabel("a")).toHaveValue("");
-		await expect(page.getByLabel("b")).toHaveValue("e");
-		await expect(page.getByLabel("c")).toHaveValue("a");
+		await expect(page.getByLabel("a", { exact: true })).toHaveValue("");
+		await expect(page.getByLabel("b", { exact: true })).toHaveValue("e");
+		await expect(page.getByLabel("c", { exact: true })).toHaveValue("a");
 	} finally {
 		if (_process) kill_process(_process);
 	}

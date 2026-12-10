@@ -1,0 +1,510 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+
+import type { Config } from "../types";
+import {
+	launcher_options,
+	mount_launcher,
+	report_launcher_join,
+	report_launcher_message
+} from "../utils/launcher";
+
+const in_browser = typeof window !== "undefined";
+type W = Record<string, any>;
+
+function app_config(overrides: Partial<Config> = {}): Config {
+	return {
+		mode: "server",
+		root: in_browser ? window.location.origin : "http://localhost:7860",
+		footer_links: ["api", "gradio", "runs"],
+		run_history: true,
+		dependencies: [],
+		components: [],
+		...overrides
+	} as unknown as Config;
+}
+
+describe("launcher_options", () => {
+	test("shows the links the app's kind supports", () => {
+		const links = ["api", "gradio", "settings", "runs"];
+		expect(
+			launcher_options(app_config({ mode: "blocks", footer_links: links }))
+				?.links
+		).toEqual(links);
+		expect(
+			launcher_options(app_config({ footer_links: links }))?.links
+		).toEqual(["api", "gradio", "runs"]);
+		expect(
+			launcher_options(app_config({ footer_links: links, run_history: false }))
+				?.links
+		).toEqual(["api", "gradio"]);
+	});
+
+	test("is null when the app has no links for it", () => {
+		expect(launcher_options(app_config({ footer_links: [] }))).toBeNull();
+		expect(
+			launcher_options(app_config({ footer_links: ["settings"] }))
+		).toBeNull();
+		expect(
+			launcher_options(
+				app_config({ footer_links: ["runs"], run_history: false })
+			)
+		).toBeNull();
+	});
+});
+
+describe.skipIf(!in_browser)("launcher in a browser", () => {
+	const launchers = (): NodeListOf<Element> =>
+		document.querySelectorAll("gradio-launcher");
+	const shown = (): Promise<void> =>
+		vi.waitFor(() => expect(launchers()).toHaveLength(1));
+
+	afterEach(() => {
+		const w = window as unknown as W;
+		w.__gradio_launcher?.launcher?.destroy();
+		delete w.__gradio_launcher;
+		launchers().forEach((el) => el.remove());
+		sessionStorage.removeItem("gradio:launcher-side");
+		vi.restoreAllMocks();
+	});
+
+	test("shows the launcher on a gr.Server or Blocks app's own page, without a <script> tag", async () => {
+		const scripts = document.scripts.length;
+		expect(mount_launcher(app_config())).toBe(true);
+		expect(mount_launcher(app_config())).toBe(true);
+		await shown();
+		expect(document.scripts.length).toBe(scripts);
+
+		(window as unknown as W).__gradio_launcher.launcher.destroy();
+		delete (window as unknown as W).__gradio_launcher;
+		expect(launchers()).toHaveLength(0);
+		expect(mount_launcher(app_config({ mode: "blocks" }))).toBe(true);
+		await shown();
+	});
+
+	test("leaves other sites and apps without links alone", async () => {
+		expect(
+			mount_launcher(app_config({ root: "https://someone-else.hf.space" }))
+		).toBe(false);
+		expect(mount_launcher(app_config({ footer_links: [] }))).toBe(false);
+		expect(mount_launcher(app_config({ footer_links: ["settings"] }))).toBe(
+			false
+		);
+		report_launcher_message({ msg: "process_starts", event_id: "a" });
+		await new Promise((r) => setTimeout(r, 50));
+		expect(launchers()).toHaveLength(0);
+		expect((window as unknown as W).__gradio_launcher.queue).toEqual([]);
+	});
+
+	test("events reported while it loads reach it", async () => {
+		mount_launcher(app_config());
+		report_launcher_join(
+			window.location.origin,
+			{ fn_index: 0, data: ["hi"], session_hash: "s" },
+			"a"
+		);
+		report_launcher_message({ msg: "process_starts", event_id: "a" });
+		await shown();
+		const tab = (): string | undefined =>
+			launchers()[0].shadowRoot?.querySelector<HTMLElement>(".tab")?.title;
+		await vi.waitFor(() => expect(tab()).toBe("1 event in progress"));
+		report_launcher_message({
+			msg: "process_completed",
+			event_id: "a",
+			success: true,
+			output: { data: ["HI"] }
+		});
+		await vi.waitFor(() => expect(tab()).toBe("Gradio"));
+	});
+
+	test("launcher: false removes it and keeps it off the page", async () => {
+		mount_launcher(app_config());
+		await shown();
+		expect(mount_launcher(app_config(), false)).toBe(false);
+		expect(launchers()).toHaveLength(0);
+		expect(mount_launcher(app_config())).toBe(false);
+		report_launcher_message({ msg: "process_starts", event_id: "a" });
+		await new Promise((r) => setTimeout(r, 50));
+		expect(launchers()).toHaveLength(0);
+	});
+
+	test("launcher: false before it loads keeps it from appearing", async () => {
+		mount_launcher(app_config());
+		mount_launcher(app_config(), false);
+		await new Promise((r) => setTimeout(r, 200));
+		expect(launchers()).toHaveLength(0);
+	});
+
+	test("launcher: false for another site does not affect this page", async () => {
+		mount_launcher(
+			app_config({ root: "https://someone-else.hf.space" }),
+			false
+		);
+		expect(mount_launcher(app_config())).toBe(true);
+		await shown();
+	});
+
+	test("only public endpoints are offered as code or slide out", async () => {
+		mount_launcher(
+			app_config({
+				mode: "blocks",
+				dependencies: [
+					{
+						id: 0,
+						api_name: "lambda_1",
+						api_visibility: "undocumented",
+						inputs: [],
+						outputs: [],
+						targets: [[1, "click"]],
+						show_progress: "full"
+					},
+					{
+						id: 1,
+						api_name: "secret_ep",
+						api_visibility: "private",
+						inputs: [],
+						outputs: [],
+						targets: [[2, "click"]],
+						show_progress: "full"
+					},
+					{
+						id: 2,
+						api_name: "public_ep",
+						api_visibility: "public",
+						inputs: [],
+						outputs: [],
+						targets: [[3, "click"]],
+						show_progress: "full"
+					}
+				] as any
+			})
+		);
+		await shown();
+		const shadow = (): ShadowRoot => launchers()[0].shadowRoot!;
+
+		for (const [id, fn_index] of [
+			["u1", 0],
+			["p1", 1]
+		] as const) {
+			report_launcher_join(
+				window.location.origin,
+				{ fn_index, data: [], session_hash: "s" },
+				id
+			);
+			report_launcher_message({
+				msg: "process_completed",
+				event_id: id,
+				success: true,
+				output: { data: [] }
+			});
+		}
+		await vi.waitFor(() =>
+			expect(shadow().querySelector(".badge.done")).not.toBeNull()
+		);
+		expect(shadow().querySelector(".tab.peek")).toBeNull();
+
+		// Open panel: neither undocumented nor private should have a Code button or lastRun card
+		shadow().querySelector<HTMLButtonElement>(".tab")!.click();
+		await vi.waitFor(() =>
+			expect(shadow().querySelector(".pop")).not.toBeNull()
+		);
+		expect(shadow().querySelector(".last")).toBeNull();
+		expect(shadow().querySelector("[data-code]")).toBeNull();
+
+		// Close panel, then run the public endpoint: it should slide out
+		shadow().querySelector<HTMLButtonElement>(".tab")!.click();
+		await vi.waitFor(() => expect(shadow().querySelector(".pop")).toBeNull());
+		report_launcher_join(
+			window.location.origin,
+			{ fn_index: 2, data: [], session_hash: "s" },
+			"pub1"
+		);
+		report_launcher_message({
+			msg: "process_completed",
+			event_id: "pub1",
+			success: true,
+			output: { data: [] }
+		});
+		await vi.waitFor(() =>
+			expect(shadow().querySelector(".tab.peek")?.textContent).toContain(
+				"/public_ep"
+			)
+		);
+	});
+
+	test("blanks password inputs and skips gr.State inputs in code snippets", async () => {
+		const orig_fetch = window.fetch;
+		vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
+			const url = String(input);
+			if (url.endsWith("/gradio_api/info")) {
+				return new Response(
+					JSON.stringify({
+						named_endpoints: {
+							"/with_state": {
+								parameters: [
+									{ parameter_name: "name", example_input: "Bob" },
+									{ parameter_name: "pw", example_input: "" }
+								]
+							}
+						}
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } }
+				);
+			}
+			return orig_fetch(input, init);
+		});
+
+		mount_launcher(
+			app_config({
+				mode: "blocks",
+				components: [
+					{ id: 10, type: "state", props: {} },
+					{ id: 11, type: "textbox", props: { type: "text" } },
+					{ id: 12, type: "textbox", props: { type: "password" } }
+				] as any,
+				dependencies: [
+					{
+						id: 0,
+						api_name: "with_state",
+						api_visibility: "public",
+						inputs: [10, 11, 12],
+						outputs: [],
+						targets: [[13, "click"]],
+						show_progress: "full"
+					}
+				] as any
+			})
+		);
+		await shown();
+		const shadow = (): ShadowRoot => launchers()[0].shadowRoot!;
+
+		report_launcher_join(
+			window.location.origin,
+			{
+				fn_index: 0,
+				data: [null, "Alice", "top-secret-pw"],
+				session_hash: "s"
+			},
+			"ev1"
+		);
+		report_launcher_message({
+			msg: "process_completed",
+			event_id: "ev1",
+			success: true,
+			output: { data: [] }
+		});
+		await vi.waitFor(() =>
+			expect(shadow().querySelector(".tab.peek")).not.toBeNull()
+		);
+		shadow().querySelector<HTMLButtonElement>(".tab.peek")!.click();
+
+		await vi.waitFor(() => {
+			const code = shadow().querySelector("pre")?.textContent || "";
+			expect(code).toContain('name="Alice"');
+			expect(code).toContain("pw=None");
+			expect(code).not.toContain("top-secret-pw");
+		});
+
+		// JS and cURL tabs also blank the password
+		shadow().querySelector<HTMLButtonElement>('[data-tab="js"]')!.click();
+		await vi.waitFor(() => {
+			const code = shadow().querySelector("pre")?.textContent || "";
+			expect(code).toContain('name: "Alice"');
+			expect(code).toContain("pw: null");
+			expect(code).not.toContain("top-secret-pw");
+		});
+
+		shadow().querySelector<HTMLButtonElement>('[data-tab="curl"]')!.click();
+		await vi.waitFor(() => {
+			const code = shadow().querySelector("pre")?.textContent || "";
+			expect(code).toContain('["Alice",null]');
+			expect(code).not.toContain("top-secret-pw");
+		});
+	});
+
+	test("cancelled runs are not shown as successes", async () => {
+		mount_launcher(
+			app_config({
+				mode: "blocks",
+				dependencies: [
+					{
+						id: 0,
+						api_name: "forever",
+						api_visibility: "public",
+						inputs: [],
+						outputs: [],
+						targets: [[1, "click"]],
+						show_progress: "full"
+					}
+				] as any
+			})
+		);
+		await shown();
+		const shadow = (): ShadowRoot => launchers()[0].shadowRoot!;
+
+		report_launcher_join(
+			window.location.origin,
+			{ fn_index: 0, data: [], session_hash: "s" },
+			"c1"
+		);
+		report_launcher_message({ msg: "process_starts", event_id: "c1" });
+		await vi.waitFor(() =>
+			expect(shadow().querySelector(".badge")?.textContent).toBe("1")
+		);
+
+		report_launcher_message({ msg: "cancelled", event_id: "c1" });
+		report_launcher_message({
+			msg: "process_completed",
+			event_id: "c1",
+			success: true,
+			cancelled: true,
+			output: {}
+		});
+		await vi.waitFor(() => expect(shadow().querySelector(".badge")).toBeNull());
+		expect(shadow().querySelector(".tab.peek")).toBeNull();
+
+		shadow().querySelector<HTMLButtonElement>(".tab")!.click();
+		await vi.waitFor(() =>
+			expect(shadow().querySelector(".pop")).not.toBeNull()
+		);
+		expect(shadow().querySelector(".last")).toBeNull();
+		expect(shadow().querySelector(".ev")).toBeNull();
+	});
+
+	test("automatic and hidden events do not trigger slide-out or progress badge", async () => {
+		mount_launcher(
+			app_config({
+				mode: "blocks",
+				dependencies: [
+					{
+						id: 0,
+						api_name: "on_load",
+						api_visibility: "public",
+						inputs: [],
+						outputs: [],
+						targets: [[0, "load"]],
+						show_progress: "full"
+					},
+					{
+						id: 1,
+						api_name: "hidden_tick",
+						api_visibility: "public",
+						inputs: [],
+						outputs: [],
+						targets: [[2, "tick"]],
+						show_progress: "hidden"
+					}
+				] as any
+			})
+		);
+		await shown();
+		const shadow = (): ShadowRoot => launchers()[0].shadowRoot!;
+
+		// Hidden event shows no badge or progress bar while running
+		report_launcher_join(
+			window.location.origin,
+			{ fn_index: 1, data: [], session_hash: "s", trigger_id: 2 },
+			"h1"
+		);
+		report_launcher_message({ msg: "process_starts", event_id: "h1" });
+		await new Promise((r) => setTimeout(r, 50));
+		expect(shadow().querySelector(".badge")).toBeNull();
+		expect(shadow().querySelector(".bar")).toBeNull();
+		report_launcher_message({
+			msg: "process_completed",
+			event_id: "h1",
+			success: true,
+			output: { data: [] }
+		});
+
+		// Automatic demo.load event does not slide out or set done badge
+		report_launcher_join(
+			window.location.origin,
+			{ fn_index: 0, data: [], session_hash: "s", trigger_id: 0 },
+			"l1"
+		);
+		report_launcher_message({
+			msg: "process_completed",
+			event_id: "l1",
+			success: true,
+			output: { data: [] }
+		});
+		await new Promise((r) => setTimeout(r, 50));
+		expect(shadow().querySelector(".tab.peek")).toBeNull();
+		expect(shadow().querySelector(".badge.done")).toBeNull();
+	});
+
+	test("gr.Server endpoints (which default to show_progress='hidden') still show in the launcher", async () => {
+		mount_launcher(
+			app_config({
+				mode: "server",
+				dependencies: [
+					{
+						id: 0,
+						api_name: "greet",
+						api_visibility: "public",
+						inputs: [1],
+						outputs: [2],
+						targets: [],
+						show_progress: "hidden"
+					}
+				] as any
+			})
+		);
+		await shown();
+		const shadow = (): ShadowRoot => launchers()[0].shadowRoot!;
+
+		report_launcher_join(
+			window.location.origin,
+			{ fn_index: 0, data: ["Gradio"], session_hash: "s" },
+			"s1"
+		);
+		report_launcher_message({ msg: "process_starts", event_id: "s1" });
+		await vi.waitFor(() =>
+			expect(shadow().querySelector(".badge")?.textContent).toBe("1")
+		);
+		report_launcher_message({
+			msg: "process_completed",
+			event_id: "s1",
+			success: true,
+			output: { data: ["Hello, Gradio"] }
+		});
+		await vi.waitFor(() =>
+			expect(shadow().querySelector(".tab.peek")?.textContent).toContain(
+				"/greet"
+			)
+		);
+	});
+
+	test("can be moved between bottom-right and bottom-left corners", async () => {
+		mount_launcher(app_config());
+		await shown();
+		const shadow = (): ShadowRoot => launchers()[0].shadowRoot!;
+		const root = (): Element => shadow().querySelector(".root")!;
+
+		expect(root().classList.contains("left")).toBe(false);
+		shadow().querySelector<HTMLButtonElement>(".tab")!.click();
+		await vi.waitFor(() =>
+			expect(shadow().querySelector('[data-act="move"]')).not.toBeNull()
+		);
+		shadow().querySelector<HTMLButtonElement>('[data-act="move"]')!.click();
+		await vi.waitFor(() =>
+			expect(root().classList.contains("left")).toBe(true)
+		);
+		expect(sessionStorage.getItem("gradio:launcher-side")).toBe("left");
+
+		shadow().querySelector<HTMLButtonElement>('[data-act="move"]')!.click();
+		await vi.waitFor(() =>
+			expect(root().classList.contains("left")).toBe(false)
+		);
+		expect(sessionStorage.getItem("gradio:launcher-side")).toBe("right");
+	});
+});
+
+describe.skipIf(in_browser)("launcher outside a browser", () => {
+	test("does nothing", () => {
+		expect(mount_launcher(app_config())).toBe(false);
+		expect(() =>
+			report_launcher_message({ msg: "process_starts", event_id: "a" })
+		).not.toThrow();
+	});
+});

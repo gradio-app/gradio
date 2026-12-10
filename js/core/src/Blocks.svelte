@@ -296,6 +296,19 @@
 		search_params.get("view") === "api" && footer_links.includes("api")
 	);
 	let settings_visible = $derived(search_params.get("view") === "settings");
+
+	// The Gradio launcher, which @gradio/client shows when it connects from
+	// the app's own page, takes the place of the footer: the footer then only
+	// appears to stop a screen recording. The launcher opens the API docs and
+	// settings with a "gradio:launcher" event. When rendering on the server,
+	// the page will show it if the app has links for it.
+	const launcher =
+		typeof window === "undefined"
+			? footer_links.some((link) =>
+					["api", "gradio", "settings", "runs"].includes(link)
+				)
+			: (app?.has_launcher ?? false);
+	let footer_items = $derived(launcher ? [] : footer_links);
 	let api_recorder_visible = $derived(
 		search_params.get("view") === "api-recorder" && footer_links.includes("api")
 	);
@@ -489,6 +502,17 @@
 		refresh_run_count();
 		const unsubscribe_run_history = on_run_history_change(refresh_run_count);
 
+		function on_launcher(event: Event): void {
+			const panel = (event as CustomEvent<string>).detail;
+			if (panel === "api" && footer_links.includes("api")) {
+				loadApiRecorder();
+				set_api_docs_visible(true);
+			} else if (panel === "settings" && footer_links.includes("settings")) {
+				if (!settings_visible) set_settings_visible(true);
+			}
+		}
+		window.addEventListener("gradio:launcher", on_launcher);
+
 		mutation_observer = new MutationObserver(handle_resize);
 		const res = new ResizeObserver(handle_resize);
 
@@ -544,6 +568,7 @@
 			mutation_observer = null;
 			res.disconnect();
 			unsubscribe_run_history();
+			window.removeEventListener("gradio:launcher", on_launcher);
 			if (reconnect_interval) clearInterval(reconnect_interval);
 		};
 	});
@@ -565,6 +590,7 @@
 <div class="wrap" style:min-height={app_mode ? "100%" : "auto"}>
 	<main
 		class="contain"
+		class:launcher
 		style:flex-grow={app_mode ? "1" : "auto"}
 		bind:this={root_container}
 	>
@@ -572,12 +598,12 @@
 	</main>
 	<LiveStatus status={live_loading_status} i18n={$reactive_formatter} />
 
-	{#if footer_links.length > 0}
+	{#if footer_items.length > 0 || (launcher && $is_screen_recording)}
 		<footer
 			bind:clientHeight={footer_height}
 			aria-label="Gradio footer navigation"
 		>
-			{#if run_history && footer_links.includes("runs") && run_count > 0}
+			{#if run_history && footer_items.includes("runs") && run_count > 0}
 				<a
 					href={run_history_url(root, api_prefix)}
 					class="run-history"
@@ -588,7 +614,7 @@
 				</a>
 				<div class="divider">·</div>
 			{/if}
-			{#if footer_links.includes("api")}
+			{#if footer_items.includes("api")}
 				<button
 					onclick={() => {
 						set_api_docs_visible(!api_docs_visible);
@@ -607,7 +633,7 @@
 					<img src={api_logo} alt={$reactive_formatter("common.logo")} />
 				</button>
 			{/if}
-			{#if footer_links.includes("gradio")}
+			{#if footer_items.includes("gradio")}
 				<div class="divider show-api-divider">·</div>
 				<a
 					href="https://gradio.app"
@@ -633,7 +659,7 @@
 				/>
 			</button>
 			<div class="divider">·</div>
-			{#if footer_links.includes("settings")}
+			{#if footer_items.includes("settings")}
 				<div class="divider" class:hidden={!$is_screen_recording}>·</div>
 				<button
 					onclick={() => {
@@ -768,6 +794,10 @@
 	main.contain {
 		display: flex;
 		flex-direction: column;
+	}
+
+	main.contain.launcher {
+		padding-bottom: 50px;
 	}
 
 	footer {

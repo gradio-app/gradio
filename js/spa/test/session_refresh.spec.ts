@@ -20,7 +20,7 @@ test("refreshing the page while an event runs keeps it running", async ({
 	page
 }) => {
 	const total = page.getByLabel("Total");
-	const progress = page.getByLabel("Progress");
+	const progress = page.getByLabel("Progress", { exact: true });
 	await expect(total).toHaveValue("Welcome");
 	await page.getByRole("button", { name: "Add" }).click();
 	await expect(total).toHaveValue("Count: 1");
