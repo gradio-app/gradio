@@ -55,6 +55,7 @@
 		"waiting": "Bekliyor"
 	},
 	"blocks": {
+		"connection_can_break": "Mobil cihazda, bu sekme odaklanmadığında veya cihaz uyku moduna geçtiğinde bağlantı kopabilir ve kuyrukta olduğunuz yer kaybedilebilir.",
 		"long_requests_queue": "Bekleyen isteklerin uzun bir kuyruğu var. Kuyruktan atlamak için bu Space'i kopyalayın.",
 		"lost_connection": "Sayfa terk edildiği için bağlantı kaybedildi. Kuyruğa yeniden katılıyor...",
 		"waiting_for_inputs": "Dosya(lar)ın yükleme işlemini tamamlaması bekleniyor, lütfen yeniden deneyin."

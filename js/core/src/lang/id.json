@@ -23,6 +23,7 @@
 		"drop_to_upload": "Letakkan file audio di sini untuk mengunggah"
 	},
 	"blocks": {
+		"connection_can_break": "Di perangkat seluler, koneksi dapat terputus jika tab ini tidak dalam fokus atau perangkat dalam mode tidur, sehingga Anda kehilangan posisi dalam antrian.",
 		"long_requests_queue": "Ada antrian panjang dari permintaan yang tertunda. Gandakan Ruang ini untuk melompati antrian.",
 		"lost_connection": "Koneksi terputus karena meninggalkan halaman. Bergabung kembali ke antrian...",
 		"waiting_for_inputs": "Menunggu file selesai diunggah, mohon coba lagi."
