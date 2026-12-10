@@ -6,11 +6,11 @@ Tags: API, MCP, FASTAPI, SERVER
 
 ## Why `gr.App` over plain FastAPI?
 
-- **Fast UI under heavy ML load:** Two isolated processes (gateway + model process) avoid GIL contention so static pages never stall while inference runs — in benchmarks with 50 concurrent CPU-heavy model calls, Gradio 7 stays interactive in **~0.15 s** vs **2.01 s** for plain FastAPI (**>10x faster**).
-- **Built-in omni-queue:** Concurrency limits, batching, live ETA, and resumable sessions out of the box — no Redis or Celery required.
-- **Effortless streaming:** `yield` for SSE token streaming, or pass `transport="webrtc"` for queued low-latency audio/video.
-- **Instant API, clients & MCP:** Auto-generated REST/SSE endpoints, Python/JS clients, and MCP tools (`@app.mcp.tool()` + `mcp_server=True`).
-- **One-line sharing & Spaces:** `share=True`, HF OAuth, and ZeroGPU support built in, with full FastAPI routes and dependency injection underneath.
+- **10x Faster under heavy ML load:** Two isolated processes (a lightweight gateway + a dedicated model process) keep your frontend responsive while models run. With 50 concurrent CPU-heavy model calls, Gradio 7 stays interactive in **~0.15 s** vs **2.01 s** for plain FastAPI (**>10x faster**).
+- **Omni-queue:** Per-endpoint concurrency limits, batching, live queue ETA, and resumable sessions without any additional setup.
+- **Effortless streaming:** `yield` from Python for SSE token streaming, or pass `transport="webrtc"` for low-latency audio/video.
+- **Instant API, clients & MCP:** One decorator gives you a REST/SSE API, Python and JavaScript clients, and MCP tool support (`mcp_server=True`).
+- **One-line sharing & Spaces:** Instant public URLs with `share=True`, plus native Hugging Face Spaces, OAuth, and ZeroGPU support, while keeping full FastAPI compatibility underneath.
 
 ## When to use `gr.App`
 
