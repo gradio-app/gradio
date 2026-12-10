@@ -192,3 +192,177 @@ def test_watchfn_does_not_inherit_future_annotations():
         "Remove `from __future__ import annotations` from gradio/utils.py "
         "to prevent exec() from stringifying user annotations during reload."
     )
+
+
+class TestAppHotReload:
+    def test_reloader_finds_and_resolves_gr_app(self):
+        import threading
+        import types
+
+        from gradio.utils import SourceFileReloader
+
+        app = gr.App()
+
+        @app.queue()
+        def greet(name: str) -> str:
+            return f"Hello, {name}!"
+
+        blocks = app._build_blocks()
+        app.blocks = blocks
+
+        module = types.ModuleType("__main__")
+        module.__dict__["app"] = app
+
+        reloader = SourceFileReloader(
+            app=app,
+            watch_dirs=[],
+            watch_module_name="app",
+            demo_file="app.py",
+            watch_module=module,
+            stop_event=threading.Event(),
+            demo_name="",
+        )
+        assert reloader.demo_name == "app"
+        assert reloader.resolve_blocks(app) is blocks
+
+        new_app = gr.App()
+
+        @new_app.queue()
+        def greet_v2(name: str) -> str:
+            return f"Hi, {name}!"
+
+        resolved = reloader.resolve_blocks(new_app)
+        assert resolved is not None
+        assert resolved is not blocks
+        assert any(
+            fn.api_name == "greet_v2" for fn in resolved.default_config.fns.values()
+        )
+
+    @pytest.mark.parametrize("executor", ["thread", "process"])
+    def test_hot_reload_gr_app_updates_queue_and_fastapi_routes(
+        self, tmp_path, executor
+    ):
+        import json
+        import os
+        import signal
+        import socket
+        import sys
+        import time
+
+        import httpx2
+
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+
+        app_file = tmp_path / "app.py"
+        app_template = (
+            "import gradio as gr\n\n"
+            "app = gr.App()\n\n"
+            "@app.queue()\n"
+            "def greet(name: str) -> str:\n"
+            "    return f'{prefix}, {{name}}!'\n\n"
+            "@app.get('/ping')\n"
+            "def ping():\n"
+            "    return {{'version': {version}}}\n\n"
+            "app.launch(server_name='127.0.0.1', server_port={port}, "
+            "executor='{executor}', quiet=True)\n"
+        )
+        app_file.write_text(
+            app_template.format(
+                prefix="Hello", version=1, port=port, executor=executor
+            ),
+            encoding="utf-8",
+        )
+
+        def call_greet(base_url: str, name: str) -> str:
+            resp = httpx2.post(
+                f"{base_url}/gradio_api/call/greet",
+                json={"data": [name]},
+                timeout=10,
+            )
+            resp.raise_for_status()
+            event_id = resp.json()["event_id"]
+            sse = httpx2.get(
+                f"{base_url}/gradio_api/call/greet/{event_id}",
+                timeout=10,
+            )
+            sse.raise_for_status()
+            for line in sse.text.splitlines():
+                if line.startswith("data: "):
+                    data = json.loads(line[len("data: ") :])
+                    if isinstance(data, list) and data:
+                        return data[0]
+            raise AssertionError(f"Unexpected SSE response: {sse.text!r}")
+
+        base_url = f"http://127.0.0.1:{port}"
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "gradio.cli.commands.reload", str(app_file)],
+            cwd=str(tmp_path),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+        )
+        try:
+            # Wait for initial server startup
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                assert proc.poll() is None, (
+                    f"Reload process exited early: {proc.stdout.read() if proc.stdout else ''}"
+                )
+                try:
+                    if httpx2.get(f"{base_url}/ping", timeout=1).status_code == 200:
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.1)
+            else:
+                raise TimeoutError("Timed out waiting for gr.App to start")
+
+            assert call_greet(base_url, "World") == "Hello, World!"
+            assert httpx2.get(f"{base_url}/ping", timeout=5).json() == {"version": 1}
+
+            # Give watchfn a moment to finish its initial mtime scan, then update app.py
+            time.sleep(0.3)
+            old_mtime = app_file.stat().st_mtime
+            app_file.write_text(
+                app_template.format(
+                    prefix="Updated", version=2, port=port, executor=executor
+                ),
+                encoding="utf-8",
+            )
+            new_mtime = max(time.time(), old_mtime + 2.0)
+            os.utime(app_file, (new_mtime, new_mtime))
+
+            # Poll until both the @app.queue() function and FastAPI route reflect the edit
+            reload_deadline = time.monotonic() + 20
+            last_greet = None
+            last_ping = None
+            while time.monotonic() < reload_deadline:
+                try:
+                    last_greet = call_greet(base_url, "World")
+                    last_ping = httpx2.get(f"{base_url}/ping", timeout=5).json()
+                    if last_greet == "Updated, World!" and last_ping == {"version": 2}:
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.2)
+
+            assert last_greet == "Updated, World!"
+            assert last_ping == {"version": 2}
+        finally:
+            if proc.poll() is None:
+                if os.name != "nt":
+                    os.killpg(proc.pid, signal.SIGTERM)
+                else:
+                    proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    if os.name != "nt":
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    else:
+                        proc.kill()
+            output = proc.stdout.read() if proc.stdout else ""
+            assert "AttributeError" not in output, output
