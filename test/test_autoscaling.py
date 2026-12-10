@@ -124,6 +124,36 @@ def test_auto_adds_a_replica_under_backlog_and_retires_it_when_idle(launch):
     assert burst(url, 0.1, 2) == {first[0].split()[0]}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the launching process execs")
+def test_auto_scales_to_zero_and_starts_a_process_for_the_next_event(launch):
+    url = launch(
+        free_port(),
+        GRADIO_AUTOSCALE_MIN_REPLICAS="0",
+        GRADIO_AUTOSCALE_ZERO_IDLE_SECONDS="2",
+    )
+    client = Client(url, verbose=False)
+    first = client.predict(0.1, api_name="/predict").split()
+    deadline = time.monotonic() + 30
+    while httpx2.get(f"{url}gradio_api/processes").json()["processes"]:
+        assert time.monotonic() < deadline, "the idle app did not scale to zero"
+        time.sleep(0.5)
+    # The gateway still serves the page, and the launching process, which
+    # handed over, is still there for the fixture to stop
+    assert httpx2.get(url).status_code == 200
+    again = client.predict(0.1, api_name="/predict").split()
+    assert again[0] != first[0]
+    assert again[1] == "1"
+    assert client.predict(0.1, api_name="/predict").split() == [again[0], "2"]
+    status = httpx2.get(f"{url}gradio_api/processes").json()
+    assert [process["pid"] for process in status["processes"]] == [int(again[0])]
+    reasons = [event["reason"] for event in status["autoscale"]["events"]]
+    assert reasons == [
+        "Idle: scaled to zero",
+        "Starting a process for a request",
+        "Process started",
+    ]
+
+
 def stream(url, session_hash, chunks, outputs):
     """A stream from a new session that sends `chunks` more chunks, one every
     0.3 s as a webcam does, then closes. Records each chunk's output."""

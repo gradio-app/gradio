@@ -348,6 +348,8 @@ class Worker:
                     self.start_replica(restart=False)
                 elif kind == "retire_replica":
                     self.retire_replica(message[1])
+                elif kind == "hand_over":
+                    self.hand_over()
                 elif kind == "ready":
                     self.urls = (message[1], message[2])
                     self.server_attributes = message[3]
@@ -702,6 +704,7 @@ class Worker:
             "hf_token": Context.token,
             "gateway_routers": self.gateway_routers,
             "sys_path": list(sys.path),
+            "argv": [sys.executable, *sys.orig_argv[1:]],
         }
         try:
             data = protocol.dumps(bootstrap)
@@ -815,6 +818,23 @@ class Worker:
             if process.pid == pid and process.poll() is None:
                 self.retired.add(pid)
                 process.terminate()
+
+    def hand_over(self) -> None:
+        """Scale to zero: the gateway has stopped sending this process events
+        and wants its memory back. This is the process that was launched, so
+        it cannot just exit: a terminal, or a container as its PID 1, waits
+        for it. It replaces itself with `keeper.py`, a process that holds
+        nothing and keeps this one's PID until the gateway exits. The gateway
+        starts the app's processes itself from then on."""
+        if self.gateway is None or self.replica_fd is not None:
+            return
+        keeper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "keeper.py")
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.execv(
+            sys.executable,
+            [sys.executable, "-I", "-S", keeper, str(self.gateway.pid)],
+        )
 
     def lifespan_state(self) -> dict:
         """What the app's lifespan yielded, which requests see as `request.state`."""

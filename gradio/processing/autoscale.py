@@ -6,6 +6,12 @@ needs (its observed peak plus a margin) is free, the gateway asks the app's
 process to start a replica. The replica is kept only if it improves sustained
 throughput, and is retired when idle or when memory runs low. Real events are
 never replayed to calibrate.
+
+With GRADIO_AUTOSCALE_MIN_REPLICAS=0 the app also scales to zero: after
+GRADIO_AUTOSCALE_ZERO_IDLE_SECONDS without an event its last process is
+stopped, which frees its memory, and the gateway, which keeps serving the
+page, starts one again for the next event (see `Pool.retire_idle` and
+`Pool.wake`).
 """
 
 from __future__ import annotations
@@ -38,6 +44,15 @@ class Autoscaler:
         self.cooldown_seconds = _setting("COOLDOWN_SECONDS", 60)
         self.trial_seconds = _setting("TRIAL_SECONDS", 10)
         self.trial_events = int(_setting("TRIAL_EVENTS", 12))
+        self.min_replicas = 0 if _setting("MIN_REPLICAS", 1) < 1 else 1
+        self.zero_idle_seconds = _setting("ZERO_IDLE_SECONDS", 300)
+        if self.min_replicas == 0 and os.name == "nt":
+            print(
+                "GRADIO_AUTOSCALE_MIN_REPLICAS=0 is not supported on Windows, so the "
+                "app keeps one process."
+            )
+            self.min_replicas = 1
+        pool.floor = self.min_replicas
         self.memory = Memory()
         if self.memory.telemetry_error:
             print(
@@ -116,6 +131,12 @@ class Autoscaler:
     def replica_added(self, link: Link) -> None:
         with self.lock:
             self.starting = False
+            if len(self.pool.serving()) <= 1 or not self.samples:
+                # The app's only process (after a scale to zero): nothing to compare
+                self.trial = None
+                self.last_activity = time.monotonic()
+                self.record("Process started", pid=link.address["pid"])
+                return
             self.trial = {"baseline": statistics.median(self.samples), "durations": []}
             self.load.pop(len(self.pool.serving()), None)
             self.record("Replica ready", pid=link.address["pid"])
@@ -128,13 +149,16 @@ class Autoscaler:
 
     def replica_lost(self, link: Link) -> None:
         with self.lock:
-            self.pool.expected = max(self.pool.expected - 1, 1)
+            self.pool.expected = max(
+                self.pool.expected - 1, self.pool.floor, len(self.pool.links)
+            )
             if not link.draining:
                 self.record("Replica exited", pid=link.address["pid"])
             self.trial = None
 
     def retire(self, link: Link, reason: str) -> None:
-        if link.primary:
+        serving = self.pool.serving()
+        if not serving or link is serving[0]:
             return
         self.trial = None
         self.cooldown_until = time.monotonic() + self.cooldown_seconds
@@ -143,7 +167,7 @@ class Autoscaler:
 
         def drained():
             pool.remove(link)
-            pool.primary.send(("retire_replica", link.address["pid"]))
+            pool.stop_process(link)
 
         pool.drain(link, drained)
 
@@ -180,17 +204,19 @@ class Autoscaler:
                 and now - self.backlog_since >= self.backlog_seconds
                 and now >= self.cooldown_until
             ):
-                peak = self.peaks.get(self.pool.primary.address["pid"], {})
+                peaks = [self.peaks.get(link.address["pid"], {}) for link in serving]
                 allowed, reason = admission(
-                    snap, peak.get("ram", 0), peak.get("gpu", 0)
+                    snap,
+                    max(peak.get("ram", 0) for peak in peaks),
+                    max(peak.get("gpu", 0) for peak in peaks),
                 )
                 self.record(reason)
                 if allowed:
                     self.starting = True
                     self.pool.expected += 1
                     self.record("Initializing replica", replicas=len(serving) + 1)
-                    self.pool.primary.send(("spawn_replica",))
-            replicas = [link for link in serving if not link.primary]
+                    self.pool.start_process()
+            replicas = serving[1:]
             if replicas and not self.starting:
                 ram_pressure = snap["available"] < max(1024**3, snap["total"] * 0.15)
                 gpu_pressure = snap.get("gpu_available", float("inf")) < max(
@@ -216,6 +242,21 @@ class Autoscaler:
                 and not any(link.active for link in serving)
             ):
                 self.retire(replicas[-1], "Idle replica retired")
+            elif (
+                self.min_replicas == 0
+                and len(links) == 1
+                and len(serving) == 1
+                and not self.starting
+                and self.trial is None
+                and now - self.last_activity > self.zero_idle_seconds
+                and not waiting
+                and self.pool.retire_idle(serving[0])
+            ):
+                self.record("Idle: scaled to zero", pid=serving[0].address["pid"])
+                print(
+                    f"* No events for {self.zero_idle_seconds:g} s: stopped the app's "
+                    "process. The next event starts one."
+                )
 
     def run(self) -> None:
         while True:
@@ -235,6 +276,7 @@ class Autoscaler:
         with self.lock:
             return {
                 "max_replicas": self.max_replicas,
+                "min_replicas": self.min_replicas,
                 "waiting": self.waiting(),
                 "trial_pending": self.trial is not None,
                 "baseline_seconds": statistics.median(self.samples)
