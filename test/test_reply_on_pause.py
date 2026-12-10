@@ -275,6 +275,21 @@ def test_needs_a_generator_and_the_vad_extra(monkeypatch):
         SileroVAD()
 
 
+def test_an_input_for_a_keyword_only_parameter_of_the_reply_is_refused():
+    def reply(audio, *, name="you"):
+        yield audio
+
+    with gr.Blocks():
+        mic = gr.Audio(sources=["microphone"], streaming=True)
+        with pytest.raises(ValueError, match="keyword-only"):
+            mic.stream(
+                ReplyOnPause(reply, vad=LoudnessVAD()),
+                [mic, gr.Textbox()],
+                [mic],
+                transport="webrtc",
+            )
+
+
 def test_a_reply_that_takes_the_token_asks_for_sign_in():
     from gradio.server import _takes_oauth
 
