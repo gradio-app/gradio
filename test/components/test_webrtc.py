@@ -39,7 +39,7 @@ from gradio.streaming import (
     StreamHandler,
     VideoStreamHandler,
 )
-from gradio.streaming.utils import AdditionalOutputs
+from gradio.streaming.utils import AdditionalOutputs, bind_special_args
 from gradio.webrtc import connection as webrtc_connection
 from gradio.webrtc.handlers import VideoOptions
 from gradio.webrtc.utils import split_output
@@ -152,6 +152,26 @@ seen_requests: list = []
 def needs_request(frame, value, request: gr.Request):
     seen_requests.append(request)
     return frame, gr.skip()
+
+
+seen_defaults: list = []
+
+
+def takes_defaults(
+    frame, value, scale=2, progress=gr.Progress(), cache=gr.Cache(), *, flip=False
+):
+    seen_defaults.append((value, scale, progress, cache, flip))
+    return frame, gr.skip()
+
+
+def yields_with_defaults(
+    value, scale=2, progress=gr.Progress(), cache=gr.Cache(), *, flip=False
+):
+    import numpy as np
+
+    while True:
+        seen_defaults.append((value, scale, progress, cache, flip))
+        yield np.zeros((16, 16, 3), dtype=np.uint8)
 
 
 def fail_with_gr_error(frame, *args):
@@ -658,6 +678,66 @@ class TestWebRTC:
                     [camera],
                     transport="webrtc",
                 )
+            # Its own default is dropped, as the frames always come
+            camera.stream(
+                lambda x, frame=None: frame,
+                [slider, camera],
+                [camera],
+                transport="webrtc",
+            )
+            # Nothing fills a keyword-only parameter without a default
+            with pytest.raises(ValueError, match="keyword-only without a default"):
+                camera.stream(
+                    lambda frame, *, strength: frame,
+                    [camera],
+                    [camera],
+                    transport="webrtc",
+                )
+
+            # A generator that takes none of the inputs as parameters is not
+            # passed them (and is not refused for it)
+            def watch(request: gr.Request):
+                yield None
+
+            button.click(watch, [slider], [camera], transport="webrtc")
+            # A plain function is passed every input, the media included
+            with pytest.raises(ValueError, match="takes 0 of the stream's 1"):
+                camera.stream(
+                    lambda *, frame=None: frame,
+                    [camera],
+                    [camera],
+                    transport="webrtc",
+                )
+            # An input for a keyword-only parameter would be lost
+            with pytest.raises(ValueError, match="keyword-only"):
+                camera.stream(
+                    lambda frame, *, strength=0.5: frame,
+                    [camera, slider],
+                    [camera],
+                    transport="webrtc",
+                )
+            # gr.Progress before the frames is no input
+            received = []
+
+            def progress_first(x, progress=gr.Progress(), frame=None):
+                received.append((x, progress, frame))
+
+            second = webcam()
+            second.stream(
+                progress_first, [slider, second], [second], transport="webrtc"
+            )
+
+            # The page starts a stream with its id only, not the trigger's data
+            def flip_at(frame, evt: gr.EventData):
+                return frame
+
+            def frames_from(evt: gr.SelectData):
+                yield None
+
+            with pytest.raises(ValueError, match="gr.EventData"):
+                camera.stream(flip_at, [camera], [camera], transport="webrtc")
+            with pytest.raises(ValueError, match="gr.EventData"):
+                button.click(frames_from, None, [camera], transport="webrtc")
             # Nothing comes from the page for a stream it only receives
             with pytest.raises(ValueError, match="handler classes take media"):
                 button.click(
@@ -825,6 +905,12 @@ class TestWebRTC:
             assert stream.fn is flip
         with pytest.raises(AttributeError, match="Blocks context"):
             camera.stream(flip, inputs=[camera], outputs=[camera], transport="webrtc")
+        import numpy as np
+
+        frame = np.zeros((16, 16, 3), dtype=np.uint8)
+        bind_special_args(manager_of(demo, second).handler.callable, None)(frame, 7)
+        ((x, progress, sent),) = received
+        assert x == 7 and sent is frame and isinstance(progress, gr.Progress)
 
     def test_an_rtc_configuration_that_yields_is_refused(self):
         async def credentials():
@@ -1742,6 +1828,36 @@ class TestStreams:
         await h.wait_until(lambda: bool(seen_requests))
         assert isinstance(seen_requests[0], gr.Request)
         assert seen_requests[0].headers["host"]
+        await pc.close()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "launched, tracks",
+        [
+            ({"handler": takes_defaults}, {"video": True}),
+            (
+                {"mode": "receive", "handler": yields_with_defaults},
+                {"receive": "video"},
+            ),
+        ],
+        indirect=["launched"],
+    )
+    async def test_parameters_without_an_input_keep_their_defaults(
+        self, launched, tracks
+    ):
+        h = launched
+        seen_defaults.clear()
+        await h.start("one")
+        pc = await make_offer(**tracks)
+        await h.connect(pc, "one")
+        await h.wait_until(lambda: stream_of(h.manager, "one").connected)
+        await h.push_inputs("one", 0.2)
+        await h.wait_until(lambda: bool(seen_defaults))
+        value, scale, progress, cache, flip = seen_defaults[0]
+        # gr.Progress and gr.Cache are known by their defaults, as in events
+        assert (value, scale, flip) == (0.2, 2, False)
+        assert isinstance(progress, gr.Progress)
+        assert isinstance(cache, gr.Cache)
         await pc.close()
 
     @pytest.mark.asyncio
@@ -6239,6 +6355,35 @@ async def test_a_server_webrtc_stream_gets_the_visitor_oauth_token(executor):
         gr.close_all()
 
 
+def test_a_stream_function_gets_its_special_arguments_as_an_event_does():
+    from gradio.helpers import special_args
+
+    request = gr.Request(headers={"x-token": "TOK"})
+    received = []
+
+    def too_few(frame, x, progress=gr.Progress(), y=None):
+        received.append((frame, x, progress, y))
+
+    def header_second(frame, x_token: gr.Header, scale=1.0):
+        received.append((frame, x_token, scale))
+
+    def header_first(x_token: gr.Header, n):
+        received.append((x_token, n))
+
+    # The call is the event's, also where special_args misplaces a value:
+    # gr.Progress goes where x is when x has no input, and a gr.Header takes
+    # an argument's place (#14127)
+    for fn, args in (
+        (too_few, ["frame"]),
+        (header_second, ["frame", 2.0]),
+        (header_first, [1]),
+    ):
+        received.clear()
+        bind_special_args(fn, request)(*args)
+        event_call, *_ = special_args(fn, list(args), request)
+        assert received == [tuple(event_call)]
+
+
 def test_a_server_webrtc_endpoint_marks_its_media_with_a_type_hint():
     import inspect
 
@@ -6345,6 +6490,70 @@ def test_a_server_webrtc_endpoint_marks_its_media_with_a_type_hint():
         for fn in (unmarked, mixed, CaptionVideo):
             with pytest.raises(ValueError, match="one type hint"):
                 api_stream(fn, **kwargs)
+
+        # A keyword-only parameter would be an input passed by position
+        def scaled(frame: gr.VideoFrame, *, scale: float = 1.0) -> gr.VideoFrame:
+            return frame
+
+        # special_args fills no keyword-only parameter, so these would keep
+        # their defaults, shared by every call
+        def tracked(
+            frame: gr.VideoFrame, *, progress=gr.Progress(track_tqdm=True)
+        ) -> gr.VideoFrame:
+            return frame
+
+        def kept(frame: gr.VideoFrame, *, cache=gr.Cache()) -> gr.VideoFrame:
+            return frame
+
+        def tapped(frame: gr.VideoFrame, evt: gr.EventData) -> gr.VideoFrame:
+            return frame
+
+        class ScaledHandler(VideoStreamHandler):
+            def video_receive(  # ty: ignore[incompatible-method-override]
+                self, frame: gr.VideoFrame, *, scale: float = 1.0
+            ):
+                pass
+
+            def video_emit(self) -> gr.VideoFrame | None:
+                return None
+
+            def copy(self):
+                return ScaledHandler()
+
+        for fn in (scaled, tracked, kept, ScaledHandler):
+            with pytest.raises(ValueError, match="keyword-only"):
+                api_stream(fn, **kwargs)
+        with pytest.raises(ValueError, match="gr.EventData"):
+            api_stream(tapped, **kwargs)
+
+        # gr.Cache (or gr.Progress) is filled in, not an input
+        received = []
+
+        def cached(
+            frame: gr.VideoFrame, cache: gr.Cache = gr.Cache(), scale: float = 1.0
+        ) -> gr.VideoFrame:
+            received.append((cache, scale))
+            return frame
+
+        stream_fn, _ = api_stream(cached, **kwargs)
+        assert stream_fn.input_parameter_names == ["frame", "scale"]
+        assert stream_fn.fn is not None
+        manager = inspect.getclosurevars(stream_fn.fn).nonlocals["manager"]
+        bind_special_args(manager.handler.callable, None)(
+            np.zeros((16, 16, 3), dtype=np.uint8), 3.0
+        )
+        ((cache, scale),) = received
+        assert isinstance(cache, gr.Cache) and scale == 3.0
+
+        # A handler's receive() is passed its inputs by position, as they are
+        class CachedHandler(ScaledHandler):
+            def video_receive(
+                self, frame: gr.VideoFrame, cache=gr.Cache(), scale: float = 1.0
+            ):
+                pass
+
+        stream_fn, _ = api_stream(CachedHandler, **kwargs)
+        assert stream_fn.input_parameter_names == ["frame", "cache", "scale"]
         # Audio and video together, from an AudioVideoStreamHandler
         stream_fn, _ = api_stream(Both, **kwargs)
         assert stream_fn.transport is not None
@@ -6835,8 +7044,16 @@ def test_a_client_calls_a_stream_once_with_a_file(executor, tmp_path):
     image, wav = _image_and_wav(tmp_path)
     closed = tmp_path / "closed"
 
-    def flip(frame, dim):
-        return (frame * dim).astype(np.uint8)[::-1], str(frame.shape)
+    # Each call gets a tracker of its own, not this default
+    class Shared(gr.Progress):
+        pass
+
+    def own(progress):
+        return type(progress) is gr.Progress
+
+    def flip(frame, dim, progress=Shared()):
+        shape = str(frame.shape) if own(progress) else "shared progress"
+        return (frame * dim).astype(np.uint8)[::-1], shape
 
     def level(chunk):
         rate, data = chunk
@@ -6852,9 +7069,13 @@ def test_a_client_calls_a_stream_once_with_a_file(executor, tmp_path):
         finally:
             closed.write_text("closed")
 
-    def frames(count):
+    def frames(count, progress=Shared()):
         for i in range(int(count)):
-            yield np.full((4, 6, 3), i * 10, dtype=np.uint8), f"frame {i}"
+            note = f"frame {i}" if own(progress) else "shared progress"
+            yield np.full((4, 6, 3), i * 10, dtype=np.uint8), note
+
+    def watch(request: gr.Request):
+        yield np.zeros((4, 6, 3), dtype=np.uint8), f"watched {request is not None}"
 
     def speak(text):
         for i in range(3):
@@ -6876,6 +7097,9 @@ def test_a_client_calls_a_stream_once_with_a_file(executor, tmp_path):
         screen = gr.Image()
         note = gr.Textbox()
         gr.Button().click(frames, [count], [screen, note], transport="webrtc")
+        # One that takes none of its inputs as parameters is not passed them
+        watched = gr.Textbox()
+        gr.Button().click(watch, [count], [screen, watched], transport="webrtc")
         text = gr.Textbox()
         speaker = gr.Audio(streaming=True)
         said = gr.Textbox()
@@ -6917,6 +7141,7 @@ def test_a_client_calls_a_stream_once_with_a_file(executor, tmp_path):
             "/loudness",
             "/speak",
             "/track",
+            "/watch",
         ]
 
         flipped, shape_text = client.predict(
@@ -6944,6 +7169,8 @@ def test_a_client_calls_a_stream_once_with_a_file(executor, tmp_path):
         assert [out[1] for out in job.outputs()] == ["frame 0", "frame 1", "frame 2"]
         assert last_note == "frame 2"
         assert np.asarray(Image.open(last_frame))[0, 0].tolist() == [20, 20, 20]
+        _, watched_text = client.predict(3, api_name="/watch")
+        assert watched_text == "watched True"
         # Audio comes chunk by chunk, and the result is all of it
         speech, said_text = client.predict("hi", api_name="/speak")
         assert said_text == "hi"
