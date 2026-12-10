@@ -16,6 +16,7 @@ from gradio.routes import App
 from gradio.themes import ThemeClass as Theme
 
 if TYPE_CHECKING:
+    from gradio.blocks import Blocks
     from gradio.streaming.handlers import StreamHandlerBase
     from gradio.webrtc.options import WebRTCOptions
 
@@ -372,7 +373,6 @@ class Server(App):
             Tuple of (fastapi_app, local_url, share_url).
         """
         from gradio.blocks import Blocks
-        from gradio.events import api as gr_api
 
         self._check_static_mounts()
         if Blocks._resolve_executor(executor) == "process":
@@ -383,34 +383,8 @@ class Server(App):
                 self.user_middleware[0:0] = middleware
             self._gateway_added = True
 
-        with Blocks(mode="server") as blocks:
-            for fn, api_kwargs in self._deferred_apis:
-                kwargs = dict(api_kwargs)
-                transport = kwargs.pop("transport", None)
-                on_time_limit = kwargs.pop("on_time_limit", "rejoin")
-                if transport is None:
-                    if kwargs["stream_every"] is None:
-                        kwargs["stream_every"] = 0.5
-                    gr_api(fn=fn, **kwargs)
-                    continue
-                from gradio.webrtc import require_webrtc
-
-                require_webrtc()
-                from gradio.webrtc.transport import api_stream
-
-                api_stream(
-                    fn,
-                    transport=transport,
-                    api_name=kwargs["api_name"],
-                    api_description=kwargs["api_description"],
-                    time_limit=kwargs["time_limit"],
-                    on_time_limit=on_time_limit,
-                    stream_every=kwargs["stream_every"],
-                    concurrency_limit=kwargs["concurrency_limit"],
-                    concurrency_id=kwargs["concurrency_id"],
-                )
-        if any(map(_takes_oauth, self._oauth_candidates())):
-            blocks._expects_oauth = True
+        blocks = self._build_blocks()
+        self.blocks = blocks
 
         os.environ["GRADIO_SERVER_MODE_ENABLED"] = "1"
 
@@ -467,6 +441,40 @@ class Server(App):
             executor=executor,
             replicas=replicas,
         )
+
+    def _build_blocks(self) -> Blocks:
+        from gradio.blocks import Blocks
+        from gradio.events import api as gr_api
+
+        with Blocks(mode="server") as blocks:
+            for fn, api_kwargs in self._deferred_apis:
+                kwargs = dict(api_kwargs)
+                transport = kwargs.pop("transport", None)
+                on_time_limit = kwargs.pop("on_time_limit", "rejoin")
+                if transport is None:
+                    if kwargs["stream_every"] is None:
+                        kwargs["stream_every"] = 0.5
+                    gr_api(fn=fn, **kwargs)
+                    continue
+                from gradio.webrtc import require_webrtc
+
+                require_webrtc()
+                from gradio.webrtc.transport import api_stream
+
+                api_stream(
+                    fn,
+                    transport=transport,
+                    api_name=kwargs["api_name"],
+                    api_description=kwargs["api_description"],
+                    time_limit=kwargs["time_limit"],
+                    on_time_limit=on_time_limit,
+                    stream_every=kwargs["stream_every"],
+                    concurrency_limit=kwargs["concurrency_limit"],
+                    concurrency_id=kwargs["concurrency_id"],
+                )
+        if any(map(_takes_oauth, self._oauth_candidates())):
+            blocks._expects_oauth = True
+        return blocks
 
     def _oauth_candidates(self) -> list[Any]:
         """The functions of `api(transport=...)` endpoints (and their TURN
