@@ -1,5 +1,20 @@
 # @gradio/video
 
+## 0.24.0-dev.1
+
+### Features
+
+- [#13965](https://github.com/gradio-app/gradio/pull/13965) [`13250d5`](https://github.com/gradio-app/gradio/commit/13250d53bf71ef3077b9b6e318d2295de1bb8f87) - Stream audio and video over WebRTC with `transport=`, each stream waiting its turn in the queue.  Thanks @hysts!
+
+### Dependency updates
+
+- @gradio/client@2.8.0-dev.1
+- @gradio/statustracker@0.17.0-dev.0
+- @gradio/utils@0.16.0-dev.0
+- @gradio/atoms@0.27.0-dev.0
+- @gradio/upload@0.20.0-dev.1
+- @gradio/image@0.29.0-dev.1
+
 ## 0.24.0-dev.0
 
 ### Features

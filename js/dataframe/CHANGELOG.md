@@ -1,5 +1,17 @@
 # @gradio/dataframe
 
+## 0.24.8-dev.1
+
+### Dependency updates
+
+- @gradio/client@2.8.0-dev.1
+- @gradio/statustracker@0.17.0-dev.0
+- @gradio/utils@0.16.0-dev.0
+- @gradio/atoms@0.27.0-dev.0
+- @gradio/upload@0.20.0-dev.1
+- @gradio/button@0.8.5-dev.1
+- @gradio/checkbox@0.8.5-dev.0
+
 ## 0.24.8-dev.0
 
 ### Dependency updates
