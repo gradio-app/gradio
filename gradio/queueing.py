@@ -476,6 +476,18 @@ class Queue:
         # Messages sent before any resuming client attached are still waiting
         # rather than in the history; take them in before replaying it
         self.start_history(session_hash)
+        # If a resuming client reconnects before the server has noticed an
+        # sse_v4 `own_stream` request dropped (e.g. half-open mobile socket),
+        # hand those events over to the session stream so future messages reach
+        # the reconnected client instead of the dead request.
+        for event_id in requested_ids:
+            event = self.event_ids_to_events.get(event_id)
+            if (
+                event is not None
+                and event.session_hash == session_hash
+                and getattr(event, "own_stream", False)
+            ):
+                self.move_to_session_stream(event_id, session_hash)
         # The replay goes in front of what is already waiting for the session's
         # other events. Messages still waiting for the replayed events are in
         # their history too, so they are not kept twice.
@@ -597,6 +609,20 @@ class Queue:
         resumable.active_streams += 1
         resumable.expires_at = None
         resumable.closing = False
+
+    def has_resumable_events(self, session_hash: str) -> bool:
+        """Whether `session_hash` still has running or unacknowledged events."""
+        if self.pending_event_ids_session.get(session_hash):
+            return True
+        if any(
+            event.session_hash == session_hash
+            for event in self.event_ids_to_events.values()
+        ):
+            return True
+        resumable = self.resumable_sessions.get(session_hash)
+        return resumable is not None and any(
+            message.event_id for message in resumable.history
+        )
 
     def mark_session_closing(self, session_hash: str) -> None:
         resumable = self.resumable_sessions.get(session_hash)
