@@ -48,37 +48,3 @@ test("a new tab starts a new session", async ({ page, context }) => {
 
 	await expect(new_tab.getByLabel("Total")).toHaveValue("Welcome");
 });
-
-test.describe("mobile session persistence", () => {
-	test.use({
-		viewport: { width: 390, height: 844 },
-		userAgent:
-			"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
-		isMobile: true,
-		hasTouch: true
-	});
-
-	test("mobile does not show connection-can-break modal and resumes running job after reload", async ({
-		page
-	}) => {
-		const total = page.getByLabel("Total");
-		const progress = page.getByLabel("Progress");
-		await expect(total).toHaveValue("Welcome");
-
-		await page.getByRole("button", { name: "Add" }).click();
-		await expect(total).toHaveValue("Count: 1");
-
-		await page.getByRole("button", { name: "Run" }).click();
-		await expect(progress).toHaveValue(/Step 2 of 5/);
-
-		// Ensure the legacy mobile "connection can break" modal never appears
-		await expect(page.getByText(/connection can break/i)).toHaveCount(0);
-
-		// Simulate mobile tab reload / eviction while generation is running
-		await page.reload();
-
-		await expect(total).toHaveValue("Count: 1");
-		await expect(progress).toHaveValue("Step 5 of 5 (count 1)");
-		await expect(total).toHaveValue("Finished: 101");
-	});
-});

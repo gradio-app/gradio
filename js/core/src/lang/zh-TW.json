@@ -55,6 +55,7 @@
 		"waiting": "等待中"
 	},
 	"blocks": {
+		"connection_can_break": "在行動裝置上，如果此分頁失去焦點或裝置進入睡眠模式，連線可能會中斷，導致您在隊列中的位置遺失。",
 		"long_requests_queue": "目前有許多待處理的請求。複製此 Space 以跳過隊列。",
 		"lost_connection": "因離開頁面而失去連接。正在重新加入隊列...",
 		"waiting_for_inputs": "等待檔案上傳完成，請稍後重試。"
