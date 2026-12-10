@@ -447,7 +447,6 @@ class App(FastAPI):
         kwargs.setdefault("docs_url", None)
         kwargs.setdefault("redoc_url", None)
         self.custom_component_hashes: dict[str, str] = {}
-        self._user_route_count: int | None = None
         super().__init__(**kwargs)
 
     def configure_app(self, blocks: gradio.Blocks) -> None:
@@ -613,7 +612,6 @@ class App(FastAPI):
             )
             app = App(auth_dependency=auth_dependency, **app_kwargs, debug=debug)
         else:
-            app._user_route_count = len(app.router.routes)
             app.router.lifespan_context = create_lifespan_handler(
                 app_kwargs.get("lifespan", None), *delete_cache
             )

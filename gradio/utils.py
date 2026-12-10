@@ -154,9 +154,6 @@ class BaseReloader(ABC):
         # Copy over the blocks to get new components and events but
         # not a new queue
         demo._queue = self.running_app.blocks._queue
-        if demo._queue is not None:
-            demo._queue.blocks = demo
-        demo.app = self.running_app
         demo.has_launched = True
         demo.max_file_size = self.running_app.blocks.max_file_size
         demo.is_running = True
@@ -176,9 +173,6 @@ class BaseReloader(ABC):
         demo.head_paths = self.get_attribute("head_paths", demo)
         demo.server = self.get_attribute("server", demo)
         demo._set_html_css_theme_variables()
-        self.running_app.api_info = None
-        self.running_app.all_app_info = None
-        self.running_app.page_api_info.clear()
         self.running_app.state_holder.set_blocks(demo)
         for session in self.running_app.state_holder.session_data.values():
             session.blocks_config = copy.copy(demo.default_config)
@@ -203,45 +197,16 @@ class ServerReloader(BaseReloader):
             log("Unexpected undefined blocks in launching app")
             return default_name
         if default_name:
-            target = module.__dict__.get(default_name)
-            if target is not demo and target is not self.running_app:
+            if module.__dict__.get(default_name) is not demo:
                 log(f"'{default_name}' in {module.__name__} is not the launched demo")
             return default_name
         for name, value in module.__dict__.copy().items():
-            if value is demo or value is self.running_app:
+            if value is demo:
                 if name != "demo":
                     log(f"Using '{name}' for demo name")
                 return name
         log(f"Launching demo not found in {module.__name__}. Using 'demo'")
         return "demo"
-
-    def resolve_blocks(self, target: Any) -> "Blocks | None":
-        from gradio.server import Server
-
-        if isinstance(target, Server):
-            if target is self.running_app:
-                return self.running_app.blocks
-            return (
-                target.blocks if target.blocks is not None else target._build_blocks()
-            )
-        return target
-
-    def swap_server_routes(self, server: Any) -> None:
-        from gradio.server import Server
-
-        if (
-            not isinstance(server, Server)
-            or server is self.running_app
-            or not isinstance(self.running_app, Server)
-        ):
-            return
-        user_route_count = getattr(self.running_app, "_user_route_count", None)
-        if user_route_count is None:
-            return
-        new_routes = list(server.router.routes)
-        self.running_app.router.routes[:user_route_count] = new_routes
-        self.running_app._user_route_count = len(new_routes)
-        self.running_app.openapi_schema = None
 
 
 class SpacesReloader(ServerReloader):
@@ -276,10 +241,8 @@ class SpacesReloader(ServerReloader):
 
     def postrun(self, *_args, **_kwargs):
         NO_RELOAD.set(True)
-        target = getattr(self.watch_module, self.demo_name)
-        demo = self.resolve_blocks(target)
-        if demo is not None and demo is not self.running_app.blocks:
-            self.swap_server_routes(target)
+        demo = getattr(self.watch_module, self.demo_name)
+        if demo is not self.running_app.blocks:
             self.swap_blocks(demo)
             return True
         return False
@@ -437,8 +400,7 @@ def watchfn(reloader: SourceFileReloader) -> None:
     # (e.g., from gr.render) may receive IDs that collide with existing blocks,
     # causing DuplicateBlockError.
     # See https://github.com/gradio-app/gradio/issues/12078
-    target = getattr(module, reloader.demo_name, None)
-    demo = reloader.resolve_blocks(target)
+    demo = getattr(module, reloader.demo_name, None)
     if demo is not None and hasattr(demo, "blocks") and demo.blocks:
         Context.id = max(Context.id, max(demo.blocks.keys()) + 1)
     sys.modules[reloader.watch_module_name] = module
@@ -471,13 +433,7 @@ def watchfn(reloader: SourceFileReloader) -> None:
                 )
                 exec(no_reload_source_code, module.__dict__)
 
-                target = getattr(module, reloader.demo_name)
-                demo = reloader.resolve_blocks(target)
-                if demo is None:
-                    raise RuntimeError(
-                        f"Reloaded '{reloader.demo_name}' has no Blocks to swap."
-                    )
-                reloader.swap_server_routes(target)
+                demo = getattr(module, reloader.demo_name)
                 reloader.swap_blocks(demo)
                 mtimes = {}
             except Exception as error:

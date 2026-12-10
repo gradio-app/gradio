@@ -693,9 +693,6 @@ class Pool:
             self.group_limits.clear()
             self.scale_limits()
             app = self.blocks.app
-            app.api_info = None
-            app.all_app_info = None
-            app.page_api_info.clear()
             for session in app.state_holder.session_data.values():
                 session.blocks_config = copy.copy(self.blocks.default_config)
         self.blocks.app.reload_error_message = error
