@@ -128,6 +128,9 @@ Run your app with `python app.py` and open [http://localhost:7860](http://localh
 - Full FastAPI compatibility (`@app.get()`, `@app.post()`, routers, dependency injection)
 - Optional MCP tool exposure with `@app.mcp.tool()` and `app.launch(mcp_server=True)`
 
+> [!TIP]
+ > When developing locally, you can run your Gradio app in <strong>hot reload mode</strong>, which automatically reloads the Gradio app whenever you make changes to the file. To do this, simply type in <code>gradio</code> before the name of the file instead of <code>python</code>: `gradio app.py`. Learn more in the <a href="https://www.gradio.app/guides/developing-faster-with-reload-mode">Hot Reloading Guide</a>.
+
 Read the full [Server mode guide](https://www.gradio.app/guides/server-mode) for custom routes, authentication, streaming, WebRTC, and MCP tools.
 
 ### Sharing Your App
