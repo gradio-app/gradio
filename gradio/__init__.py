@@ -1,5 +1,5 @@
 """Gradio. `pip install gradio` installs the core: the server, the queue, the API
-engine and `gr.Server`. The names that build a user interface (`gr.Blocks`,
+engine and `gr.App`. The names that build a user interface (`gr.Blocks`,
 `gr.Interface` and every component) need the `gradio_components` package, installed
 with `pip install "gradio[components]"`; using one without it raises an error that
 says so."""
@@ -35,7 +35,7 @@ from gradio.ipython_ext import load_ipython_extension
 from gradio.oauth import OAuthProfile, OAuthToken
 from gradio.route_utils import Header
 from gradio.routes import Request, mount_gradio_app
-from gradio.server import Server as App
+from gradio.server import App
 from gradio.themes import Base as Theme
 from gradio.utils import NO_RELOAD, FileSize, get_package_version, set_static_paths
 

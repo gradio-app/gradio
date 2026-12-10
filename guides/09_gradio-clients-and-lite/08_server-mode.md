@@ -443,4 +443,4 @@ As for a `gr.Blocks` app, add `hf_oauth: true` to the metadata of your Space's `
 
 An `app.api()` function without `transport=` that takes a `gr.OAuthToken` does not bring the sign-in routes by itself. Callers of such an endpoint pass their own token with `Client(..., oauth_token=...)`, which needs none of the setup above.
 
-For the full API reference, see the [`Server` documentation](/docs/gradio/server).
+For the full API reference, see the [`App` documentation](/docs/gradio/app).

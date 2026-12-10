@@ -1,5 +1,5 @@
 """Access to `gradio_components`, the separate package that holds Gradio's UI
-components. Core Gradio (the server, the queue and `gr.Server`) works without it."""
+components. Core Gradio (the server, the queue and `gr.App`) works without it."""
 
 from __future__ import annotations
 
