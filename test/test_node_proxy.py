@@ -486,11 +486,11 @@ class TestNodeProxyPortRace:
 
         spawned = self._use_fake_node(tmp_path, monkeypatch, "")
         verify = node_server.verify_server_startup
-        monkeypatch.setattr(
-            node_server,
-            "verify_server_startup",
-            lambda *args, timeout, **kwargs: verify(*args, timeout=1, **kwargs),
-        )
+
+        def verify_quickly(*args, **kwargs):
+            return verify(*args, **{**kwargs, "timeout": 1})
+
+        monkeypatch.setattr(node_server, "verify_server_startup", verify_quickly)
         node_process, port = node_server.start_node_process(
             node_path="node",
             server_name="127.0.0.1",
