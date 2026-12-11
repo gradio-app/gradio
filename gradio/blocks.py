@@ -3380,7 +3380,8 @@ Received inputs:
                     "python_host": python_host,
                     "static_worker_ports": static_worker_ports,
                     "debug": debug,
-                    "app_id": self.app_id,
+                    # A reload swaps in a new Blocks, with a new app_id.
+                    "current_app_id": lambda: self.server_app.get_blocks().app_id,
                 }
                 self.node_server_name = self.node_port = self.node_process = None
             else:

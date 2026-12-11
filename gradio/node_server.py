@@ -42,7 +42,7 @@ def start_node_server(
     static_worker_ports: list[int] | None = None,
     debug: bool = False,
     on_shutdown: Callable[[], None] | None = None,
-    app_id: int | None = None,
+    current_app_id: Callable[[], int] | None = None,
 ) -> tuple[str | None, subprocess.Popen[bytes] | None, int | None]:
     """Launches the Node SSR server as a front proxy.
 
@@ -54,7 +54,7 @@ def start_node_server(
         python_host: the host of the main Python server (default 127.0.0.1).
         static_worker_ports: ports of static file worker processes for round-robin proxying.
         on_shutdown: called when a shutdown signal arrives, before Node is stopped.
-        app_id: the app_id of the Blocks served by the Python server. If given, Node only counts as started once it serves this app_id from Python, so a port that another app took is not reported as this app's.
+        current_app_id: returns the app_id of the Blocks that the Python server serves now (a reload swaps in a new one). If given, Node only counts as started once it serves that app_id from Python, so a port that another app took is not reported as this app's.
 
     Returns:
         server_name: the name of the server (default is "localhost")
@@ -87,7 +87,7 @@ def start_node_server(
         static_worker_ports=static_worker_ports or [],
         debug=debug,
         on_shutdown=on_shutdown,
-        app_id=app_id,
+        current_app_id=current_app_id,
     )
 
     return server_name, node_process, node_port
@@ -106,7 +106,7 @@ def start_node_process(
     static_worker_ports: list[int] | None = None,
     debug: bool = False,
     on_shutdown: Callable[[], None] | None = None,
-    app_id: int | None = None,
+    current_app_id: Callable[[], int] | None = None,
 ) -> tuple[subprocess.Popen[bytes] | None, int | None]:
     if GRADIO_LOCAL_DEV_MODE:
         return None, 9876
@@ -193,7 +193,7 @@ def start_node_process(
                 port,
                 timeout=30,
                 node_process=node_process,
-                app_id=app_id,
+                current_app_id=current_app_id,
             )
             if is_working:
                 install_shutdown_handlers(node_process, on_shutdown)
@@ -204,8 +204,8 @@ def start_node_process(
                 # also reach another app while Node runs on a different address,
                 # so try the next port then. Otherwise another port won't help.
                 port_taken = node_process.poll() is not None or (
-                    app_id is not None
-                    and get_app_id(server_name, port) not in (None, app_id)
+                    current_app_id is not None
+                    and get_app_id(server_name, port) not in (None, current_app_id())
                 )
                 node_process.terminate()
                 node_process.wait(timeout=2)
@@ -294,15 +294,16 @@ def verify_server_startup(
     port: int,
     timeout: float = 15.0,
     node_process: subprocess.Popen[bytes] | None = None,
-    app_id: int | None = None,
+    current_app_id: Callable[[], int] | None = None,
 ) -> bool:
     """Polls ``HEAD /`` until the server returns a non-5xx status (or the
     timeout elapses), confirming it can actually serve requests rather than
     just that its TCP port is open.
 
     Another app can take the port before Node listens on it, so with
-    ``node_process`` this gives up as soon as Node exits, and with ``app_id``
-    the server must also serve this app's id from the Python backend."""
+    ``node_process`` this gives up as soon as Node exits, and with
+    ``current_app_id`` the server must also serve this app's id from the Python
+    backend."""
     start_time = time.time()
     while time.time() - start_time < timeout:
         if node_process is not None and node_process.poll() is not None:
@@ -313,7 +314,7 @@ def verify_server_startup(
             resp = conn.getresponse()
             conn.close()
             if resp.status < 500 and (
-                app_id is None or get_app_id(host, port) == app_id
+                current_app_id is None or get_app_id(host, port) == current_app_id()
             ):
                 return True
         except Exception:

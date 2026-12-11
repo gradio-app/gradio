@@ -264,7 +264,7 @@ class TestNodeProxyStartupOrdering:
                 "launch() must pass on_shutdown, or the heartbeat streams stay "
                 "open and shutdown stalls until Node force-closes them."
             )
-            assert node_kwargs.get("app_id") == demo.app_id
+            assert node_kwargs["current_app_id"]() == demo.app_id
             python_ready_idx = events.index("python_ready")
             node_start_idx = events.index("node_start")
             assert python_ready_idx < node_start_idx, (
@@ -464,7 +464,7 @@ class TestNodeProxyPortRace:
             node_path="node",
             server_name="127.0.0.1",
             server_ports=[taken, free],
-            app_id=42,
+            current_app_id=lambda: 42,
         )
         try:
             assert other_app is not None
@@ -495,7 +495,7 @@ class TestNodeProxyPortRace:
             node_path="node",
             server_name="127.0.0.1",
             server_ports=self._free_ports(2),
-            app_id=42,
+            current_app_id=lambda: 42,
         )
         assert (node_process, port) == (None, None)
         assert len(spawned) == 1
