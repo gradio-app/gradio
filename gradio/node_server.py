@@ -121,6 +121,9 @@ def start_node_process(
     busy_ports: list[int] = []
     attempted_start = False
     unverified_port: int | None = None
+    # Probe the address that the printed URL and launch's own requests use, so the
+    # Python app sees the same Host header as for them.
+    probe_host = "localhost" if server_name == "0.0.0.0" else server_name
 
     for port in server_ports:
         try:
@@ -196,7 +199,7 @@ def start_node_process(
             # SSR runtime is warm before we return — otherwise the user-facing
             # port is reachable while the first requests 502 as SSR initialises.
             is_working = verify_server_startup(
-                server_name,
+                probe_host,
                 port,
                 timeout=30,
                 node_process=node_process,
@@ -212,7 +215,7 @@ def start_node_process(
                 # so try the next port then. Otherwise another port won't help.
                 port_taken = node_process.poll() is not None or (
                     current_app_id is not None
-                    and get_app_id(server_name, port) not in (None, current_app_id())
+                    and get_app_id(probe_host, port) not in (None, current_app_id())
                 )
                 node_process.terminate()
                 node_process.wait(timeout=2)
