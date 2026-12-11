@@ -460,6 +460,76 @@ class RecordingAudioVideo(AsyncAudioVideoStreamHandler):
         self.events.append("shutdown on the loop" if on_event_loop() else "shutdown")
 
 
+class _Received:
+    """Records the kinds of media a handler got."""
+
+    def __init__(self):
+        super().__init__()
+        self.received = set()
+
+
+async def _audio_out():
+    import numpy as np
+
+    await asyncio.sleep(0.02)
+    return (48000, np.zeros(960, dtype=np.int16)), gr.skip()
+
+
+async def _video_out():
+    import numpy as np
+
+    await asyncio.sleep(0.02)
+    return np.zeros((16, 16, 3), dtype=np.uint8), gr.skip()
+
+
+class AudioToVideo(_Received, AsyncAudioVideoStreamHandler):
+    """Takes the microphone and sends video back (e.g. a talking head)."""
+
+    async def receive(self, frame):
+        self.received.add("audio")
+
+    async def video_emit(self):
+        return await _video_out()
+
+
+class VideoToAudio(_Received, AsyncAudioVideoStreamHandler):
+    """Takes the camera and sends audio back (e.g. a model that talks)."""
+
+    async def video_receive(self, frame):
+        self.received.add("video")
+
+    async def emit(self):
+        return await _audio_out()
+
+
+class AudioToBoth(_Received, AsyncAudioVideoStreamHandler):
+    """Takes the microphone and sends audio and video back (e.g. an avatar)."""
+
+    async def receive(self, frame):
+        self.received.add("audio")
+
+    async def emit(self):
+        return await _audio_out()
+
+    async def video_emit(self):
+        return await _video_out()
+
+
+class BothToCount(_Received, AsyncAudioVideoStreamHandler):
+    """Takes the camera and the microphone and sends back only a value (e.g.
+    captions)."""
+
+    async def receive(self, frame):
+        self.received.add("audio")
+
+    async def video_receive(self, frame):
+        self.received.add("video")
+
+    async def emit(self):
+        await asyncio.sleep(0.02)
+        return len(self.received)
+
+
 class TestWebRTC:
     def test_ice_candidates_are_parsed_like_aiortc(self):
         candidate = webrtc_connection._parse_ice_candidate(
@@ -640,13 +710,14 @@ class TestWebRTC:
                     outputs=[camera],
                     transport="webrtc",
                 )
-            with pytest.raises(ValueError, match="both the inputs and the outputs"):
-                video.stream(
-                    RecordingAudioVideo,
-                    inputs=[video],
-                    outputs=[slider],
-                    transport="webrtc",
-                )
+            # Without a media output, emit() and video_emit() update the
+            # other outputs
+            video.stream(
+                RecordingAudioVideo,
+                inputs=[video],
+                outputs=[slider],
+                transport="webrtc",
+            )
             # A js-only event says so too, rather than streaming over HTTP
             for media in (camera, video):
                 with pytest.raises(ValueError, match="does not support js"):
@@ -727,13 +798,14 @@ class TestWebRTC:
             with pytest.raises(ValueError, match="gr.EventData"):
                 button.click(frames_from, None, [camera], transport="webrtc")
             # Nothing comes from the page for a stream it only receives
-            with pytest.raises(ValueError, match="handler classes take media"):
-                button.click(
-                    RecordingVideo,
-                    inputs=[slider],
-                    outputs=[camera],
-                    transport="webrtc",
-                )
+            for handler, shown in ((RecordingVideo, camera), (AudioToVideo, video)):
+                with pytest.raises(ValueError, match="handler classes take media"):
+                    button.click(
+                        handler,
+                        inputs=[slider],
+                        outputs=[shown],
+                        transport="webrtc",
+                    )
             with pytest.raises(ValueError, match="generator function"):
                 button.click(
                     flip, inputs=[slider], outputs=[camera], transport="webrtc"
@@ -768,6 +840,49 @@ class TestWebRTC:
                     inputs=[camera],
                     outputs=[speaker],
                     transport=gr.WebRTCOptions(media_output=speaker),
+                )
+            # Audio in and video out, from a handler class: the output that
+            # shows the video is picked, not inferred
+            screen = gr.Video()
+            # Nor is an output that could show what it sends back (here
+            # audio, which the microphone also takes)
+            for handler, error in (
+                (AudioToVideo, "no media output for it"),
+                (AudioToBoth, "could show the audio"),
+            ):
+                with pytest.raises(ValueError, match=error):
+                    microphone.stream(
+                        handler,
+                        inputs=[microphone],
+                        outputs=[screen, gr.Audio()],
+                        transport="webrtc",
+                    )
+            microphone.stream(
+                AudioToVideo,
+                inputs=[microphone],
+                outputs=[screen],
+                transport=gr.WebRTCOptions(media_output=screen),
+            )
+            # Only a media component shows the media
+            with pytest.raises(ValueError, match="gr.Audio, gr.Image or gr.Video"):
+                microphone.stream(
+                    AudioToVideo,
+                    inputs=[microphone],
+                    outputs=[slider],
+                    transport=gr.WebRTCOptions(media_output=slider),
+                )
+            # The camera's preview would show a stream without video
+            with pytest.raises(ValueError, match="needs video_emit"):
+                video.stream(
+                    VideoToAudio, inputs=[video], outputs=[video], transport="webrtc"
+                )
+            # A handler class streams from .stream() of its input
+            with pytest.raises(ValueError, match=r"\.stream\(\)"):
+                button.click(
+                    AudioToVideo,
+                    inputs=[microphone],
+                    outputs=[screen],
+                    transport="webrtc",
                 )
             # A set has no order to match the function's arguments by
             with pytest.raises(TypeError, match="list"):
@@ -1093,10 +1208,11 @@ class TestWebRTC:
         ]
         assert config["transport"] == {
             "type": "webrtc",
-            "modality": "video",
             "mode": "send-receive",
             "media_input": 0,
             "media_output": 0,
+            "input_media": ["video"],
+            "output_media": ["video"],
         }
         assert camera.get_config()["stream_transport"] == "webrtc"
         manager = manager_of(demo, camera)
@@ -1260,9 +1376,9 @@ class TestWebRTC:
         assert not streams_of(manager)
 
 
-async def make_offer(audio=False, video=False, receive=None, direction="sendrecv"):
+async def make_offer(audio=False, video=False, receive=(), direction="sendrecv"):
     """`audio` and `video` are a flag or a number of tracks, offered in
-    `direction`."""
+    `direction`; `receive` the kind or kinds offered recvonly."""
     pc = RTCPeerConnection()
     channel = pc.createDataChannel("text")
     pc.channel = channel  # ty: ignore[missing-attribute]
@@ -1273,8 +1389,8 @@ async def make_offer(audio=False, video=False, receive=None, direction="sendrecv
         pc.addTransceiver(AudioStreamTrack(), direction=direction)
     for _ in range(int(video)):
         pc.addTransceiver(VideoStreamTrack(), direction=direction)
-    if receive:
-        pc.addTransceiver(receive, direction="recvonly")
+    for kind in [receive] if isinstance(receive, str) else receive:
+        pc.addTransceiver(kind, direction="recvonly")
     await pc.setLocalDescription(await pc.createOffer())
     return pc
 
@@ -1526,6 +1642,8 @@ class TestStreams:
         second_kwargs = params.pop("second", None)
         mode = params.pop("mode", "send-receive")
         modality = params.pop("modality", "video")
+        # A separate output of this kind shows the media sent back
+        output = params.pop("output", None)
         # The rest are the stream's gr.WebRTCOptions
         transport = gr.WebRTCOptions(**params)
         executor = getattr(request.cls, "executor", "thread")
@@ -1546,6 +1664,15 @@ class TestStreams:
                     inputs=[slider],
                     outputs=[media],
                     transport=transport,
+                    **stream_kwargs,
+                )
+            elif output is not None:
+                shown = gr.Audio() if output == "audio" else gr.Video()
+                media.stream(
+                    handler,
+                    inputs=[media, slider],
+                    outputs=[shown, number],
+                    transport=gr.WebRTCOptions(**params, media_output=shown),
                     **stream_kwargs,
                 )
             else:
@@ -2302,6 +2429,20 @@ class TestStreams:
                 {"modality": "audio-video", "handler": RecordingAudioVideo},
                 {"audio": True},
             ),
+            # Audio in, video out: the video must be offered to receive
+            (
+                {"modality": "audio", "handler": AudioToVideo, "output": "video"},
+                {"audio": True, "direction": "sendonly"},
+            ),
+            (
+                {"modality": "audio", "handler": AudioToVideo, "output": "video"},
+                {"audio": True, "video": True, "direction": "sendonly"},
+            ),
+            # Nothing would reach receive(), and the handler would never start
+            (
+                {"modality": "audio", "handler": AudioToVideo, "output": "video"},
+                {"audio": True, "direction": "recvonly", "receive": "video"},
+            ),
         ],
         indirect=["launched"],
     )
@@ -2901,6 +3042,64 @@ class TestStreams:
         await h.wait_until(lambda: "shutdown" in handler.events)
         await asyncio.sleep(0.2)
         assert handler.events == ["shutdown"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "launched, taken, sent",
+        [
+            (
+                {"modality": "audio", "handler": AudioToVideo, "output": "video"},
+                ["audio"],
+                ["video"],
+            ),
+            (
+                {"modality": "audio-video", "handler": VideoToAudio, "output": "audio"},
+                ["video"],
+                ["audio"],
+            ),
+            # Audio both ways next to video one way
+            (
+                {"modality": "audio", "handler": AudioToBoth, "output": "video"},
+                ["audio"],
+                ["audio", "video"],
+            ),
+            (
+                {"modality": "audio-video", "handler": BothToCount, "mode": "send"},
+                ["audio", "video"],
+                [],
+            ),
+        ],
+        indirect=["launched"],
+    )
+    async def test_a_handler_takes_and_sends_back_the_media_of_its_methods(
+        self, launched, taken, sent
+    ):
+        h = launched
+        assert h.stream_fn.transport["input_media"] == taken
+        assert h.stream_fn.transport["output_media"] == sent
+        await h.start("one")
+        # As the browser offers it: the page's own media, and a transceiver to
+        # receive each other kind
+        pc = await make_offer(
+            **dict.fromkeys(taken, True),
+            receive=[kind for kind in sent if kind not in taken],
+        )
+        await h.connect(pc, "one")
+        for kind in sent:
+            (receiver,) = [t.receiver for t in pc.getTransceivers() if t.kind == kind]
+            assert await asyncio.wait_for(receiver.track.recv(), 5) is not None
+        handler = h.handler("one")
+        await h.wait_until(lambda: handler.received == set(taken))
+        if not sent:
+            # emit() updates the other outputs all the same
+            await h.messages(
+                "one",
+                lambda ms: any(
+                    m.get("msg") == "process_streaming" and m["output"]["data"] == [2]
+                    for m in ms
+                ),
+            )
+        await pc.close()
 
     @pytest.mark.asyncio
     async def test_candidates_are_kept_only_for_an_admitted_stream(
@@ -6252,6 +6451,7 @@ def test_a_server_webrtc_endpoint_marks_its_media_with_a_type_hint():
 
     import numpy as np
 
+    from gradio.streaming.handlers import VideoEmitType
     from gradio.webrtc.transport import api_stream
 
     def echo(frame: gr.VideoFrame, x: float) -> tuple[gr.VideoFrame, float]:
@@ -6312,10 +6512,11 @@ def test_a_server_webrtc_endpoint_marks_its_media_with_a_type_hint():
         stream_fn, _ = api_stream(echo, **kwargs)
         assert stream_fn.transport == {
             "type": "webrtc",
-            "modality": "video",
             "mode": "send-receive",
             "media_input": 0,
             "media_output": 0,
+            "input_media": ["video"],
+            "output_media": ["video"],
         }
         # Clients call it by name, with named arguments
         assert stream_fn.api_name == "echo"
@@ -6336,7 +6537,8 @@ def test_a_server_webrtc_endpoint_marks_its_media_with_a_type_hint():
         assert stream_fn.transport["media_output"] == 0
         stream_fn, _ = api_stream(transcribe, **kwargs)
         assert stream_fn.transport is not None
-        assert stream_fn.transport["modality"] == "audio"
+        assert stream_fn.transport["input_media"] == ["audio"]
+        assert stream_fn.transport["output_media"] == []
         assert stream_fn.transport["mode"] == "send"
 
         # Without a return hint the endpoint has no outputs, which the error
@@ -6420,9 +6622,107 @@ def test_a_server_webrtc_endpoint_marks_its_media_with_a_type_hint():
         # Audio and video together, from an AudioVideoStreamHandler
         stream_fn, _ = api_stream(Both, **kwargs)
         assert stream_fn.transport is not None
-        assert stream_fn.transport["modality"] == "audio-video"
+        assert stream_fn.transport["input_media"] == ["audio", "video"]
+        assert stream_fn.transport["output_media"] == ["audio", "video"]
         assert stream_fn.transport["mode"] == "send-receive"
         assert len(stream_fn.outputs) == 2
+
+        # One kind in and another out: the methods it implements say which
+        class Talk(AsyncAudioVideoStreamHandler):
+            async def receive(
+                self, frame: gr.AudioChunk
+            ) -> (
+                None  # ty: ignore[incompatible-method-override]
+            ):  # the hint marks the media
+                pass
+
+            async def video_emit(self) -> tuple[gr.VideoFrame, str] | None:
+                return None
+
+        stream_fn, _ = api_stream(Talk, **kwargs)
+        assert stream_fn.transport is not None
+        assert stream_fn.transport["input_media"] == ["audio"]
+        assert stream_fn.transport["output_media"] == ["video"]
+        assert stream_fn.transport["media_input"] == 0
+        assert stream_fn.transport["media_output"] == 0
+        assert len(stream_fn.outputs) == 2
+
+        # Only the audio methods: an audio stream, which StreamHandler is for
+        class AudioOnly(AsyncAudioVideoStreamHandler):
+            async def receive(
+                self, frame: gr.AudioChunk
+            ) -> (
+                None  # ty: ignore[incompatible-method-override]
+            ):  # the hint marks the media
+                pass
+
+            async def emit(self) -> gr.AudioChunk | None:
+                return None
+
+        with pytest.raises(ValueError, match="StreamHandler"):
+            api_stream(AudioOnly, **kwargs)
+        with pytest.raises(ValueError, match="implements none"):
+            api_stream(AsyncAudioVideoStreamHandler, **kwargs)
+
+        # Its emit methods share the outputs, so both or neither mark the media
+        class Disagree(Talk):
+            async def emit(self) -> str | None:  # ty: ignore[incompatible-method-override]  # a value, not audio
+                return None
+
+        with pytest.raises(ValueError, match="in both return hints, or in neither"):
+            api_stream(Disagree, **kwargs)
+
+        # A hint of the other kind of media
+        class Crossed(Talk):
+            async def video_emit(self) -> gr.AudioChunk | None:
+                return None
+
+        with pytest.raises(ValueError, match="marks its media with gr.VideoFrame"):
+            api_stream(Crossed, **kwargs)
+
+        class Misplaced(Talk):
+            async def emit(self) -> tuple[gr.AudioChunk, str] | None:
+                return None
+
+            async def video_emit(self) -> tuple[str, gr.VideoFrame] | None:  # ty: ignore[incompatible-method-override]  # the media at another place
+                return None
+
+        with pytest.raises(ValueError, match="at the same place"):
+            api_stream(Misplaced, **kwargs)
+
+        # The base class's hint, as an IDE copies it, does not count
+        class Copied(Talk):
+            async def emit(self) -> tuple[gr.AudioChunk, str] | None:
+                return None
+
+            async def video_emit(self) -> VideoEmitType:  # ty: ignore[incompatible-method-override]  # the base class's own hint
+                return None
+
+        stream_fn, _ = api_stream(Copied, **kwargs)
+        assert stream_fn.transport is not None
+        assert stream_fn.transport["output_media"] == ["audio", "video"]
+
+        # Without a media type in the return hint, the emit methods update
+        # the other outputs only
+        class Caption(AsyncAudioVideoStreamHandler):
+            async def receive(
+                self, frame: gr.AudioChunk
+            ) -> (
+                None  # ty: ignore[incompatible-method-override]
+            ):  # the hint marks the media
+                pass
+
+            async def video_receive(self, frame) -> None:
+                pass
+
+            async def emit(self) -> str | None:  # ty: ignore[incompatible-method-override]  # a value, not audio
+                return None
+
+        stream_fn, _ = api_stream(Caption, **kwargs)
+        assert stream_fn.transport is not None
+        assert stream_fn.transport["input_media"] == ["audio", "video"]
+        assert stream_fn.transport["output_media"] == []
+        assert stream_fn.transport["mode"] == "send"
 
         # ReplyOnPause: the hints of its generator function
         class Quiet:

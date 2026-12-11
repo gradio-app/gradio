@@ -179,7 +179,7 @@ class VideoCallback(VideoStreamTrack):
 
     def __init__(
         self,
-        track: MediaStreamTrack,
+        track: MediaStreamTrack | None,
         event_handler: VideoEventHandler,
         context: Context,
         channel: DataChannel | None = None,
@@ -283,7 +283,9 @@ class VideoCallback(VideoStreamTrack):
         self.has_started = True
         while not self.thread_quit.is_set():
             try:
-                frame = cast(VideoFrame, await self.track.recv())
+                # Only started for a track that has an incoming one
+                track = cast(MediaStreamTrack, self.track)
+                frame = cast(VideoFrame, await track.recv())
                 if self.thread_quit.is_set():
                     # Whatever is queued now ends with the stop marker
                     return
@@ -465,7 +467,8 @@ class HandlerVideoTrack(VideoCallback):
     async def start(self):
         if not self.has_started:
             self.has_started = True
-            self.process_task = _spawn(self.process_frames())
+            if self.track is not None:
+                self.process_task = _spawn(self.process_frames())
             self.start_up_task = _spawn(self.start_up())
 
     async def recv(self):
@@ -523,15 +526,19 @@ class AudioCallback(AudioStreamTrack):
 
     def __init__(
         self,
-        track: MediaStreamTrack,
+        track: MediaStreamTrack | None,
         event_handler: StreamHandlerBase,
         context: Context,
         channel: DataChannel | None = None,
         set_additional_outputs: Callable | None = None,
         inputs: StreamInputs | None = None,
+        emits: bool = True,
     ) -> None:
         super().__init__()
         self.track = track
+        # False for an audio and video handler that sends no audio back: its
+        # emit() is not polled
+        self.emits = emits
         self.event_handler = cast(StreamHandlerImpl, event_handler)
         if inputs is None:
             inputs = self.event_handler._inputs
@@ -627,7 +634,8 @@ class AudioCallback(AudioStreamTrack):
     async def process_input_frames(self) -> None:
         while not self.thread_quit.is_set():
             try:
-                frame = cast(AudioFrame, await self.track.recv())
+                track = cast(MediaStreamTrack, self.track)
+                frame = cast(AudioFrame, await track.recv())
                 for resampled in self.resample(frame):
                     numpy_array = audio_frame_to_array(resampled)
                     if isinstance(self.event_handler, AsyncHandler):
@@ -666,18 +674,20 @@ class AudioCallback(AudioStreamTrack):
             else:
                 callable = functools.partial(run_in_thread, self.event_handler_emit)
                 start_up = run_in_thread(self.event_handler.start_up)
-            self.process_input_task = _spawn(self.process_input_frames())
+            if self.track is not None:
+                self.process_input_task = _spawn(self.process_input_frames())
             self.start_up_task = _spawn(self._start_up(start_up))
-            self.decode_task = _spawn(
-                player_worker_decode(
-                    callable,
-                    self.queue,
-                    self.thread_quit,
-                    self.set_additional_outputs,
-                    self.event_handler.output_sample_rate,
-                    self.event_handler.output_frame_size,
+            if self.emits:
+                self.decode_task = _spawn(
+                    player_worker_decode(
+                        callable,
+                        self.queue,
+                        self.thread_quit,
+                        self.set_additional_outputs,
+                        self.event_handler.output_sample_rate,
+                        self.event_handler.output_frame_size,
+                    )
                 )
-            )
             self.has_started = True
 
     async def recv(self):
