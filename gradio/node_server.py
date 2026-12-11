@@ -133,6 +133,13 @@ def start_node_process(
             # Instead, we just check if the port is available on localhost.
             s.bind((server_name, port))
             s.close()
+            if server_name == "0.0.0.0":
+                # macOS lets Node bind 0.0.0.0 while another server listens on
+                # 127.0.0.1, and that server then gets the traffic for localhost.
+                with closing(socket.socket()) as s:
+                    if sys.platform != "win32":
+                        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    s.bind(("127.0.0.1", port))
             attempted_start = True
 
             # Set environment variables for the Node server
