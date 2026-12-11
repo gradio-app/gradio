@@ -8,7 +8,7 @@
     import CopyButton from "$lib/components/CopyButton.svelte";
     import { style_formatted_text } from "$lib/text";
 
-    let obj = get_object("server");
+    let obj = get_object("app");
 </script>
 
 <!--- Title -->
@@ -16,7 +16,7 @@
 
 <!--- Usage -->
 ```python
-gradio.Server(···)
+gradio.App(···)
 ```
 
 <!--- Description -->
@@ -28,17 +28,16 @@ gradio.Server(···)
 {#if obj.example}
 ### Example Usage
 ```python
-from gradio import Server
+from fastapi.staticfiles import StaticFiles
+import gradio as gr
 
-app = Server()
+app = gr.App()
 
 @app.api(name="hello")
 def hello(name: str) -> str:
     return f"Hello {name}"
 
-@app.get("/")
-def root():
-    return {"message": "Hello World"}
+app.mount("/", StaticFiles(directory="static", html=True))
 
 app.launch()
 ```

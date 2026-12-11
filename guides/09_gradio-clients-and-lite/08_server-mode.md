@@ -1,37 +1,57 @@
-# Server mode
+# Building Apps with `gr.App` (Server Mode)
 
 Tags: API, MCP, FASTAPI, SERVER
 
-In this post, we will demonstrate how to build a completely custom frontend for your Gradio application, while still utilizing Gradio's backend, which means you still get an API server with queuing and streaming, MCP tool support, ZeroGPU support, and hosting on Hugging Face Spaces.
+`gr.App` (formerly `gr.Server`) is the primary way to build Gradio applications. It inherits directly from FastAPI and adds the infrastructure AI and ML apps need out of the box, paired with complete flexibility over your frontend (plain HTML/JS/CSS, React, Svelte, Vue, or no UI at all).
 
-To do this, you use **Server mode**: instantiate `gradio.Server` directly. The `gradio.Server` class is a FastAPI server with Gradio's API engine built in, so you get all the backend benefits with complete flexibility on what kind of frontend (e.g. a React app, a simple HTML page, or any vibe-coded frontend), if any, you'd like to launch alongside the backend server.
+## Why `gr.App` over plain FastAPI?
 
-## When to use `gradio.Server`
+- **10x Faster under heavy ML load:** Two isolated processes (a lightweight gateway + a dedicated model process) keep your frontend responsive while models run. With 50 concurrent CPU-heavy model calls, Gradio 7 stays interactive in **~0.15 s** vs **2.01 s** for plain FastAPI (**>10x faster**).
+- **Omni-queue:** Per-endpoint concurrency limits, batching, live queue ETA, and resumable sessions without any additional setup.
+- **Effortless streaming:** `yield` from Python for SSE token streaming, or pass `transport="webrtc"` for low-latency audio/video.
+- **Instant API, clients & MCP:** One decorator gives you a REST/SSE API, Python and JavaScript clients, and MCP tool support (`mcp_server=True`).
+- **One-line sharing & Spaces:** Instant public URLs with `share=True`, plus native Hugging Face Spaces, OAuth, and ZeroGPU support, while keeping full FastAPI compatibility underneath.
 
-Use `gradio.Server` instead of `gr.Blocks` when any of the following apply:
+## When to use `gr.App`
 
-- You want a **completely custom (potentially vibe-coded) UI** (your own HTML, React, Svelte, etc.) powered by Gradio's backend
-- You want **full FastAPI control** (custom GET/POST routes, middleware, dependency injection) alongside Gradio API endpoints
-- You're building a service to **host on Spaces** with or without ZeroGPU but don't need Gradio components
+Start with `gr.App` by default for Gradio apps, especially when:
 
-If you're happy with Gradio's built-in UI components, use `gr.Blocks`, `gr.ChatInterface`, or `gr.Interface` instead.
+- You want a **custom UI** (your own HTML/JS/CSS, React, Svelte, Vue, or AI-generated frontend) powered by Gradio's backend
+- You want **full FastAPI control** (custom GET/POST routes, routers, middleware, dependency injection) alongside Gradio API endpoints
+- You're building an **API or MCP service** to host on Hugging Face Spaces (with or without ZeroGPU) with a small install footprint (`pip install gradio`, without needing `gradio[components]`)
+
+If you want to prototype quickly with pre-built Python UI components without writing any HTML or JavaScript, install `pip install "gradio[components]"` and use `gr.Interface`, `gr.Blocks`, or `gr.ChatInterface`.
+
+### `gr.App` vs `gr.HTML` and custom CSS
+
+If you want a custom UI, custom layout, or custom styling, **use `gr.App` with static files** rather than building around `gr.HTML` or overriding `gr.Blocks` with custom CSS.
+
+- **`gr.App`** gives you clean HTML, CSS, and JavaScript served directly by the gateway process, with no Gradio DOM quirks or CSS specificity battles to fight.
+- **`gr.HTML` and custom CSS** are **escape hatches** for existing `gr.Blocks` apps: use `gr.HTML` when you need one small custom widget alongside standard Gradio components, and use custom CSS only for minor styling adjustments to an existing `gr.Blocks` layout.
 
 ## Installation
 
-`gradio.Server` is included in the main Gradio package. If you want MCP support, install the extra:
+`gr.App` is included in the core `gradio` package (no `gradio[components]` extra required):
+
+```bash
+pip install --upgrade gradio
+```
+
+If you want MCP support or WebRTC streaming, install the corresponding extra:
 
 ```bash
 pip install "gradio[mcp]"
+pip install "gradio[webrtc]"
 ```
 
 ## A Minimal Example
 
-Here's the simplest possible Server mode app — a single API endpoint with no UI:
+Here's the simplest possible `gr.App` — a single API endpoint with no UI:
 
 ```python
-from gradio import Server
+import gradio as gr
 
-app = Server()
+app = gr.App()
 
 @app.api(name="hello")
 def hello(name: str) -> str:
@@ -62,9 +82,9 @@ The recommended way to add a frontend is to keep it in plain files (an `index.ht
 
 ```python
 from fastapi.staticfiles import StaticFiles
-from gradio import Server
+import gradio as gr
 
-app = Server()
+app = gr.App()
 
 @app.api(name="hello")
 def hello(name: str) -> str:
@@ -137,12 +157,12 @@ Don't put anything private in the static folder, since those files are served to
 
 ## Custom Routes
 
-Since `gradio.Server` inherits from FastAPI, you can add any route directly:
+Since `gr.App` inherits from FastAPI, you can add any route directly:
 
 ```python
-from gradio import Server
+import gradio as gr
 
-app = Server()
+app = gr.App()
 
 @app.api(name="hello")
 def hello(name: str) -> str:
@@ -174,7 +194,9 @@ async def health():
 
 ```python
 # app.py
-app = Server(gateway="web:router")
+import gradio as gr
+
+app = gr.App(gateway="web:router")
 ```
 
 You can also use all standard FastAPI features, such as `app.include_router()`, dependency injection and exception handlers. Middleware is the exception: because the gateway serves Gradio's routes, define it in a `middleware` list in a `gateway` module instead of calling `app.add_middleware()`.
@@ -184,9 +206,9 @@ You can also use all standard FastAPI features, such as `app.include_router()`, 
 To expose your API endpoints as MCP tools, add the `@app.mcp.tool()` decorator and pass `mcp_server=True` to `launch()`:
 
 ```python
-from gradio import Server
+import gradio as gr
 
-app = Server()
+app = gr.App()
 
 @app.mcp.tool(name="hello")
 @app.api(name="hello")
@@ -327,7 +349,7 @@ import numpy as np
 from fastapi.responses import HTMLResponse
 import gradio as gr
 
-app = gr.Server()
+app = gr.App()
 
 @app.api(name="flip", transport="webrtc", time_limit=60)
 def flip(frame: gr.VideoFrame, brightness: float) -> tuple[gr.VideoFrame, float]:
@@ -421,4 +443,4 @@ As for a `gr.Blocks` app, add `hf_oauth: true` to the metadata of your Space's `
 
 An `app.api()` function without `transport=` that takes a `gr.OAuthToken` does not bring the sign-in routes by itself. Callers of such an endpoint pass their own token with `Client(..., oauth_token=...)`, which needs none of the setup above.
 
-For the full API reference, see the [`Server` documentation](/docs/gradio/server).
+For the full API reference, see the [`App` documentation](/docs/gradio/app).

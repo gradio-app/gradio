@@ -31,7 +31,7 @@ $getting_started
 
 ### AI Coding Skills
 
-Gradio provides a "skill" that enriches AI coding assistants (like Cursor, Claude Code, Codex, etc.) with Gradio-specific knowledge, so that they can build Gradio apps more effectively. This is especially useful when creating custom Gradio components or styling. Install the Gradio skill for coding assistants with a single command:
+Gradio provides a "skill" that enriches AI coding assistants (like Cursor, Claude Code, Codex, etc.) with Gradio-specific knowledge, so that they can build `gr.App` apps and Gradio UIs more effectively. Install the Gradio skill for coding assistants with a single command:
 
 ```bash
 gradio skills add

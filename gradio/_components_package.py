@@ -1,5 +1,5 @@
 """Access to `gradio_components`, the separate package that holds Gradio's UI
-components. Core Gradio (the server, the queue and `gr.Server`) works without it."""
+components. Core Gradio (the server, the queue and `gr.App`) works without it."""
 
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ def _message(feature: str) -> str:
         f"Starting with Gradio 7, {feature} needs the `gradio_components` package, "
         "which is no longer installed with `pip install gradio`. Install it with:\n\n"
         '    pip install "gradio[components]"\n\n'
-        "Core Gradio (`gr.Server`, the queue and the API) works without it."
+        "Core Gradio (`gr.App`, the queue and the API) works without it."
     )
 
 

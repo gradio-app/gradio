@@ -511,7 +511,7 @@ def test_forwarded_routes_see_the_gateway_login(tmp_path):
 
 
 def test_server_routes_come_before_gradio_routes():
-    app = gr.Server()
+    app = gr.App()
 
     @app.get("/")
     def root():
@@ -530,7 +530,7 @@ def test_server_websockets_are_relayed():
     from websockets.exceptions import InvalidStatus  # ty: ignore[import-not-found]
     from websockets.sync.client import connect  # ty: ignore[import-not-found]
 
-    app = gr.Server()
+    app = gr.App()
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket):
@@ -637,7 +637,7 @@ def _require_key(request: Request):
 
 def test_server_dependencies_guard_gradio_routes():
     ran = []
-    app = gr.Server(dependencies=[Depends(_require_key)])
+    app = gr.App(dependencies=[Depends(_require_key)])
 
     @app.api(name="echo")
     def echo(x: str) -> str:
@@ -866,7 +866,7 @@ async def _check_body(request: Request):
 
 
 def test_server_dependencies_can_read_the_body():
-    app = gr.Server(dependencies=[Depends(_check_body)])
+    app = gr.App(dependencies=[Depends(_check_body)])
 
     @app.api(name="echo")
     def echo(x: str) -> str:
@@ -933,7 +933,7 @@ def test_server_custom_routes_and_lifespan_work():
     async def lifespan(_):
         yield {"model": "loaded"}
 
-    server = gr.Server(lifespan=lifespan)
+    server = gr.App(lifespan=lifespan)
 
     @server.get("/health")
     def health():

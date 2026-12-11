@@ -318,6 +318,6 @@ def test_a_handler_instance_is_accepted_where_functions_are():
             transport="webrtc",
         )
     assert len(demo.fns) == 1
-    gr.Server().api(
+    gr.App().api(
         ReplyOnPause(reply, vad=LoudnessVAD()), name="talk", transport="webrtc"
     )

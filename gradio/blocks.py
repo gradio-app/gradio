@@ -4597,7 +4597,7 @@ Received inputs:
 
 
 def close_all(verbose: bool = True) -> None:
-    """Closes every running app in this process, including `gr.Server` apps."""
+    """Closes every running app in this process, including `gr.App` apps."""
     for instance in Blocks.get_instances():
         if instance.is_running:
             instance.close(verbose)
