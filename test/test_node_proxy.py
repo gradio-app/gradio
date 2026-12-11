@@ -264,7 +264,6 @@ class TestNodeProxyStartupOrdering:
                 "launch() must pass on_shutdown, or the heartbeat streams stay "
                 "open and shutdown stalls until Node force-closes them."
             )
-            assert node_kwargs["current_app_id"]() == demo.app_id
             python_ready_idx = events.index("python_ready")
             node_start_idx = events.index("node_start")
             assert python_ready_idx < node_start_idx, (
@@ -274,6 +273,7 @@ class TestNodeProxyStartupOrdering:
                 "window receive 502 errors from the proxy. "
                 f"Observed event order: {events}"
             )
+            assert node_kwargs["current_app_id"]() == demo.app_id
         finally:
             self._cleanup(demo)
 
@@ -357,148 +357,6 @@ class TestNodeProxyStartupOrdering:
             )
         finally:
             self._cleanup(demo)
-
-
-# Stands in for the Node front proxy: serves HEAD / and FAKE_APP_ID as this
-# app's app_id (401 if empty), and exits if its port is taken, as Node does with
-# EADDRINUSE.
-_FAKE_NODE = """
-import http.server, json, os
-
-class Handler(http.server.BaseHTTPRequestHandler):
-    def do_HEAD(self):
-        self.send_response(200)
-        self.end_headers()
-
-    def do_GET(self):
-        if not os.environ["FAKE_APP_ID"]:
-            self.send_response(401)
-            self.end_headers()
-            return
-        body = json.dumps({"app_id": int(os.environ["FAKE_APP_ID"])}).encode()
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-# With address reuse, Windows would let this bind a port that is in use.
-http.server.HTTPServer.allow_reuse_address = False
-http.server.HTTPServer((os.environ["HOST"], int(os.environ["PORT"])), Handler).serve_forever()
-"""
-
-
-class TestNodeProxyPortRace:
-    @staticmethod
-    def _free_ports(count: int) -> list[int]:
-        import socket
-
-        sockets = [socket.socket() for _ in range(count)]
-        for s in sockets:
-            s.bind(("127.0.0.1", 0))
-        ports = [s.getsockname()[1] for s in sockets]
-        for s in sockets:
-            s.close()
-        return ports
-
-    @staticmethod
-    def _use_fake_node(tmp_path, monkeypatch, app_id: str, before_spawn=None):
-        """Makes start_node_process spawn _FAKE_NODE, and returns the ports it
-        was spawned on."""
-        import subprocess
-        import sys
-
-        from gradio import node_server
-
-        script = tmp_path / "fake_node.py"
-        script.write_text(_FAKE_NODE)
-        monkeypatch.setenv("FAKE_APP_ID", app_id)
-        spawned: list[int] = []
-        real_popen = subprocess.Popen
-
-        def popen(cmd, **kwargs):
-            spawned.append(int(kwargs["env"]["PORT"]))
-            if before_spawn is not None:
-                before_spawn(spawned[-1])
-            return real_popen([sys.executable, str(script)], **kwargs)
-
-        monkeypatch.setattr(node_server.subprocess, "Popen", popen)
-        return spawned
-
-    def test_port_taken_after_the_free_port_check_is_skipped(
-        self, tmp_path, monkeypatch
-    ):
-        """Another app can take the port between the free-port check and Node's
-        listen(). Its answers must not make launch report the port as ours."""
-        import http.server
-        import json
-        import threading
-
-        from gradio import node_server
-
-        class OtherApp(http.server.BaseHTTPRequestHandler):
-            def do_HEAD(self):
-                self.send_response(200)
-                self.end_headers()
-
-            def do_GET(self):
-                body = json.dumps({"app_id": 1}).encode()
-                self.send_response(200)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def log_message(self, *args):
-                pass
-
-        taken, free = self._free_ports(2)
-        other_app = None
-
-        def start_other_app(port):
-            nonlocal other_app
-            if port == taken:
-                other_app = http.server.HTTPServer(("127.0.0.1", taken), OtherApp)
-                threading.Thread(target=other_app.serve_forever, daemon=True).start()
-
-        self._use_fake_node(tmp_path, monkeypatch, "42", before_spawn=start_other_app)
-        node_process, port = node_server.start_node_process(
-            node_path="node",
-            server_name="127.0.0.1",
-            server_ports=[taken, free],
-            current_app_id=lambda: 42,
-        )
-        try:
-            assert other_app is not None
-            assert port == free
-        finally:
-            if node_process is not None:
-                node_process.terminate()
-                node_process.wait(timeout=5)
-            if other_app is not None:
-                other_app.shutdown()
-                other_app.server_close()
-
-    def test_node_that_never_serves_this_app_is_not_retried_on_other_ports(
-        self, tmp_path, monkeypatch
-    ):
-        """If Node keeps running but never serves this app (say, a middleware
-        rejects the probe), another port would fail the same way."""
-        from gradio import node_server
-
-        spawned = self._use_fake_node(tmp_path, monkeypatch, "")
-        verify = node_server.verify_server_startup
-
-        def verify_quickly(*args, **kwargs):
-            return verify(*args, **{**kwargs, "timeout": 1})
-
-        monkeypatch.setattr(node_server, "verify_server_startup", verify_quickly)
-        node_process, port = node_server.start_node_process(
-            node_path="node",
-            server_name="127.0.0.1",
-            server_ports=self._free_ports(2),
-            current_app_id=lambda: 42,
-        )
-        assert (node_process, port) == (None, None)
-        assert len(spawned) == 1
 
 
 class _FakeNodeProcess:
@@ -594,3 +452,137 @@ class TestNodeShutdown:
         handler(signal.SIGINT, None)
 
         assert log == ["node_terminated"]
+
+
+# Stands in for the Node front proxy: serves HEAD / and FAKE_APP_ID as this
+# app's app_id (401 if empty), and exits if its port is taken, as Node does with
+# EADDRINUSE.
+_FAKE_NODE = """
+import http.server, json, os
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_HEAD(self):
+        self.send_response(200)
+        self.end_headers()
+
+    def do_GET(self):
+        if not os.environ["FAKE_APP_ID"]:
+            self.send_response(401)
+            self.end_headers()
+            return
+        body = json.dumps({"app_id": int(os.environ["FAKE_APP_ID"])}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+# With address reuse, Windows would let this bind a port that is in use.
+http.server.HTTPServer.allow_reuse_address = False
+http.server.HTTPServer((os.environ["HOST"], int(os.environ["PORT"])), Handler).serve_forever()
+"""
+
+
+class TestNodeProxyPortRace:
+    @staticmethod
+    def _free_ports(count: int) -> list[int]:
+        import socket
+
+        sockets = [socket.socket() for _ in range(count)]
+        for s in sockets:
+            s.bind(("127.0.0.1", 0))
+        ports = [s.getsockname()[1] for s in sockets]
+        for s in sockets:
+            s.close()
+        return ports
+
+    @staticmethod
+    def _use_fake_node(tmp_path, monkeypatch, app_id: str, before_spawn=None):
+        """Makes start_node_process spawn _FAKE_NODE, and returns the ports it
+        was spawned on."""
+        import subprocess
+        import sys
+
+        from gradio import node_server
+
+        script = tmp_path / "fake_node.py"
+        script.write_text(_FAKE_NODE)
+        monkeypatch.setenv("FAKE_APP_ID", app_id)
+        spawned: list[int] = []
+        real_popen = subprocess.Popen
+
+        def popen(cmd, **kwargs):
+            spawned.append(int(kwargs["env"]["PORT"]))
+            if before_spawn is not None:
+                before_spawn(spawned[-1])
+            return real_popen([sys.executable, str(script)], **kwargs)
+
+        monkeypatch.setattr(node_server.subprocess, "Popen", popen)
+        return spawned
+
+    def test_port_taken_after_the_free_port_check_is_skipped(
+        self, tmp_path, monkeypatch
+    ):
+        """Another app can take the port between the free-port check and Node's
+        listen(). Its answers must not make launch report the port as ours."""
+        import http.server
+        import threading
+
+        from gradio import node_server
+
+        class OtherApp(http.server.BaseHTTPRequestHandler):
+            def do_HEAD(self):
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        taken, free = self._free_ports(2)
+        other_app = None
+
+        def start_other_app(port):
+            nonlocal other_app
+            if port == taken:
+                other_app = http.server.HTTPServer(("127.0.0.1", taken), OtherApp)
+                threading.Thread(target=other_app.serve_forever, daemon=True).start()
+
+        self._use_fake_node(tmp_path, monkeypatch, "42", before_spawn=start_other_app)
+        node_process, port = node_server.start_node_process(
+            node_path="node",
+            server_name="127.0.0.1",
+            server_ports=[taken, free],
+            current_app_id=lambda: 42,
+        )
+        try:
+            assert other_app is not None
+            assert port == free
+        finally:
+            if node_process is not None:
+                node_process.terminate()
+                node_process.wait(timeout=5)
+            if other_app is not None:
+                other_app.shutdown()
+                other_app.server_close()
+
+    def test_node_that_never_serves_this_app_is_not_retried_on_other_ports(
+        self, tmp_path, monkeypatch
+    ):
+        """If Node keeps running but never serves this app (say, a middleware
+        rejects the probe), another port would fail the same way."""
+        from gradio import node_server
+
+        spawned = self._use_fake_node(tmp_path, monkeypatch, "")
+        verify = node_server.verify_server_startup
+
+        def verify_quickly(*args, **kwargs):
+            return verify(*args, **{**kwargs, "timeout": 1})
+
+        monkeypatch.setattr(node_server, "verify_server_startup", verify_quickly)
+        node_process, port = node_server.start_node_process(
+            node_path="node",
+            server_name="127.0.0.1",
+            server_ports=self._free_ports(2),
+            current_app_id=lambda: 42,
+        )
+        assert (node_process, port) == (None, None)
+        assert len(spawned) == 1

@@ -54,7 +54,7 @@ def start_node_server(
         python_host: the host of the main Python server (default 127.0.0.1).
         static_worker_ports: ports of static file worker processes for round-robin proxying.
         on_shutdown: called when a shutdown signal arrives, before Node is stopped.
-        current_app_id: returns the app_id of the Blocks that the Python server serves now (a reload swaps in a new one). If given, Node only counts as started once it serves that app_id from Python, so a port that another app took is not reported as this app's.
+        current_app_id: returns the app_id that the Python server serves. If given, Node only counts as started once it serves that app_id.
 
     Returns:
         server_name: the name of the server (default is "localhost")
@@ -120,7 +120,6 @@ def start_node_process(
     node_errors: str = ""
     busy_ports: list[int] = []
     attempted_start = False
-    unverified_port: int | None = None
     # Probe the address that the printed URL and launch's own requests use, so the
     # Python app sees the same Host header as for them.
     probe_host = "localhost" if server_name == "0.0.0.0" else server_name
@@ -140,6 +139,7 @@ def start_node_process(
                 # macOS lets Node bind 0.0.0.0 while another server listens on
                 # 127.0.0.1, and that server then gets the traffic for localhost.
                 with closing(socket.socket()) as s:
+                    # On Windows SO_REUSEADDR lets bind succeed on a busy port.
                     if sys.platform != "win32":
                         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                     s.bind(("127.0.0.1", port))
@@ -210,13 +210,9 @@ def start_node_process(
                 return node_process, port
 
             else:
-                # Node exits when another app took the port, and the probe can
-                # also reach another app while Node runs on a different address,
-                # so try the next port then. Otherwise another port won't help.
-                port_taken = node_process.poll() is not None or (
-                    current_app_id is not None
-                    and get_app_id(probe_host, port) not in (None, current_app_id())
-                )
+                # Node exits when another app took the port, so try the next
+                # port then. If it is still running, another port won't help.
+                port_taken = node_process.poll() is not None
                 node_process.terminate()
                 node_process.wait(timeout=2)
                 # Let the reader finish the lines already in the pipe before we
@@ -226,8 +222,16 @@ def start_node_process(
                 node_errors = "".join(recent_errors).strip() or node_errors
                 node_process = None
                 if not port_taken:
-                    unverified_port = port
-                    break
+                    probe = "HEAD /"
+                    if current_app_id is not None:
+                        probe += f" and GET {API_PREFIX}/app_id"
+                    print(
+                        f"The Node server on port {port} kept running but did not answer {probe} for this app in time."
+                    )
+                    if node_errors:
+                        print("The Node server reported:")
+                        print("\n".join(node_errors.splitlines()[-20:]))
+                    return None, None
 
         except OSError:
             busy_ports.append(port)
@@ -245,10 +249,6 @@ def start_node_process(
     print(
         f"Cannot start Node server on any port in the range {server_ports[0]}-{server_ports[-1]}."
     )
-    if unverified_port is not None:
-        print(
-            f"The Node server on port {unverified_port} kept running but did not serve this app in time."
-        )
     if node_errors:
         # Node ran and told us why it couldn't serve requests, so pass that along
         # rather than pointing at the Node installation, which is evidently fine.
@@ -263,7 +263,7 @@ def start_node_process(
             )
         else:
             print(f"No free port found in range {server_ports[0]}-{server_ports[-1]}.")
-    elif unverified_port is None:
+    else:
         print(
             "Please install Node 24 or higher and set the environment variable GRADIO_NODE_PATH to the path of your Node executable."
         )
