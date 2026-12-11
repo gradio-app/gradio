@@ -4132,7 +4132,7 @@ Received inputs:
                 for endpoint in endpoints.values()
             ):
                 instructions += (
-                    ' Endpoints marked "oauth_token" also need the token as'
+                    ' Endpoints marked "oauth_token" also accept/require the token as'
                     ' "oauth_token" in the JSON request body.'
                 )
             if utils.is_zero_gpu_space():
