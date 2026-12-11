@@ -339,9 +339,11 @@ def get_app_id(host: str, port: int) -> int | None:
     try:
         conn.request("GET", f"{API_PREFIX}/app_id")
         resp = conn.getresponse()
-        if resp.status != 200:
+        # Read only a short, sized body: a stream (say, another app's SSE) never ends.
+        length = int(resp.getheader("Content-Length") or 0)
+        if resp.status != 200 or not 0 < length <= 1024:
             return None
-        return json.loads(resp.read()).get("app_id")
+        return json.loads(resp.read(length)).get("app_id")
     except Exception:
         return None
     finally:
