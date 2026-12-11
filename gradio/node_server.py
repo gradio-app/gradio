@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import signal
 import socket
@@ -14,6 +15,8 @@ from contextlib import closing
 from http.client import HTTPConnection
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from gradio.route_utils import API_PREFIX
 
 if TYPE_CHECKING:  # Only import for type checking (to avoid circular imports).
     from collections.abc import Callable
@@ -39,6 +42,7 @@ def start_node_server(
     static_worker_ports: list[int] | None = None,
     debug: bool = False,
     on_shutdown: Callable[[], None] | None = None,
+    app_id: int | None = None,
 ) -> tuple[str | None, subprocess.Popen[bytes] | None, int | None]:
     """Launches the Node SSR server as a front proxy.
 
@@ -50,6 +54,7 @@ def start_node_server(
         python_host: the host of the main Python server (default 127.0.0.1).
         static_worker_ports: ports of static file worker processes for round-robin proxying.
         on_shutdown: called when a shutdown signal arrives, before Node is stopped.
+        app_id: the app_id of the Blocks served by the Python server. If given, Node only counts as started once it serves this app_id from Python, so a port that another app took is not reported as this app's.
 
     Returns:
         server_name: the name of the server (default is "localhost")
@@ -82,6 +87,7 @@ def start_node_server(
         static_worker_ports=static_worker_ports or [],
         debug=debug,
         on_shutdown=on_shutdown,
+        app_id=app_id,
     )
 
     return server_name, node_process, node_port
@@ -100,6 +106,7 @@ def start_node_process(
     static_worker_ports: list[int] | None = None,
     debug: bool = False,
     on_shutdown: Callable[[], None] | None = None,
+    app_id: int | None = None,
 ) -> tuple[subprocess.Popen[bytes] | None, int | None]:
     if GRADIO_LOCAL_DEV_MODE:
         return None, 9876
@@ -113,6 +120,7 @@ def start_node_process(
     node_errors: str = ""
     busy_ports: list[int] = []
     attempted_start = False
+    unverified_port: int | None = None
 
     for port in server_ports:
         try:
@@ -180,13 +188,25 @@ def start_node_process(
             # opening its TCP port. Polling HEAD / until it succeeds means the
             # SSR runtime is warm before we return — otherwise the user-facing
             # port is reachable while the first requests 502 as SSR initialises.
-            is_working = verify_server_startup(server_name, port, timeout=30)
+            is_working = verify_server_startup(
+                server_name,
+                port,
+                timeout=30,
+                node_process=node_process,
+                app_id=app_id,
+            )
             if is_working:
                 install_shutdown_handlers(node_process, on_shutdown)
                 return node_process, port
 
             else:
-                # If verification failed, terminate the process and try the next port
+                # Node exits when another app took the port, and the probe can
+                # also reach another app while Node runs on a different address,
+                # so try the next port then. Otherwise another port won't help.
+                port_taken = node_process.poll() is not None or (
+                    app_id is not None
+                    and get_app_id(server_name, port) not in (None, app_id)
+                )
                 node_process.terminate()
                 node_process.wait(timeout=2)
                 # Let the reader finish the lines already in the pipe before we
@@ -195,6 +215,9 @@ def start_node_process(
                     stderr_thread.join(timeout=2)
                 node_errors = "".join(recent_errors).strip() or node_errors
                 node_process = None
+                if not port_taken:
+                    unverified_port = port
+                    break
 
         except OSError:
             busy_ports.append(port)
@@ -212,6 +235,10 @@ def start_node_process(
     print(
         f"Cannot start Node server on any port in the range {server_ports[0]}-{server_ports[-1]}."
     )
+    if unverified_port is not None:
+        print(
+            f"The Node server on port {unverified_port} kept running but did not serve this app in time."
+        )
     if node_errors:
         # Node ran and told us why it couldn't serve requests, so pass that along
         # rather than pointing at the Node installation, which is evidently fine.
@@ -226,7 +253,7 @@ def start_node_process(
             )
         else:
             print(f"No free port found in range {server_ports[0]}-{server_ports[-1]}.")
-    else:
+    elif unverified_port is None:
         print(
             "Please install Node 24 or higher and set the environment variable GRADIO_NODE_PATH to the path of your Node executable."
         )
@@ -262,23 +289,52 @@ def attempt_connection(host: str, port: int) -> bool:
         return False
 
 
-def verify_server_startup(host: str, port: int, timeout: float = 15.0) -> bool:
+def verify_server_startup(
+    host: str,
+    port: int,
+    timeout: float = 15.0,
+    node_process: subprocess.Popen[bytes] | None = None,
+    app_id: int | None = None,
+) -> bool:
     """Polls ``HEAD /`` until the server returns a non-5xx status (or the
     timeout elapses), confirming it can actually serve requests rather than
-    just that its TCP port is open."""
+    just that its TCP port is open.
+
+    Another app can take the port before Node listens on it, so with
+    ``node_process`` this gives up as soon as Node exits, and with ``app_id``
+    the server must also serve this app's id from the Python backend."""
     start_time = time.time()
     while time.time() - start_time < timeout:
+        if node_process is not None and node_process.poll() is not None:
+            return False
         try:
             conn = HTTPConnection(host, port, timeout=2)
             conn.request("HEAD", "/")
             resp = conn.getresponse()
             conn.close()
-            if resp.status < 500:
+            if resp.status < 500 and (
+                app_id is None or get_app_id(host, port) == app_id
+            ):
                 return True
         except Exception:
             pass
         time.sleep(0.2)
     return False
+
+
+def get_app_id(host: str, port: int) -> int | None:
+    """Returns the app_id that the server on this port serves, if it is a Gradio app."""
+    conn = HTTPConnection(host, port, timeout=2)
+    try:
+        conn.request("GET", f"{API_PREFIX}/app_id")
+        resp = conn.getresponse()
+        if resp.status != 200:
+            return None
+        return json.loads(resp.read()).get("app_id")
+    except Exception:
+        return None
+    finally:
+        conn.close()
 
 
 def stop_node_process(
