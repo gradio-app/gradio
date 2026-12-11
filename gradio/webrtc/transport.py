@@ -19,7 +19,7 @@ import queue
 import threading
 import time
 import warnings
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator
 from contextlib import aclosing
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -462,6 +462,7 @@ def api_stream(
     elif (sent := _sent_inputs(fn)) is not None:
         # A generator sent the inputs' values: they are named and typed by
         # what it is sent, `Generator[outputs, inputs, None]`
+        utils.check_stream_generator(fn)
         names, hints, pack_sent = sent
         defaults = getattr(pack_sent, "_field_defaults", {})
         params = [
@@ -943,6 +944,19 @@ def transport_event(
     sends_to_generator = (
         not is_handler_class and mode != "receive" and utils.is_generator_function(fn)
     )
+    sends_to_receiver = (
+        mode == "receive"
+        and not is_handler_class
+        and inspect.isgeneratorfunction(fn)
+        and len(inputs) > 0
+        and not utils.get_positional_input_parameters(fn)
+        and not any(
+            p.kind is p.VAR_POSITIONAL
+            for p in inspect.signature(fn).parameters.values()
+        )
+    )
+    if sends_to_receiver:
+        utils.check_stream_generator(fn)
     if (
         not options.skip_frames
         and stream_every
@@ -975,15 +989,15 @@ def transport_event(
     # returns (or yields) is kept by the stream, so that each call (or value
     # sent to a generator) gets what the previous one returned for it, as each
     # chunk of an HTTP stream does. A handler class keeps its own state, and a
-    # receive-mode generator gets its inputs once. Each entry: the position
-    # among the event's inputs, among the extra inputs, and among the outputs
-    # (None if not kept).
+    # receive-mode generator that takes its inputs as arguments gets them
+    # once. Each entry: the position among the event's inputs, among the
+    # extra inputs, and among the outputs (None if not kept).
     from gradio.components import State
 
     def position(blocks: list, block: Any) -> int | None:
         return next((i for i, b in enumerate(blocks) if b is block), None)
 
-    keeps_state = not is_handler_class and mode != "receive"
+    keeps_state = not is_handler_class and (mode != "receive" or sends_to_receiver)
     carried_states: list[tuple[int, int, int | None]] = []
     for j, block in enumerate(preprocessed_inputs or []):
         k = position(inputs, block)
@@ -1204,9 +1218,55 @@ def transport_event(
 
         return step, generator.aclose
 
+    def receiver_steps(
+        generator: Generator[Any, Any, None], inputs: tuple | list
+    ) -> Generator[Any, Any, None]:
+        """The steps of a receive generator (started with its special
+        arguments) that is sent its inputs; a value sent in replaces the inputs
+        (None keeps them)."""
+        values = list(inputs)
+        # Without a page, gr.State values come unboxed: carry them as a stream does
+        for _, j, out in carried_states:
+            if (
+                out is not None
+                and j < len(values)
+                and not isinstance(values[j], _Carried)
+            ):
+                values[j] = _Carried(values[j], out)
+        try:
+            item = next(generator)
+            if item is None:
+                # Its bare first `yield`, waiting for the inputs
+                item = generator.send(_packed(_unboxed(values), pack_sent))
+            while True:
+                write_back(values, item)
+                sent = yield item
+                if sent is not None:
+                    values = sent
+                item = generator.send(_packed(_unboxed(values), pack_sent))
+        except StopIteration:
+            return
+        finally:
+            generator.close()
+
     handler: Any
     if is_handler_class:
         handler = fn
+    elif sends_to_receiver:
+
+        def generate(*args: Any) -> Any:
+            steps = receiver_steps(fn(*args[: len(fixed)]), args[len(fixed) :])
+            try:
+                item = next(steps)
+                first_step_done()
+                while True:
+                    item = steps.send((yield to_stream_output(item)))
+            except StopIteration:
+                return
+            finally:
+                steps.close()
+
+        handler = generate
     elif mode == "receive":
 
         def generate(*args: Any) -> Any:
@@ -1248,6 +1308,9 @@ def transport_event(
 
     if not is_handler_class and not sends_to_generator:
         wrapper = cast(Any, handler)
+        rest = "inputs"
+        while any(p.name == rest for p in fixed):
+            rest = f"_{rest}"
         wrapper.__signature__ = inspect.Signature(
             [
                 # special_args knows gr.Progress and gr.Cache by their defaults
@@ -1258,7 +1321,11 @@ def transport_event(
                 )
                 for p in fixed
             ]
-            + var_args
+            + (
+                [inspect.Parameter(rest, inspect.Parameter.VAR_POSITIONAL)]
+                if sends_to_receiver
+                else var_args
+            )
         )
         wrapper.__annotations__ = utils.get_type_hints(fn)
         if modality == "video":
@@ -1355,14 +1422,20 @@ def transport_event(
         bound = bind_special_args(fn, request, token)
         if mode == "receive":
             args = await args_once(request, values, None)
-            if not names and not var_args:
+            if not names and not var_args and not sends_to_receiver:
                 # It takes none of the inputs, and is not passed them, as on
                 # the page (see `_check_params`)
                 args = []
             items: Any = (
                 bound(*args)
                 if inspect.isasyncgenfunction(fn)
-                else utils.SyncToAsyncIterator(bound(*args), limiter=launched().limiter)
+                else utils.SyncToAsyncIterator(
+                    # Started with its special arguments only, then sent the inputs
+                    receiver_steps(bound(), args)
+                    if sends_to_receiver
+                    else bound(*args),
+                    limiter=launched().limiter,
+                )
             )
             # Audio comes chunk by chunk; the last output is all of it, as
             # the page would have played it
