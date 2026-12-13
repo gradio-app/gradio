@@ -31,7 +31,7 @@
 
 
 
-Gradio is an open-source Python package for building web applications and APIs for machine learning models or any Python function. With **`gr.App`**, you get FastAPI supercharged for AI and ML workloads — paired with any frontend you want (plain HTML/JS/CSS, React, Svelte, Vue, and more).
+Gradio is an open-source Python package for building web applications and APIs for machine learning models or any Python function. With **`gr.App`**, you get an extremely optimized way to share and demo your models: everything from a backend, routes, and a queue for handling multiple users, to an optional frontend (or bring your own HTML/JS/CSS, React, Svelte, or Vue frontend).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="guides/assets/gr_app_quickstart_dark.gif">
@@ -197,7 +197,7 @@ Learn more in our guide on [the Interface class](https://www.gradio.app/guides/t
 
 Gradio is an entire ecosystem of Python and JavaScript libraries that let you build machine learning applications, or query them programmatically:
 
-* [Server mode](https://www.gradio.app/guides/server-mode) (`gr.App`, formerly `gr.Server`): build web apps with any frontend powered by Gradio's backend — queue, streaming, WebRTC, MCP, ZeroGPU, and Spaces hosting included.
+* [Server mode](https://www.gradio.app/guides/server-mode) (`gr.App`, formerly `gr.Server`): build web apps with any frontend powered by Gradio's backend, with queuing, streaming, WebRTC, MCP, ZeroGPU, and Spaces hosting included.
 * [Gradio Python Client](https://www.gradio.app/guides/getting-started-with-the-python-client) (`gradio_client`): query any Gradio app programmatically in Python.
 * [Gradio JavaScript Client](https://www.gradio.app/guides/getting-started-with-the-js-client) (`@gradio/client`): query any Gradio app programmatically in JavaScript.
 * [Hugging Face Spaces](https://huggingface.co/spaces): the most popular place to host Gradio applications — for free!

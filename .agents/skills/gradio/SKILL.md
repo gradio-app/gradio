@@ -5,13 +5,13 @@ description: Build Gradio web apps, APIs, and ML demos in Python with gr.App (pr
 
 # Gradio
 
-Gradio is a Python library for building web apps, APIs, and ML demos. **`gr.App`** (formerly `gr.Server`) is the primary way to build Gradio apps — it is included in core `pip install gradio` and gives you a FastAPI server with Gradio's queue, SSE/WebRTC streaming, Python/JS clients, MCP tools, ZeroGPU, and Spaces hosting, paired with any frontend you want.
+Gradio is a Python library for building web apps, APIs, and ML demos. **`gr.App`** (formerly `gr.Server`) is the primary way to build Gradio apps. It is included in core `pip install gradio` and gives you a FastAPI server with Gradio's queue, SSE/WebRTC streaming, Python/JS clients, MCP tools, ZeroGPU, and Spaces hosting, paired with any frontend you want.
 
 ## Choosing the Right Approach
 
 - **Default to `gr.App`** for custom apps, custom UIs, custom styling/layouts, full FastAPI control, APIs, or MCP services. Serve your frontend (plain HTML/JS/CSS, React, Svelte, Vue, etc.) as static files mounted at `/` and call `@app.api()` endpoints with `@gradio/client`.
 - **Use `gr.Interface`, `gr.Blocks`, or `gr.ChatInterface`** (requires `pip install "gradio[components]"`) when the user specifically wants a quick Python-only demo built from Gradio's pre-built components.
-- **Treat `gr.HTML` and custom CSS as escape hatches, not the default.** Do not reach for `gr.HTML` or heavy custom CSS overrides to build a custom UI inside `gr.Blocks` — use `gr.App` instead.
+- **Treat `gr.HTML` and custom CSS as escape hatches, not the default.** Do not reach for `gr.HTML` or heavy custom CSS overrides to build a custom UI inside `gr.Blocks`. Use `gr.App` instead.
 
 ## References
 - `references/examples.md` - Illustrative examples showcasing the core Gradio API.
@@ -164,6 +164,6 @@ Prefer `gr.App` whenever a user asks for a custom UI, custom layout, or bespoke 
 
 ## MCP Server
 
-Any Gradio app — whether `gr.App` or `gr.Blocks` — can also be an MCP server: `app.launch(mcp_server=True)` (requires `pip install "gradio[mcp]"`). With `gr.App`, tag functions with `@app.mcp.tool()`. Each MCP tool is served at `/gradio_api/mcp/`, with the tool description and argument schema taken from the function's docstring and type hints, so write both carefully.
+Any Gradio app (whether `gr.App` or `gr.Blocks`) can also be an MCP server: `app.launch(mcp_server=True)` (requires `pip install "gradio[mcp]"`). With `gr.App`, tag functions with `@app.mcp.tool()`. Each MCP tool is served at `/gradio_api/mcp/`, with the tool description and argument schema taken from the function's docstring and type hints, so write both carefully.
 
 See the [full guide](https://www.gradio.app/guides/building-mcp-server-with-gradio).

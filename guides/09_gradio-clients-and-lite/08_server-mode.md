@@ -46,7 +46,7 @@ pip install "gradio[webrtc]"
 
 ## A Minimal Example
 
-Here's the simplest possible `gr.App` — a single API endpoint with no UI:
+Here's the simplest possible `gr.App`: a single API endpoint with no UI:
 
 ```python
 import gradio as gr
