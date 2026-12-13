@@ -39,9 +39,9 @@ Gradio is an open-source Python package for building web applications and APIs f
   <img src="https://github.com/gradio-app/gradio/blob/7.0-dev/guides/assets/gr_app_quickstart_light.gif?raw=true" alt="gr.App quickstart demo" style="padding-bottom: 10px">
 </picture>
 
-#### Why `gr.App` over plain FastAPI?
+#### Why Gradio?
 
-- **10x Faster under heavy ML load:** Two isolated processes (a lightweight gateway + a dedicated model process) keep your frontend responsive while models run. With 50 concurrent CPU-heavy model calls, Gradio 7 stays interactive in **~0.15 s** vs **2.01 s** for plain FastAPI (**>10x faster**).
+- **10x faster than FastAPI under heavy ML load:** `gr.App` runs two isolated processes (a lightweight gateway + a dedicated model process) so your frontend stays responsive while models run. With 50 concurrent CPU-heavy model calls, Gradio 7 stays interactive in **~0.15 s** vs **2.01 s** for plain FastAPI (**>10x faster**).
 - **Omni-queue:** Per-endpoint concurrency limits, batching, live queue ETA, and resumable sessions without any additional setup.
 - **Effortless streaming:** `yield` from Python for SSE token streaming, or pass `transport="webrtc"` for low-latency audio/video.
 - **Instant API, clients & MCP:** One decorator gives you a REST/SSE API, Python and JavaScript clients, and MCP tool support (`mcp_server=True`).
