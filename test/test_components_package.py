@@ -68,7 +68,7 @@ class TestWithoutComponents:
                 import gradio as gr
                 from gradio_client import Client
 
-                app = gr.Server()
+                app = gr.App()
 
                 @app.api(name="hello")
                 def hello(name: str) -> str:
@@ -112,7 +112,7 @@ class TestWithoutComponents:
             summary = collector.get_summary()
             print(summary["phases"]["total"]["p50"], summary["phases"]["total"]["max"])
 
-            app = gr.Server()
+            app = gr.App()
             favicon = os.path.abspath("test/test_files/bus.png")
             _, url, _ = app.launch(
                 prevent_thread_lock=True, executor="thread", pwa=True,
@@ -182,7 +182,7 @@ class TestWithoutComponents:
             print(len(inspect.getmembers(gr)) > 0)
             namespace = {}
             exec("from gradio import *", namespace)
-            print("Server" in namespace, "close_all" in namespace, "Textbox" in namespace)
+            print("App" in namespace, "close_all" in namespace, "Textbox" in namespace)
             """
         )
         assert out.splitlines() == ["False None", "False", "True", "True True False"]

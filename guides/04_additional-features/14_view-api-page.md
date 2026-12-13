@@ -115,7 +115,7 @@ This can also be set with the `GRADIO_RUN_HISTORY` environment variable, which i
 
 ### Runs made through the clients
 
-Calls made with the JavaScript client are recorded in the same way whenever that client runs in a browser, which is how a `gr.Server` app builds up a run history despite having no UI of its own. Pass `record_history: false` to opt a single client out:
+Calls made with the JavaScript client are recorded in the same way whenever that client runs in a browser, which is how a `gr.App` app builds up a run history despite having no UI of its own. Pass `record_history: false` to opt a single client out:
 
 ```js
 const app = await Client.connect("abidlabs/my-app", { record_history: false });

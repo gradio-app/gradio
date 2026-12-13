@@ -1038,7 +1038,7 @@ def transport_event(
         values = values_of(result)
         if len(values) != len(outputs):
             hint = (
-                " A gr.Server endpoint gets its outputs from its return type "
+                " A gr.App endpoint gets its outputs from its return type "
                 "hint, e.g. -> gr.VideoFrame."
                 if not outputs
                 else ""

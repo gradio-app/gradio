@@ -17,7 +17,7 @@ import gradio as gr
 
 HEAVY = ("gradio_components", "numpy", "pandas", "PIL")
 
-app = gr.Server()
+app = gr.App()
 
 
 @app.api(name="add")
@@ -60,7 +60,7 @@ if __name__ == "__main__":
     assert not hasattr(gr, "Textbox")
     namespace: dict = {}
     exec("from gradio import *", namespace)
-    assert "Server" in namespace and "Textbox" not in namespace
+    assert "App" in namespace and "Textbox" not in namespace
     gr.close_all(verbose=False)
 
     loaded = [name for name in HEAVY if name in sys.modules]

@@ -237,7 +237,7 @@ submission.cancel();
 
 ##### Streaming media over WebRTC
 
-In the browser, `submit` also streams media to an endpoint of a `gradio.Server` app registered with `transport="webrtc"` (for example `@app.api(name="flip", transport="webrtc")`). Pass a `MediaStream` for the media parameter. The stream waits for its turn in the endpoint's queue like any submission, then connects:
+In the browser, `submit` also streams media to an endpoint of a `gradio.App` app registered with `transport="webrtc"` (for example `@app.api(name="flip", transport="webrtc")`). Pass a `MediaStream` for the media parameter. The stream waits for its turn in the endpoint's queue like any submission, then connects:
 
 ```ts
 import { Client } from "@gradio/client";
