@@ -216,9 +216,9 @@ class ServerReloader(BaseReloader):
         return "demo"
 
     def resolve_blocks(self, target: Any) -> "Blocks | None":
-        from gradio.server import Server
+        from gradio.server import App as ServerApp
 
-        if isinstance(target, Server):
+        if isinstance(target, ServerApp):
             if target is self.running_app:
                 return self.running_app.blocks
             return (
@@ -227,12 +227,12 @@ class ServerReloader(BaseReloader):
         return target
 
     def swap_server_routes(self, server: Any) -> None:
-        from gradio.server import Server
+        from gradio.server import App as ServerApp
 
         if (
-            not isinstance(server, Server)
+            not isinstance(server, ServerApp)
             or server is self.running_app
-            or not isinstance(self.running_app, Server)
+            or not isinstance(self.running_app, ServerApp)
         ):
             return
         user_route_count = getattr(self.running_app, "_user_route_count", None)

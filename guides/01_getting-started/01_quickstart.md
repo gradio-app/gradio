@@ -3,9 +3,9 @@
 Gradio is an open-source Python package for building web applications and APIs for machine learning models or any Python function. With **`gr.App`**, you get an extremely optimized way to share and demo your models: everything from a backend, routes, and a queue for handling multiple users, to an optional frontend (or bring your own HTML/JS/CSS, React, Svelte, or Vue frontend).
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="guides/assets/gr_app_quickstart_dark.gif">
-  <source media="(prefers-color-scheme: light)" srcset="guides/assets/gr_app_quickstart_light.gif">
-  <img src="guides/assets/gr_app_quickstart_light.gif" alt="gr.App quickstart demo" style="padding-bottom: 10px">
+  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/gradio-app/gradio/blob/7.0-dev/guides/assets/gr_app_quickstart_dark.gif?raw=true">
+  <source media="(prefers-color-scheme: light)" srcset="https://github.com/gradio-app/gradio/blob/7.0-dev/guides/assets/gr_app_quickstart_light.gif?raw=true">
+  <img src="https://github.com/gradio-app/gradio/blob/7.0-dev/guides/assets/gr_app_quickstart_light.gif?raw=true" alt="gr.App quickstart demo" style="padding-bottom: 10px">
 </picture>
 
 ### Why `gr.App` over plain FastAPI?

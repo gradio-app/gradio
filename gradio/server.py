@@ -363,7 +363,7 @@ class App(RoutesApp):
         resume_sessions: bool | None = None,
         executor: Literal["thread", "process"] | None = None,
         replicas: int | Literal["auto"] | None = None,
-    ) -> tuple[App, str, str]:
+    ) -> tuple[RoutesApp, str, str]:
         """Launch the Gradio API server (Server mode).
 
         Parameters match ``Blocks.launch()``; see that method for full descriptions.
