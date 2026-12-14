@@ -55,7 +55,7 @@ from typing import (
 import anyio
 import gradio_client.utils as client_utils
 import httpx
-import orjson
+import meteorjson
 from gradio_client.documentation import document
 from gradio_client.exceptions import AppError
 from packaging import version
@@ -470,14 +470,14 @@ def deep_equal(a: Any, b: Any) -> bool:
     """
     Deep equality check for component values.
 
-    Prefer orjson for performance and compatibility with numpy arrays/dataframes/torch tensors.
-    If objects are not serializable by orjson, fall back to regular equality check.
+    Prefer meteorjson for performance and compatibility with numpy arrays/dataframes/torch tensors.
+    If objects are not serializable by meteorjson, fall back to regular equality check.
     """
 
     def _serialize(a: Any) -> bytes:
-        return orjson.dumps(
+        return meteorjson.dumps(
             a,
-            option=orjson.OPT_SERIALIZE_NUMPY | orjson.OPT_PASSTHROUGH_DATETIME,
+            option=meteorjson.OPT_SERIALIZE_NUMPY | meteorjson.OPT_PASSTHROUGH_DATETIME,
         )
 
     try:
