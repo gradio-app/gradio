@@ -111,8 +111,11 @@ export class Client {
 	abort_controller: AbortController | null = null;
 	stream_instance: EventSource | null = null;
 	own_stream_controllers: Set<AbortController> = new Set();
-	own_stream_handovers: Set<() => void> = new Set();
-	private hidden_at: number | null = null;
+	own_stream_handovers: Set<(since?: number) => void> = new Set();
+	private wake_timer: ReturnType<typeof setTimeout> | null = null;
+	shared_stream_activity = 0;
+	private heartbeat_activity = 0;
+	received_generations = new Map<string, number>();
 	private lifecycle_cleanups: (() => void)[] = [];
 	current_payload: any;
 
@@ -449,20 +452,27 @@ export class Client {
 		if (typeof document !== "undefined") {
 			const on_visibility_change = (): void => {
 				if (document.visibilityState === "hidden") {
-					this.hidden_at = Date.now();
+					if (this.wake_timer) clearTimeout(this.wake_timer);
 					if (this.options.resume_sessions) {
 						set_session_in_use(false);
 						void this.session_store.flush();
 					}
 					return;
 				}
-				const was_hidden_ms =
-					this.hidden_at !== null ? Date.now() - this.hidden_at : 0;
-				this.hidden_at = null;
 				if (this.options.resume_sessions) {
 					set_session_in_use(true);
 				}
-				this.recover_connections(was_hidden_ms >= 1000);
+				this.recover_connections();
+				// Give a healthy reader time to receive a message or heartbeat.
+				const since = Date.now();
+				if (this.wake_timer) clearTimeout(this.wake_timer);
+				this.wake_timer = setTimeout(
+					() => {
+						this.wake_timer = null;
+						this.recover_connections(true, since);
+					},
+					2 * (this.config?.heartbeat_interval ?? 15) * 1000
+				);
 			};
 			document.addEventListener("visibilitychange", on_visibility_change);
 			this.lifecycle_cleanups.push(() =>
@@ -473,7 +483,6 @@ export class Client {
 		if (typeof window !== "undefined") {
 			const on_pageshow = (event: PageTransitionEvent): void => {
 				if (!event.persisted) return;
-				this.hidden_at = null;
 				if (this.options.resume_sessions) {
 					set_session_in_use(true);
 				}
@@ -497,7 +506,7 @@ export class Client {
 	 * coming back online), reattaches active streams so half-open mobile sockets
 	 * deliver progress or completed outputs right away.
 	 */
-	recover_connections(force_reopen = false): void {
+	recover_connections(force_reopen = false, inactive_since?: number): void {
 		if (this.closed || !this.config) return;
 
 		if (this.heartbeat_wanted) {
@@ -505,7 +514,12 @@ export class Client {
 				clearTimeout(this.heartbeat_retry_timer);
 				this.heartbeat_retry_timer = null;
 			}
-			if (force_reopen && this.heartbeat_event) {
+			if (
+				force_reopen &&
+				(inactive_since === undefined ||
+					this.heartbeat_activity < inactive_since) &&
+				this.heartbeat_event
+			) {
 				this.heartbeat_controller?.abort();
 				this.heartbeat_controller = null;
 				this.heartbeat_event = null;
@@ -517,10 +531,11 @@ export class Client {
 		}
 
 		if (!this.options.resume_sessions) return;
+		if ((this.config.queue_resume_ttl ?? 1) <= 0) force_reopen = false;
 
 		if (force_reopen && this.own_stream_handovers.size > 0) {
 			const handovers = [...this.own_stream_handovers];
-			handovers.forEach((handover) => handover());
+			handovers.forEach((handover) => handover(inactive_since));
 		}
 
 		const has_active_events =
@@ -533,11 +548,15 @@ export class Client {
 			this.stream_reconnect_timer = null;
 			this.stream_reconnect_attempts = 0;
 			void this.open_stream();
-		} else if (force_reopen && this.stream_status.open) {
+		} else if (
+			force_reopen &&
+			this.stream_status.open &&
+			(inactive_since === undefined ||
+				this.shared_stream_activity < inactive_since)
+		) {
 			close_stream(this.stream_status, this.abort_controller);
 			this.unclosed_events.forEach((event_id) => {
 				this.events_to_resume.add(event_id);
-				delete this.pending_diff_streams[event_id];
 			});
 			this.stream_reconnect_attempts = 0;
 			void this.open_stream();
@@ -590,10 +609,14 @@ export class Client {
 		// streams have been opened. The response is not parsed. Ref: https://github.com/gradio-app/gradio/pull/7974#discussion_r1557717540
 		const controller = new AbortController();
 		const opened_at = Date.now();
+		this.heartbeat_activity = opened_at;
 		this.heartbeat_controller = controller;
 		this.heartbeat_event = this.stream(heartbeat_url, controller, (error) =>
 			this.heartbeat_closed(controller, opened_at, error)
 		);
+		this.heartbeat_event.onmessage = () => {
+			this.heartbeat_activity = Date.now();
+		};
 	}
 
 	// Backoff as in the Python client's heartbeat (#13928), but the first
@@ -716,6 +739,8 @@ export class Client {
 		this.lifecycle_cleanups.forEach((cleanup) => cleanup());
 		this.lifecycle_cleanups = [];
 		this.own_stream_handovers.clear();
+		if (this.wake_timer) clearTimeout(this.wake_timer);
+		this.received_generations.clear();
 		if (this.stream_reconnect_timer) {
 			clearTimeout(this.stream_reconnect_timer);
 			this.stream_reconnect_timer = null;

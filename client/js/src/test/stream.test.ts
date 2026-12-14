@@ -182,6 +182,29 @@ describe("open_stream", () => {
 		).toEqual(["event-1"]);
 	});
 
+	it.skipIf(typeof document === "undefined")(
+		"keeps a responsive stream across a tab switch",
+		async () => {
+			vi.useFakeTimers();
+			app.options.resume_sessions = true;
+			app.unclosed_events.add("event-1");
+			await app.open_stream();
+			const visibility = vi.spyOn(document, "visibilityState", "get");
+			visibility.mockReturnValue("hidden");
+			document.dispatchEvent(new Event("visibilitychange"));
+			vi.advanceTimersByTime(2000);
+			visibility.mockReturnValue("visible");
+			document.dispatchEvent(new Event("visibilitychange"));
+			expect(app.stream).toHaveBeenCalledTimes(1);
+			await app.stream_instance!.onmessage!({
+				data: JSON.stringify({ msg: "heartbeat" })
+			} as MessageEvent);
+			vi.advanceTimersByTime(30000);
+			expect(app.stream).toHaveBeenCalledTimes(1);
+			app.close();
+		}
+	);
+
 	it("should immediately reconnect a backing-off stream and reopen a stale stream on wake-up", async () => {
 		vi.useFakeTimers();
 		vi.spyOn(console, "error").mockImplementation(() => {});
@@ -204,6 +227,16 @@ describe("open_stream", () => {
 		expect(app.stream_reconnect_timer).toBeNull();
 		expect(app.stream).toHaveBeenCalledTimes(2);
 		expect(app.stream_status.open).toBe(true);
+
+		// A stream that delivered a heartbeat after the page woke stays open.
+		app.recover_connections(true, app.shared_stream_activity);
+		expect(app.stream).toHaveBeenCalledTimes(2);
+
+		// An explicit handover would cancel a job with no resume window.
+		app.config!.queue_resume_ttl = 0;
+		app.recover_connections(true);
+		expect(app.stream).toHaveBeenCalledTimes(2);
+		app.config!.queue_resume_ttl = 3600;
 
 		// Force-reopening (e.g. after returning from mobile background / online)
 		// reattaches with resume_event_id even if the previous fetch stream never errored

@@ -265,7 +265,9 @@ class OwnEventStreamResponse(StreamingResponse):
         super().__init__(self.stream(), media_type="text/event-stream")
 
     async def stream(self) -> AsyncIterator[str]:
-        messages = self.queue.pending_messages_per_event[self.event_id]
+        messages = self.queue.pending_messages_per_event.get(self.event_id)
+        if messages is None:
+            return
         heartbeat_rate = utils.get_heartbeat_rate()
         while True:
             if self.event_id not in self.queue.pending_messages_per_event:
@@ -273,9 +275,9 @@ class OwnEventStreamResponse(StreamingResponse):
             try:
                 message = await asyncio.wait_for(messages.get(), timeout=heartbeat_rate)
             except TimeoutError:
-                if self.event_id not in self.queue.pending_messages_per_event:
-                    return
                 message = HeartbeatMessage()
+            if self.event_id not in self.queue.pending_messages_per_event:
+                return
             if self.queue.stopped:
                 message = UnexpectedErrorMessage(
                     message="Server stopped unexpectedly.", success=False
@@ -298,6 +300,12 @@ class OwnEventStreamResponse(StreamingResponse):
 
     async def close(self) -> None:
         queue = self.queue
+        if self.event_id not in queue.pending_messages_per_event:
+            # A live reader already took ownership. Closing this response only
+            # releases its attachment, even when disconnected jobs have no TTL.
+            if self.acknowledges:
+                await queue.mark_session_detached(self.session_hash)
+            return
         if not self.finished and self.acknowledges and queue.resume_ttl > 0:
             queue.move_to_session_stream(self.event_id, self.session_hash)
         else:
@@ -490,6 +498,9 @@ class App(FastAPI):
 
     def mark_session_closed(self, session_hash: str) -> None:
         """The session's page went away, so its state is deleted after a while."""
+        for run in self.get_blocks().pending_streams.pop(session_hash, {}).values():
+            for stream in run.values():
+                stream.end_stream()
         if session_hash in self.state_holder.session_data:
             self.state_holder.session_data[session_hash].is_closed = True
         if self.session_listener is not None:
@@ -1807,13 +1818,6 @@ class App(FastAPI):
                 # This will mark the state to be deleted in an hour
                 app.mark_session_closed(session_hash)
                 caching.clear_session_caches(session_hash)
-                # Streams only; diff state is dropped by the queue when
-                # the run ends
-                for run in (
-                    app.get_blocks().pending_streams.pop(session_hash, {}).values()
-                ):
-                    for stream in run.values():
-                        stream.end_stream()
                 for fn_index in unload_fn_indices:
                     await route_utils.call_process_api(
                         app=app,
@@ -1826,6 +1830,10 @@ class App(FastAPI):
 
             async def iterator():
                 app.heartbeat_sessions[session_hash] += 1
+                if resumable := app.get_blocks()._queue.resumable_sessions.get(
+                    session_hash
+                ):
+                    resumable.unload_request = None
                 app.reopen_session(session_hash)
                 stop_stream_task = asyncio.create_task(app.stop_event.wait())
                 while True:
@@ -2224,53 +2232,53 @@ class App(FastAPI):
             blocks = app.get_blocks()
             heartbeat_rate = utils.get_heartbeat_rate()
 
-            if resume_event_ids:
-                blocks._queue.resume_session(session_hash, resume_event_ids)
-
-            async def heartbeat():
-                while blocks.is_running:
-                    await asyncio.sleep(heartbeat_rate)
-                    # It's possible the event has finished by the time
-                    # the heartbeat wakes up
-                    queue = blocks._queue.pending_messages_per_session.get(session_hash)
-                    if queue:
-                        await queue.put(HeartbeatMessage())
-
             async def sse_stream(request: fastapi.Request):
+                queue = blocks._queue
                 if acknowledgements:
-                    blocks._queue.mark_session_attached(session_hash)
+                    queue.mark_session_attached(session_hash)
+                if resume_event_ids:
+                    queue.resume_session(session_hash, resume_event_ids)
+                messages = queue.pending_messages_per_session.get(session_hash)
+
+                async def heartbeat():
+                    while blocks.is_running and messages is not None:
+                        await asyncio.sleep(heartbeat_rate)
+                        await messages.put(HeartbeatMessage())
+
                 heartbeat_task = asyncio.create_task(heartbeat())
                 remaining_resume_event_ids = set(resume_event_ids or [])
+
+                def owns_stream() -> bool:
+                    return (
+                        queue.pending_messages_per_session.get(session_hash) is messages
+                    )
 
                 async def close_session() -> None:
                     if acknowledgements:
                         await blocks._queue.mark_session_detached(session_hash)
-                    else:
-                        await blocks._queue.delete_session(session_hash)
+                    elif owns_stream():
+                        await queue.delete_session(session_hash)
 
                 try:
                     while True:
                         if await request.is_disconnected():
                             await close_session()
-                            heartbeat_task.cancel()
                             return
 
-                        if (
-                            session_hash
-                            not in blocks._queue.pending_messages_per_session
-                        ):
+                        if messages is None:
                             raise HTTPException(
                                 status_code=status.HTTP_404_NOT_FOUND,
                             )
 
                         message = None
                         try:
-                            messages = blocks._queue.pending_messages_per_session[
-                                session_hash
-                            ]
                             message = await asyncio.wait_for(messages.get(), timeout=10)
                         except TimeoutError:
                             pass
+
+                        if not owns_stream():
+                            await close_session()
+                            return
 
                         if blocks._queue.stopped:
                             message = UnexpectedErrorMessage(
@@ -2281,6 +2289,9 @@ class App(FastAPI):
                             response = process_msg(message)
                             if response is not None:
                                 yield response
+                                if not owns_stream():
+                                    await close_session()
+                                    return
                             if (
                                 isinstance(message, UnexpectedErrorMessage)
                                 and message.session_not_found
@@ -2329,15 +2340,11 @@ class App(FastAPI):
                                     await blocks._queue.mark_session_detached(
                                         session_hash
                                     )
-                                else:
-                                    blocks._queue.resumable_sessions.pop(
-                                        session_hash, None
-                                    )
-                                heartbeat_task.cancel()
+                                elif owns_stream():
+                                    queue.resumable_sessions.pop(session_hash, None)
                                 return
                 except asyncio.CancelledError:
                     await close_session()
-                    heartbeat_task.cancel()
                     raise
                 except BaseException as e:
                     message = UnexpectedErrorMessage(
@@ -2348,8 +2355,9 @@ class App(FastAPI):
                     await close_session()
                     if response is not None:
                         yield response
-                    heartbeat_task.cancel()
                     raise e
+                finally:
+                    heartbeat_task.cancel()
 
             return StreamingResponse(
                 sse_stream(request),

@@ -232,6 +232,13 @@ describe("sse_v4: one request per event", () => {
 			resume_sessions: true
 		});
 		const resumed_urls: URL[] = [];
+		const generating = (data: unknown) => ({
+			msg: "process_generating",
+			event_id: "ev-mobile",
+			success: true,
+			output: { data: [data], is_generating: true }
+		});
+		const prefix = [generating("a"), generating([["append", [], "b"]])];
 		server.use(
 			http.post(`${direct_space_url}/queue/join`, () =>
 				event_stream(
@@ -242,7 +249,8 @@ describe("sse_v4: one request per event", () => {
 							rank: 0,
 							queue_size: 1
 						},
-						{ msg: "process_starts", event_id: "ev-mobile" }
+						{ msg: "process_starts", event_id: "ev-mobile" },
+						...prefix
 					],
 					true
 				)
@@ -251,6 +259,8 @@ describe("sse_v4: one request per event", () => {
 				resumed_urls.push(new URL(request.url));
 				return event_stream([
 					{ msg: "process_starts", event_id: "ev-mobile" },
+					...prefix,
+					generating([["append", [], "c"]]),
 					{
 						msg: "process_completed",
 						event_id: "ev-mobile",
@@ -272,6 +282,9 @@ describe("sse_v4: one request per event", () => {
 		const consumer = collect(iterator);
 
 		// Simulate returning to the tab after mobile backgrounding / network switch
+		await vi.waitFor(() =>
+			expect(app.received_generations.get("ev-mobile")).toBe(2)
+		);
 		app.recover_connections(true);
 
 		const events = await within(
@@ -284,7 +297,7 @@ describe("sse_v4: one request per event", () => {
 		]);
 		expect(
 			events.filter((event) => event.type === "data").map((e) => e.data)
-		).toEqual([["recovered"]]);
+		).toEqual([["a"], ["ab"], ["abc"], ["recovered"]]);
 		expect(events.at(-1)).toMatchObject({ type: "status", stage: "complete" });
 		app.close();
 	});

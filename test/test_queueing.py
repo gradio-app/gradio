@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import fastapi
 import gradio_client as grc
@@ -492,7 +492,8 @@ def test_expired_detached_session_is_fully_cleaned_up():
         demo.close()
 
 
-def test_expired_session_runs_unload_after_its_events_are_gone():
+@pytest.mark.parametrize("acknowledge", [False, True])
+def test_deferred_session_runs_unload_after_its_events_are_gone(acknowledge):
     # A job that finished while nobody was watching leaves no event to take a
     # request from, so the queue keeps the heartbeat's one for `unload`.
     unloaded = threading.Event()
@@ -515,6 +516,8 @@ def test_expired_session_runs_unload_after_its_events_are_gone():
                 "client": ("127.0.0.1", 1234),
             }
         )
+        segment_stream = Mock()
+        demo.pending_streams["finished_session"] = {"run": {0: segment_stream}}
         queue.pending_event_ids_session["finished_session"] = {"done-event"}
         queue.remember_unload_request(
             "finished_session",
@@ -522,8 +525,11 @@ def test_expired_session_runs_unload_after_its_events_are_gone():
             None,
             f"{API_PREFIX}/heartbeat/finished_session",
         )
-        queue.resumable_sessions["finished_session"].expires_at = 0
-        asyncio.run(queue.clean_expired_detached_sessions())
+        if acknowledge:
+            asyncio.run(queue.acknowledge_event("done-event"))
+        else:
+            queue.resumable_sessions["finished_session"].expires_at = 0
+            asyncio.run(queue.clean_expired_detached_sessions())
 
         # The server's own queue loop may have picked the session up first, in
         # the background, so wait for it to be done
@@ -534,6 +540,8 @@ def test_expired_session_runs_unload_after_its_events_are_gone():
         ):
             time.sleep(0.05)
         assert unloaded.is_set()
+        segment_stream.end_stream.assert_called_once()
+        assert "finished_session" not in demo.pending_streams
         assert "finished_session" not in queue.resumable_sessions
     finally:
         demo.close()
@@ -787,7 +795,13 @@ class TestOwnEventStream:
         finally:
             demo.close()
 
-    def test_resuming_while_own_stream_still_open_hands_over_to_session_stream(self):
+    @pytest.mark.parametrize("ttl", ["0", "3600"])
+    @pytest.mark.parametrize("own_stream", [True, False])
+    def test_resuming_while_original_stream_still_open(
+        self, monkeypatch, ttl, own_stream
+    ):
+        monkeypatch.setenv("GRADIO_QUEUE_SESSION_RESUME_TTL", ttl)
+        monkeypatch.setenv("GRADIO_HEARTBEAT_INTERVAL", "0.1")
         gate = threading.Event()
 
         def slow(x):
@@ -797,15 +811,28 @@ class TestOwnEventStream:
         with gr.Blocks() as demo:
             t, out = gr.Textbox(), gr.Textbox()
             gr.Button().click(slow, t, out)
-        demo.launch(prevent_thread_lock=True)
+        demo.launch(prevent_thread_lock=True, executor="thread")
         try:
-            # Keep the original sse_v4 request open (simulating a half-open
-            # mobile socket whose FIN never reached the server) while the
-            # client reconnects on /queue/data?resume_event_id=...
-            with self.join(
-                demo, ["mobile"], "halfopen", params={"acknowledgements": "true"}
-            ) as stale:
-                started = self.read(stale.iter_lines(), until="process_starts")
+            api = f"{demo.local_url.rstrip('/')}{API_PREFIX}"
+            params = {"acknowledgements": "true", "session_hash": "halfopen"}
+            if own_stream:
+                original = self.join(demo, ["mobile"], "halfopen", params=params)
+            else:
+                httpx2.post(
+                    f"{api}/queue/join",
+                    json={
+                        "data": ["mobile"],
+                        "fn_index": 0,
+                        "session_hash": "halfopen",
+                    },
+                ).raise_for_status()
+                original = httpx2.stream(
+                    "GET", f"{api}/queue/data", params=params, timeout=10
+                )
+            # Keep the iterator alive while the replacement request takes over.
+            with original as stale:
+                stale_lines = stale.iter_lines()
+                started = self.read(stale_lines, until="process_starts")
                 event_id = started[-1]["event_id"]
                 with httpx2.stream(
                     "GET",
@@ -817,6 +844,8 @@ class TestOwnEventStream:
                     },
                     timeout=10,
                 ) as resumed:
+                    # The superseded reader exits before the job completes.
+                    assert all("process_completed" not in line for line in stale_lines)
                     gate.set()
                     messages = self.read(
                         resumed.iter_lines(), until="process_completed"
@@ -838,8 +867,11 @@ def test_has_resumable_events_tracks_own_stream_and_unacknowledged_history():
     queue.event_ids_to_events["e1"] = type(
         "E", (), {"session_hash": "s", "own_stream": True}
     )()
+    assert not queue.has_resumable_events("s")  # non-acknowledging client
+    queue.mark_session_attached("s")
     assert queue.has_resumable_events("s")
     queue.event_ids_to_events.pop("e1")
+    asyncio.run(queue.mark_session_detached("s"))
     assert not queue.has_resumable_events("s")
 
     # Finished-but-unacknowledged event waiting in resumable history
