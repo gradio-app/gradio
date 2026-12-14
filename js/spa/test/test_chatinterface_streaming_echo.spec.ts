@@ -100,6 +100,19 @@ for (const test_case of cases) {
 	});
 }
 
+test("the chat launcher offers the submitted message through the public chat API", async ({
+	page
+}) => {
+	await page.getByPlaceholder("Type a message...").fill("hello launcher");
+	await page.locator(".submit-button").click();
+	const launcher = page.locator("gradio-launcher");
+	await launcher.getByText("Run /chat from code").click();
+	await expect(launcher.locator("pre")).toContainText(
+		'message="hello launcher"'
+	);
+	await expect(launcher.locator("pre")).toContainText('api_name="/chat"');
+});
+
 test("test stopping generation", async ({ page }) => {
 	const submit_button = page.locator(".submit-button");
 	const textbox = page.getByPlaceholder("Type a message...");

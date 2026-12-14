@@ -102,6 +102,14 @@ Open `http://localhost:7860` and you get your page, which calls the `hello` endp
 
 Because the page connects with the JavaScript client, it also gets the Gradio launcher (`<gradio-launcher>`): a small tab in the bottom-right corner that shows the page's running and queued calls, and after a call, the code to make the same call from Python, JavaScript, cURL or an MCP client. Users can move the tab to the bottom-left corner from its menu if it overlaps page controls. Pass `footer_links=[]` to `launch()` to turn it off for the app, `Client.connect(location.origin, { launcher: false })` to leave it off one page, or hide it in CSS with `gradio-launcher { display: none; }`.
 
+Choose the default corner and keep background calls out of the launcher when connecting your frontend. A visitor's choice of corner is saved for future visits to the app.
+
+```js
+const client = await Client.connect(location.origin, {
+  launcher: { position: "bottom-left", exclude: ["/whoami"] }
+});
+```
+
 ### Why static files?
 
 By default (outside of notebooks), a Gradio app runs in two processes:

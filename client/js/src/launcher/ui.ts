@@ -14,12 +14,16 @@
  * the launcher opens them with a "gradio:launcher" window event.
  */
 
+import { is_automatic_run } from "../utils/run_history";
+
 export interface LauncherOptions {
 	/** The footer_links items to show: "api", "gradio", "settings", "runs" */
 	links: string[];
 	/** The app's root URL */
 	root: string;
 	mode: "blocks" | "server";
+	position?: "bottom-left" | "bottom-right";
+	exclude?: string[];
 }
 
 export interface Launcher {
@@ -40,10 +44,11 @@ export function create_launcher(
 
 	const MAX_FINISHED = 5;
 	const PEEK_MS = 7000;
-	const SIDE_KEY = "gradio:launcher-side";
-	let initial_side = "right";
+	const SIDE_KEY = "gradio:launcher-side:" + OPTIONS.root.replace(/\/+$/, "");
+	let initial_side = OPTIONS.position === "bottom-left" ? "left" : "right";
 	try {
-		if (sessionStorage.getItem(SIDE_KEY) === "left") initial_side = "left";
+		const saved = localStorage.getItem(SIDE_KEY);
+		if (saved === "left" || saved === "right") initial_side = saved;
 	} catch (err) {}
 	const state = {
 		events: new Map(), // event_id -> event
@@ -67,30 +72,6 @@ export function create_launcher(
 		enter: false // play the panel's opening animation on the next render
 	};
 
-	function event_for(id) {
-		let ev = state.events.get(id);
-		if (!ev) {
-			ev = {
-				id,
-				fn: null,
-				data: [],
-				session: null,
-				status: "queued",
-				rank: null,
-				size: null,
-				queued_at: Date.now(),
-				started_at: null,
-				ended_at: null,
-				progress: null,
-				error: null,
-				automatic: false,
-				hidden: false
-			};
-			state.events.set(id, ev);
-		}
-		return ev;
-	}
-
 	function prune_finished() {
 		const completed = [...state.events.values()]
 			.filter(
@@ -101,9 +82,7 @@ export function create_launcher(
 			)
 			.sort((a, b) => (b.ended_at || 0) - (a.ended_at || 0));
 		const keep = new Set(
-			completed
-				.filter((e) => !e.hidden && e.status !== "cancelled")
-				.slice(0, MAX_FINISHED)
+			completed.filter((e) => e.status !== "cancelled").slice(0, MAX_FINISHED)
 		);
 		if (state.lastRun) keep.add(state.lastRun);
 		const now = Date.now();
@@ -114,47 +93,33 @@ export function create_launcher(
 		}
 	}
 
-	const AUTOMATIC_EVENTS = new Set(["tick", "load"]);
-	function is_automatic_dep(ev, trigger_id) {
-		const dep = dependency(ev);
-		if (!dep || trigger_id == null) return false;
-		const deps = (state.config && state.config.dependencies) || [];
-		let original = dep;
-		for (let i = 0; i < 100 && original.trigger_after != null; i++) {
-			const parent = deps.find((d) => d.id === original.trigger_after);
-			if (!parent) break;
-			original = parent;
-		}
-		const events = (original.targets || [])
-			.filter(([id]) => id === trigger_id)
-			.map(([, event]) => event);
-		return (
-			events.length > 0 && events.every((event) => AUTOMATIC_EVENTS.has(event))
-		);
-	}
-
 	function on_join(root, body, event_id) {
-		state.root = state.root || root;
-		const ev = event_for(event_id);
-		ev.fn = body.fn_index;
-		ev.data = body.data || [];
-		ev.session = body.session_hash;
-		ev.automatic =
-			typeof body.automatic === "boolean"
-				? body.automatic
-				: is_automatic_dep(ev, body.trigger_id);
-		ev.hidden =
-			typeof body.hidden === "boolean"
-				? body.hidden
-				: BLOCKS && dependency(ev)?.show_progress === "hidden";
-		load_config();
+		if (root !== state.root || state.events.has(event_id)) return;
+		const ev = {
+			id: event_id,
+			fn: body.fn_index,
+			data: body.data,
+			status: "queued",
+			queued_at: Date.now()
+		};
+		const dep = dependency(ev);
+		if (
+			!dep ||
+			(BLOCKS && dep.show_progress === "hidden") ||
+			is_automatic_run(state.config.dependencies, dep, body.trigger_id)
+		)
+			return;
+		ev.fn = dep.launcher_api ?? dep.id;
+		const name = public_api_name(ev);
+		if (!name || OPTIONS.exclude?.includes("/" + name)) return;
+		state.events.set(event_id, ev);
 		render();
 	}
 
 	function on_message(msg) {
 		if (!msg || !msg.event_id || !msg.msg) return;
-		const ev = event_for(msg.event_id);
-		if (ev.status === "cancelled") return;
+		const ev = state.events.get(msg.event_id);
+		if (!ev || ["done", "failed", "cancelled"].includes(ev.status)) return;
 		switch (msg.msg) {
 			case "cancelled":
 				ev.status = "cancelled";
@@ -193,26 +158,25 @@ export function create_launcher(
 				if (msg.success === false || out.error) {
 					ev.status = "failed";
 					ev.error = (out.error && String(out.error)) || "Error";
-					if (!ev.hidden) state.unseen = "err";
+					if (!state.open) state.unseen = "err";
 				} else {
 					ev.status = "done";
-					if (!ev.hidden && !ev.automatic) {
-						if (public_api_name(ev)) {
-							state.lastRun = ev;
-							if (!state.open) state.peekUntil = Date.now() + PEEK_MS;
-							state.peekPending = true;
-						}
+					if (ev.data) state.lastRun = ev;
+					if (!state.open && ev.data) {
+						state.peekUntil = Date.now() + PEEK_MS;
+						state.peekPending = true;
 						if (state.unseen !== "err") state.unseen = "done";
 					}
 				}
 				prune_finished();
 				break;
 			}
+			case "broken_connection":
 			case "unexpected_error":
 				ev.status = "failed";
 				ev.error = msg.message || "Unexpected error";
 				ev.ended_at = Date.now();
-				if (!ev.hidden) state.unseen = "err";
+				if (!state.open) state.unseen = "err";
 				prune_finished();
 				break;
 			default:
@@ -258,7 +222,7 @@ export function create_launcher(
 	}
 	function dependency(ev) {
 		const deps = (state.config && state.config.dependencies) || [];
-		return deps.find((d) => d.id === ev.fn) || deps[ev.fn] || null;
+		return deps.find((d) => d.id === ev.fn) || null;
 	}
 	function dep_name(ev) {
 		if (ev.status === "example" && ev.api_name) return ev.api_name;
@@ -711,13 +675,11 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 
 	const active = () =>
 		[...state.events.values()].filter(
-			(e) => !e.hidden && (e.status === "queued" || e.status === "running")
+			(e) => e.status === "queued" || e.status === "running"
 		);
 	const finished = () =>
 		[...state.events.values()]
-			.filter(
-				(e) => !e.hidden && (e.status === "done" || e.status === "failed")
-			)
+			.filter((e) => e.status === "done" || e.status === "failed")
 			.sort((a, b) => b.ended_at - a.ended_at)
 			.slice(0, MAX_FINISHED);
 
@@ -746,7 +708,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		}
 		return `<div class="ev"><span class="st ok">${I.check}</span><div class="body">
       <div class="l1"><code>${esc(label(e))}</code><span class="t">${ago(e.ended_at)} · ${dur(e.ended_at - (e.started_at || e.queued_at))}</span></div></div>
-      ${public_api_name(e) ? `<button class="go" data-code="${esc(e.id)}">Code</button>` : ""}</div>`;
+      ${e.data && public_api_name(e) ? `<button class="go" data-code="${esc(e.id)}">Code</button>` : ""}</div>`;
 	}
 
 	function list_view() {
@@ -814,7 +776,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
       <div class="pad"><div class="meta">${meta}</div>
       <div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${k === state.tab ? "on" : ""}">${l}</button>`).join("")}</div>
       <div class="codebox"><pre>${esc(text)}</pre><button class="copy${state.copied ? " done" : ""}" data-act="copy">${state.copied ? I.check + "Copied" : I.copy + "Copy"}</button></div>
-      <div class="pf"><span>Uses your inputs from this run</span>${BLOCKS && LINKS.includes("api") ? `<button data-act="docs">Full API docs →</button>` : ""}</div></div></div>`;
+      <div class="pf"><span>${ev.status === "example" ? "Example inputs" : "Uses your inputs from this run"}</span>${BLOCKS && LINKS.includes("api") ? `<button data-act="docs">Full API docs →</button>` : ""}</div></div></div>`;
 	}
 
 	function tab_html() {
@@ -862,6 +824,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 	}
 
 	let scheduled = false;
+	let last_html = "";
 	function render() {
 		if (scheduled) return;
 		scheduled = true;
@@ -875,7 +838,24 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			if (state.enter)
 				pop = pop.replace('<div class="pop', '<div class="pop enter');
 			state.enter = false;
-			root_el.innerHTML = `<div class="scrim${state.open ? " show" : ""}" data-act="close"></div>${pop}${tab_html()}`;
+			const html = `<div class="scrim${state.open ? " show" : ""}" data-act="close"></div>${pop}${tab_html()}`;
+			if (html === last_html) return;
+			last_html = html;
+			const focused = shadow.activeElement;
+			root_el.innerHTML = html;
+			// Status updates replace the markup, including the focused control.
+			if (focused) {
+				const key = ["data-tab", "data-code", "data-act", "href"].find((attr) =>
+					focused.hasAttribute(attr)
+				);
+				const selector =
+					key &&
+					`${focused.localName}[${key}="${window.CSS.escape(focused.getAttribute(key))}"]`;
+				(
+					(selector && root_el.querySelector(selector)) ||
+					root_el.querySelector(".tab")
+				)?.focus({ preventScroll: true });
+			}
 		});
 	}
 
@@ -935,7 +915,9 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			const text = snippet(state.codeEvent, state.tab);
 			try {
 				await navigator.clipboard.writeText(text);
-			} catch (err) {}
+			} catch (err) {
+				return;
+			}
 			state.copied = true;
 			setTimeout(() => ((state.copied = false), render()), 1600);
 		} else if (act === "api" || act === "docs") {
@@ -957,7 +939,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		} else if (act === "move") {
 			state.side = state.side === "left" ? "right" : "left";
 			try {
-				sessionStorage.setItem(SIDE_KEY, state.side);
+				localStorage.setItem(SIDE_KEY, state.side);
 			} catch (err) {}
 			apply_side();
 		}
@@ -991,7 +973,11 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			state.peekPending = false;
 			if (!state.open) state.peekUntil = Date.now() + PEEK_MS;
 		}
-		if (active().length || state.peekUntil || state.open) {
+		if (
+			active().length ||
+			state.peekUntil ||
+			(state.open && state.view === "list")
+		) {
 			if (state.peekUntil && state.peekUntil < Date.now()) state.peekUntil = 0;
 			render();
 		}

@@ -18,7 +18,7 @@ from gradio import routes, utils
 from gradio.blocks import Blocks
 from gradio.components.base import Component, get_component_instance
 from gradio.components.state import State
-from gradio.context import LocalContext
+from gradio.context import LocalContext, get_blocks_context
 from gradio.events import Dependency, EditData, SelectData
 from gradio.helpers import create_examples as Examples  # noqa: N812
 from gradio.helpers import skip, special_args, update
@@ -612,7 +612,7 @@ class ChatInterface(Blocks):
         ).then(**save_fn_kwargs)
 
         # Creates the "/chat" API endpoint
-        self.fake_api_btn.click(
+        api_event = self.fake_api_btn.click(
             api_fn,
             [self.textbox, self.chatbot_state] + self.additional_inputs,
             [self.api_response, self.chatbot_state] + self.additional_outputs,
@@ -622,6 +622,17 @@ class ChatInterface(Blocks):
             concurrency_limit=self.concurrency_limit,
             postprocess=False,
         )
+
+        context = get_blocks_context()
+        if (
+            context
+            and self.api_visibility == "public"
+            and self.show_progress != "hidden"
+        ):
+            context.fns[
+                user_submit["id"]
+            ].launcher_message_output = self.saved_input._id
+            context.fns[submit_event["id"]].launcher_api = context.fns[api_event["id"]]
 
         example_select_event = None
         example_select_runs = False

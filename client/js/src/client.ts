@@ -322,10 +322,7 @@ export class Client {
 			| undefined;
 		if (resolved?.config) {
 			const config = resolved.config;
-			this.has_launcher = mount_launcher(
-				config,
-				this.options.launcher !== false
-			);
+			this.has_launcher = mount_launcher(config, this.options.launcher);
 			if (config.resume_sessions === false && this.options.resume_sessions) {
 				// The app turned resuming off (`launch(resume_sessions=False)`), so
 				// every page load starts a new session, as before Gradio 7

@@ -199,6 +199,7 @@ export interface Config {
 	is_space: boolean;
 	is_colab: boolean;
 	footer_links: string[];
+	footer_position?: "bottom-left" | "bottom-right";
 	stylesheets: string[];
 	current_page: string;
 	page: Record<
@@ -313,6 +314,8 @@ export interface Dependency {
 	like_user_message: boolean;
 	event_specific_args: string[];
 	component_prop_inputs: number[];
+	launcher_api?: number;
+	launcher_message_output?: number;
 }
 
 /** How a WebRTC stream connects (see .stream(transport=...)). */
@@ -398,7 +401,14 @@ export interface ClientOptions {
 	 * false keeps it off the whole page. The app can turn it off for everyone
 	 * with `footer_links=[]`.
 	 */
-	launcher?: boolean;
+	launcher?:
+		| boolean
+		| {
+				/** Initial corner, before a visitor chooses one. */
+				position?: "bottom-left" | "bottom-right";
+				/** Public endpoints called in the background, e.g. ["/whoami"]. */
+				exclude?: string[];
+		  };
 }
 
 export interface FileData {

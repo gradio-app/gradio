@@ -151,7 +151,7 @@ If your app imports `pytz` or `tomlkit` itself, add them to your app's requireme
 
 ## The footer is now a corner launcher (`<gradio-launcher>`)
 
-In Gradio 7, the bottom footer has been replaced by a corner launcher tab rendered inside a `<gradio-launcher>` custom element (with its UI in a shadow root). Users can move it between the bottom-right and bottom-left corners from its menu if it overlaps app controls.
+In Gradio 7, the bottom footer has been replaced by a corner launcher tab rendered inside a `<gradio-launcher>` custom element (with its UI in a shadow root). Users can move it between the bottom-right and bottom-left corners from its menu. The browser remembers their choice for that app. To start the launcher on the left, pass `footer_position="bottom-left"` to `launch()` or `mount_gradio_app()`.
 
 If your app previously hid the footer with custom CSS (`footer { display: none; }`), that rule no longer hides the launcher. Turn it off with `footer_links=[]` instead, or target the new element in CSS:
 

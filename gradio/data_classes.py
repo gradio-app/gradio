@@ -436,6 +436,7 @@ class BlocksConfigDict(TypedDict):
     current_page: NotRequired[str]
     i18n_translations: NotRequired[dict[str, dict[str, str]] | None]
     mcp_server: NotRequired[bool]
+    footer_position: NotRequired[Literal["bottom-left", "bottom-right"]]
     footer_links: list[str | dict[str, str]]
     run_history: NotRequired[bool]
 

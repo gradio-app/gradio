@@ -77,6 +77,10 @@ class BlockFunction:
         self.inputs_as_dict = inputs_as_dict
         self.targets = targets
         self.name = getattr(fn, "__name__", "fn") if fn is not None else None
+        # ChatInterface submits through an internal event whose public API takes
+        # the original textbox value in place of its saved-input State.
+        self.launcher_api: BlockFunction | None = None
+        self.launcher_message_output: int | None = None
         self.api_name = api_name
         self.api_description = api_description
         self.js = js

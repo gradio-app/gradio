@@ -63,7 +63,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		w.__gradio_launcher?.launcher?.destroy();
 		delete w.__gradio_launcher;
 		launchers().forEach((el) => el.remove());
-		sessionStorage.removeItem("gradio:launcher-side");
+		localStorage.removeItem("gradio:launcher-side:" + location.origin);
 		vi.restoreAllMocks();
 	});
 
@@ -96,7 +96,13 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 	});
 
 	test("events reported while it loads reach it", async () => {
-		mount_launcher(app_config());
+		mount_launcher(
+			app_config({
+				dependencies: [
+					{ id: 0, api_name: "greet", api_visibility: "public", targets: [] }
+				] as any
+			})
+		);
 		report_launcher_join(
 			window.location.origin,
 			{ fn_index: 0, data: ["hi"], session_hash: "s" },
@@ -114,6 +120,48 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 			output: { data: ["HI"] }
 		});
 		await vi.waitFor(() => expect(tab()).toBe("Gradio"));
+	});
+
+	test("ignores excluded server endpoints and events from a second app", async () => {
+		const config = app_config({
+			dependencies: [
+				{ id: 0, api_name: "whoami", api_visibility: "public", targets: [] },
+				{ id: 1, api_name: "greet", api_visibility: "public", targets: [] }
+			] as any
+		});
+		mount_launcher(config, { exclude: ["/whoami"] });
+		const other = location.origin + "/second";
+		expect(mount_launcher({ ...config, root: other })).toBe(false);
+		await shown();
+		const shadow = launchers()[0].shadowRoot!;
+		for (const [root, fn_index] of [
+			[location.origin, 0],
+			[other, 1]
+		] as const) {
+			report_launcher_join(
+				root,
+				{ fn_index, data: [], session_hash: "s" },
+				root
+			);
+			report_launcher_message({
+				msg: "process_completed",
+				event_id: root,
+				success: false
+			});
+		}
+		await new Promise(requestAnimationFrame);
+		expect(shadow.querySelector(".badge")).toBeNull();
+		shadow.querySelector<HTMLButtonElement>(".tab")!.click();
+		await vi.waitFor(() => expect(shadow.querySelector(".pop")).not.toBeNull());
+		expect(shadow.querySelector(".ev")).toBeNull();
+		report_launcher_join(
+			location.origin,
+			{ fn_index: 1, data: [], session_hash: "s" },
+			"greet"
+		);
+		await vi.waitFor(() =>
+			expect(shadow.querySelector(".ev")?.textContent).toContain("/greet")
+		);
 	});
 
 	test("launcher: false removes it and keeps it off the page", async () => {
@@ -197,9 +245,8 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 				output: { data: [] }
 			});
 		}
-		await vi.waitFor(() =>
-			expect(shadow().querySelector(".badge.done")).not.toBeNull()
-		);
+		await new Promise(requestAnimationFrame);
+		expect(shadow().querySelector(".badge")).toBeNull();
 		expect(shadow().querySelector(".tab.peek")).toBeNull();
 
 		// Open panel: neither undocumented nor private should have a Code button or lastRun card
@@ -209,6 +256,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		);
 		expect(shadow().querySelector(".last")).toBeNull();
 		expect(shadow().querySelector("[data-code]")).toBeNull();
+		expect(shadow().querySelector(".ev")).toBeNull();
 
 		// Close panel, then run the public endpoint: it should slide out
 		shadow().querySelector<HTMLButtonElement>(".tab")!.click();
@@ -422,6 +470,9 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 			{ fn_index: 0, data: [], session_hash: "s", trigger_id: 0 },
 			"l1"
 		);
+		report_launcher_message({ msg: "process_starts", event_id: "l1" });
+		await new Promise(requestAnimationFrame);
+		expect(shadow().querySelector(".badge")).toBeNull();
 		report_launcher_message({
 			msg: "process_completed",
 			event_id: "l1",
@@ -431,6 +482,11 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		await new Promise((r) => setTimeout(r, 50));
 		expect(shadow().querySelector(".tab.peek")).toBeNull();
 		expect(shadow().querySelector(".badge.done")).toBeNull();
+		shadow().querySelector<HTMLButtonElement>(".tab")!.click();
+		await vi.waitFor(() =>
+			expect(shadow().querySelector(".pop")).not.toBeNull()
+		);
+		expect(shadow().querySelector(".ev")).toBeNull();
 	});
 
 	test("gr.Server endpoints (which default to show_progress='hidden') still show in the launcher", async () => {
@@ -475,28 +531,35 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		);
 	});
 
-	test("can be moved between bottom-right and bottom-left corners", async () => {
-		mount_launcher(app_config());
+	test("the visitor's saved corner overrides the author's default on the next visit", async () => {
+		mount_launcher(app_config({ footer_position: "bottom-left" }), {
+			exclude: []
+		});
 		await shown();
 		const shadow = (): ShadowRoot => launchers()[0].shadowRoot!;
 		const root = (): Element => shadow().querySelector(".root")!;
 
-		expect(root().classList.contains("left")).toBe(false);
+		expect(root().classList.contains("left")).toBe(true);
 		shadow().querySelector<HTMLButtonElement>(".tab")!.click();
 		await vi.waitFor(() =>
 			expect(shadow().querySelector('[data-act="move"]')).not.toBeNull()
 		);
 		shadow().querySelector<HTMLButtonElement>('[data-act="move"]')!.click();
 		await vi.waitFor(() =>
-			expect(root().classList.contains("left")).toBe(true)
+			expect(root().classList.contains("left")).toBe(false)
 		);
-		expect(sessionStorage.getItem("gradio:launcher-side")).toBe("left");
-
-		shadow().querySelector<HTMLButtonElement>('[data-act="move"]')!.click();
+		expect(
+			localStorage.getItem("gradio:launcher-side:" + location.origin)
+		).toBe("right");
+		(window as unknown as W).__gradio_launcher.launcher.destroy();
+		delete (window as unknown as W).__gradio_launcher;
+		mount_launcher(app_config({ footer_position: "bottom-left" }), {
+			exclude: []
+		});
+		await shown();
 		await vi.waitFor(() =>
 			expect(root().classList.contains("left")).toBe(false)
 		);
-		expect(sessionStorage.getItem("gradio:launcher-side")).toBe("right");
 	});
 });
 
