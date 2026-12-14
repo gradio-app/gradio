@@ -213,8 +213,8 @@ def start_node_process(
                 # Node exits when another app took the port, so try the next
                 # port then. If it is still running, another port won't help.
                 port_taken = node_process.poll() is not None
-                node_process.terminate()
-                node_process.wait(timeout=2)
+                # A Node that hangs ignores SIGTERM, so make sure it is gone.
+                stop_node_process(node_process, timeout=2)
                 # Let the reader finish the lines already in the pipe before we
                 # look at them, otherwise the diagnosis can race the output.
                 if stderr_thread is not None:

@@ -456,9 +456,12 @@ class TestNodeShutdown:
 
 # Stands in for the Node front proxy: serves HEAD / and FAKE_APP_ID as this
 # app's app_id (401 if empty), and exits if its port is taken, as Node does with
-# EADDRINUSE.
+# EADDRINUSE. With FAKE_IGNORE_SIGTERM set it acts like a Node that hangs.
 _FAKE_NODE = """
-import http.server, json, os
+import http.server, json, os, signal
+
+if os.environ.get("FAKE_IGNORE_SIGTERM"):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_HEAD(self):
@@ -496,9 +499,11 @@ class TestNodeProxyPortRace:
         return ports
 
     @staticmethod
-    def _use_fake_node(tmp_path, monkeypatch, app_id: str, before_spawn=None):
+    def _use_fake_node(
+        tmp_path, monkeypatch, app_id: str, before_spawn=None, processes=None
+    ):
         """Makes start_node_process spawn _FAKE_NODE, and returns the ports it
-        was spawned on."""
+        was spawned on. The spawned processes go into `processes`, if given."""
         import subprocess
         import sys
 
@@ -514,9 +519,16 @@ class TestNodeProxyPortRace:
             spawned.append(int(kwargs["env"]["PORT"]))
             if before_spawn is not None:
                 before_spawn(spawned[-1])
-            return real_popen([sys.executable, str(script)], **kwargs)
+            process = real_popen([sys.executable, str(script)], **kwargs)
+            if processes is not None:
+                processes.append(process)
+            return process
 
         monkeypatch.setattr(node_server.subprocess, "Popen", popen)
+        # Keep pytest's own SIGINT/SIGTERM handlers in place.
+        monkeypatch.setattr(
+            node_server, "install_shutdown_handlers", lambda *args, **kwargs: None
+        )
         return spawned
 
     def test_port_taken_after_the_free_port_check_is_skipped(
@@ -564,14 +576,19 @@ class TestNodeProxyPortRace:
                 other_app.shutdown()
                 other_app.server_close()
 
+    @pytest.mark.parametrize("ignores_sigterm", [False, True])
     def test_node_that_never_serves_this_app_is_not_retried_on_other_ports(
-        self, tmp_path, monkeypatch
+        self, tmp_path, monkeypatch, ignores_sigterm
     ):
         """If Node keeps running but never serves this app (say, a middleware
-        rejects the probe), another port would fail the same way."""
+        rejects the probe), another port would fail the same way. A Node that
+        also ignores SIGTERM must still be stopped."""
         from gradio import node_server
 
-        spawned = self._use_fake_node(tmp_path, monkeypatch, "")
+        if ignores_sigterm:
+            monkeypatch.setenv("FAKE_IGNORE_SIGTERM", "1")
+        processes: list = []
+        spawned = self._use_fake_node(tmp_path, monkeypatch, "", processes=processes)
         verify = node_server.verify_server_startup
 
         def verify_quickly(*args, **kwargs):
@@ -584,5 +601,12 @@ class TestNodeProxyPortRace:
             server_ports=self._free_ports(2),
             current_app_id=lambda: 42,
         )
-        assert (node_process, port) == (None, None)
-        assert len(spawned) == 1
+        try:
+            assert (node_process, port) == (None, None)
+            assert len(spawned) == 1
+            assert processes[0].poll() is not None
+        finally:
+            for process in processes:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=5)
