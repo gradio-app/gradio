@@ -213,6 +213,9 @@ class Server(App):
         if generate_unique_id_function is not None:
             init_kwargs["generate_unique_id_function"] = generate_unique_id_function
         super().__init__(**init_kwargs)
+        # FastAPI's documentation handlers close over this instance.
+        self._docs_start = len(extra.get("routes") or [])
+        self._docs_routes = self.router.routes[self._docs_start :]
         self._deferred_apis: list[tuple[Callable, dict[str, Any]]] = []
         self.gateway = [gateway] if isinstance(gateway, str) else list(gateway or [])
         for path in self.gateway:

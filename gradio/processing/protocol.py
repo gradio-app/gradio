@@ -386,7 +386,7 @@ def restore_request(request, lifespan_state: dict | None = None):
     )
 
 
-def describe_routes(app) -> list[tuple]:
+def describe_routes(entries, *, reload: bool = False) -> list[tuple]:
     """The routes of a FastAPI app (a Server's own, before Gradio adds its
     routes), in order, as the gateway serves them: it forwards them to the
     app's process, and serves StaticFiles mounts itself."""
@@ -408,11 +408,32 @@ def describe_routes(app) -> list[tuple]:
             elif isinstance(route, (APIWebSocketRoute, WebSocketRoute)):
                 routes.append(("websocket", path, None))
             elif isinstance(route, Mount) and isinstance(route.app, StaticFiles):
-                routes.append(("static", path, (route.app, route.name)))
+                files = route.app
+                if not reload:
+                    routes.append(("static", path, (files, route.name)))
+                elif type(files) is StaticFiles:
+                    routes.append(
+                        (
+                            "static_config",
+                            path,
+                            {
+                                "directory": str(files.directory)
+                                if files.directory is not None
+                                else None,
+                                "packages": files.packages,
+                                "html": files.html,
+                                "follow_symlink": files.follow_symlink,
+                                "name": route.name,
+                            },
+                        )
+                    )
+                else:
+                    # Custom StaticFiles behavior stays on the worker after reload.
+                    routes.append(("static_proxy", path, route.name))
             elif isinstance(route, Mount):
                 routes.append(("mount", path, None))
 
-    walk(app.router.routes, "")
+    walk(entries, "")
     return routes
 
 

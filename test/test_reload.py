@@ -255,9 +255,13 @@ class TestAppHotReload:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
 
+        static = tmp_path / "static"
+        static.mkdir()
+        (static / "index.html").write_text("static home")
         app_file = tmp_path / "app.py"
         app_template = (
             "import gradio as gr\n\n"
+            "from fastapi.staticfiles import StaticFiles\n"
             "app = gr.App()\n\n"
             "@app.queue()\n"
             "def greet(name: str) -> str:\n"
@@ -265,12 +269,14 @@ class TestAppHotReload:
             "@app.get('/ping')\n"
             "def ping():\n"
             "    return {{'version': {version}}}\n\n"
+            "{routes}\n"
+            "app.mount('/', StaticFiles(directory='static', html=True))\n"
             "app.launch(server_name='127.0.0.1', server_port={port}, "
             "executor='{executor}', quiet=True)\n"
         )
         app_file.write_text(
             app_template.format(
-                prefix="Hello", version=1, port=port, executor=executor
+                prefix="Hello", version=1, port=port, executor=executor, routes=""
             ),
             encoding="utf-8",
         )
@@ -323,12 +329,22 @@ class TestAppHotReload:
             assert call_greet(base_url, "World") == "Hello, World!"
             assert httpx2.get(f"{base_url}/ping", timeout=5).json() == {"version": 1}
 
+            assert httpx2.get(base_url).text == "static home"
+            if executor == "thread":
+                initial_paths = httpx2.get(f"{base_url}/openapi.json").json()["paths"]
+                assert "/gradio_api/queue/join" in initial_paths
+
             # Give watchfn a moment to finish its initial mtime scan, then update app.py
             time.sleep(0.3)
             old_mtime = app_file.stat().st_mtime
             app_file.write_text(
                 app_template.format(
-                    prefix="Updated", version=2, port=port, executor=executor
+                    prefix="Updated",
+                    version=2,
+                    port=port,
+                    executor=executor,
+                    routes="@app.post('/ping')\ndef post_ping(): return 'posted'\n"
+                    "@app.get('/')\ndef home(): return 'new home'",
                 ),
                 encoding="utf-8",
             )
@@ -351,6 +367,13 @@ class TestAppHotReload:
 
             assert last_greet == "Updated, World!"
             assert last_ping == {"version": 2}
+            assert httpx2.post(f"{base_url}/ping").json() == "posted"
+            assert httpx2.get(base_url).json() == "new home"
+            assert httpx2.get(f"{base_url}/index.html").text == "static home"
+            if executor == "thread":
+                paths = httpx2.get(f"{base_url}/openapi.json").json()["paths"]
+                assert paths.keys() >= initial_paths.keys()
+                assert "post" in paths["/ping"]
         finally:
             if proc.poll() is None:
                 if os.name != "nt":

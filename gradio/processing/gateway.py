@@ -249,6 +249,7 @@ class Pool:
         self.group_limits: dict[str, int] = {}
         self.expected = 1
         self.autoscaler: Any = None
+        self.replace_server_routes: Callable[[list], None] | None = None
 
     @property
     def primary(self) -> Link:
@@ -686,6 +687,8 @@ class Pool:
                 from gradio.utils import get_upload_folder
 
                 description = protocol.unpack_files(description, get_upload_folder())
+            if "server_routes" in description and self.replace_server_routes:
+                self.replace_server_routes(description["server_routes"])
             configure(self.blocks, description)
             reassign_pending_event_fns(self.blocks)
             self.fingerprint = description["fingerprint"]
@@ -1253,7 +1256,8 @@ def add_forwarded_routes(
 
     from fastapi import Depends, HTTPException
     from fastapi.routing import APIRoute
-    from starlette.routing import Mount, WebSocketRoute
+    from starlette.routing import Mount, WebSocketRoute, request_response
+    from starlette.staticfiles import StaticFiles
 
     from gradio.processing.proxy import (
         METHODS,
@@ -1331,30 +1335,63 @@ def add_forwarded_routes(
             dependencies=[Depends(login_check)],
         )
     )
-    for kind, path, data in bootstrap["server_routes"]:
-        if kind == "http":
-            routes.append(APIRoute(path, to_app, methods=data, include_in_schema=False))
-        elif kind == "static":
-            static_files, name = data
-            mount = Mount if path else RootStaticMount
-            routes.append(mount(path, app=static_files, name=name))
-        elif kind == "websocket":
-            routes.append(WebSocketRoute(path, websocket_to_app))
-        else:
-            routes.append(
-                APIRoute(
-                    path.rstrip("/") + "/{rest:path}",
-                    to_app,
-                    methods=METHODS,
-                    include_in_schema=False,
+
+    def build_server_routes(entries):
+        routes = []
+        for kind, path, data in entries:
+            if kind == "http":
+                routes.append(
+                    APIRoute(path, to_app, methods=data, include_in_schema=False)
                 )
-            )
+            elif kind in ("static", "static_config", "static_proxy"):
+                if kind == "static":
+                    static_files, name = data
+                elif kind == "static_config":
+                    name = data["name"]
+                    static_files = StaticFiles(
+                        directory=data["directory"],
+                        packages=[
+                            tuple(p) if isinstance(p, list) else p
+                            for p in data["packages"] or []
+                        ],
+                        html=data["html"],
+                        follow_symlink=data["follow_symlink"],
+                        check_dir=False,
+                    )
+                else:
+                    static_files, name = request_response(to_app), data
+                mount = Mount if path else RootStaticMount
+                routes.append(mount(path, app=static_files, name=name))
+            elif kind == "websocket":
+                routes.append(WebSocketRoute(path, websocket_to_app))
+            else:
+                routes.append(
+                    APIRoute(
+                        path.rstrip("/") + "/{rest:path}",
+                        to_app,
+                        methods=METHODS,
+                        include_in_schema=False,
+                    )
+                )
+        return routes
+
     for router in gateway_routers:
         count = len(app.router.routes)
         app.include_router(router)
         routes[:0] = app.router.routes[count:]
         del app.router.routes[count:]
-    app.router.routes[:0] = routes
+    start = len(routes)
+    user_routes = build_server_routes(bootstrap["server_routes"])
+    end = start + len(user_routes)
+    app.router.routes[:0] = routes + user_routes
+
+    def replace_server_routes(entries):
+        nonlocal end
+        updated = build_server_routes(entries)
+        app.router.routes[start:end] = updated
+        end = start + len(updated)
+
+    pool.replace_server_routes = replace_server_routes
     app.router.routes.append(
         APIRoute("/{path:path}", to_app, methods=METHODS, include_in_schema=False)
     )
