@@ -10,11 +10,13 @@ Gradio is an open-source Python package for building web applications and APIs f
 
 ### Why Gradio?
 
-- **10x faster than FastAPI under heavy ML load:** `gr.App` runs two isolated processes (a lightweight gateway + a dedicated model process) so your frontend stays responsive while models run. With 50 concurrent CPU-heavy model calls, Gradio 7 stays interactive in **~0.15 s** vs **2.01 s** for plain FastAPI (**>10x faster**).
-- **Omni-queue:** Per-endpoint concurrency limits, batching, live queue ETA, and resumable sessions without any additional setup.
-- **Effortless streaming:** `yield` from Python for SSE token streaming, or pass `transport="webrtc"` for low-latency audio/video.
-- **Instant API, clients & MCP:** One decorator gives you a REST/SSE API, Python and JavaScript clients, and MCP tool support (`mcp_server=True`).
-- **One-line sharing & Spaces:** Instant public URLs with `share=True`, plus native Hugging Face Spaces, OAuth, and ZeroGPU support, while keeping full FastAPI compatibility underneath.
+- **Your model can't freeze your site (>10x faster than FastAPI under load):** `gr.App` runs the web server in its own gateway process that never imports your code, so a function holding the GIL can't block a page load. With 50 concurrent CPU-heavy model calls, Gradio 7 stays interactive in **~0.15 s** vs **2.01 s** for plain FastAPI.
+- **Autoscaling in one argument:** Pass `replicas="auto"` to `launch()` and Gradio starts more copies of your app while requests wait and memory allows, retiring copies that aren't needed.
+- **One queue for every workload:** LLM token streaming (`yield` over SSE), batch jobs, and live audio/video over WebRTC (`transport="webrtc"`) all share the same omni-queue, each with a queue position, ETA, concurrency limit, and time limit, with no additional setup.
+- **Sessions that survive anything:** Outputs, `gr.State`, and running jobs come back after a page refresh, a server restart, or a hop to another replica, with no sticky sessions required.
+- **Your frontend, our backend, with a lightweight core:** `pip install gradio` installs just the core server, queue, API, `gr.App`, MCP, and client (UI components, numpy, pandas, and Pillow are optional in `gradio[components]`). Decorate a function with `@app.api` and keep full FastAPI compatibility underneath.
+- **Every app is an agent tool:** One decorator gives you a REST/SSE API, Python and JavaScript clients, and an MCP server (`mcp_server=True`). Launch with `share=True` for an instant public URL and a link that opens your tools in HuggingChat.
+- **Native ZeroGPU & Spaces:** Built-in Hugging Face Spaces, OAuth, and native ZeroGPU support with no monkey-patching, so progress bars, info, and warnings work directly from inside the GPU worker.
 
 It just takes a few lines of Python to build your first app, so let's get started 💫
 
