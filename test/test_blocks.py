@@ -2421,6 +2421,42 @@ class TestGetAPIInfo:
         assert len(api_info["named_endpoints"]) == 0
         assert len(api_info["unnamed_endpoints"]) == 0
 
+    def test_no_instructions_outside_spaces(self, monkeypatch):
+        monkeypatch.delenv("SYSTEM", raising=False)
+        with gr.Blocks() as demo:
+            gr.Textbox().change(lambda x: x, None, None)
+
+        assert "instructions" not in demo.get_api_info()
+
+    @pytest.mark.parametrize("zero_gpu", [False, True])
+    def test_instructions_on_spaces(self, monkeypatch, zero_gpu):
+        monkeypatch.setenv("SYSTEM", "spaces")
+        monkeypatch.setenv("SPACE_ID", "owner/space")
+        monkeypatch.setenv("SPACES_ZERO_GPU", "true" if zero_gpu else "false")
+        with gr.Blocks() as demo:
+            gr.Textbox().change(lambda x: x, None, None)
+
+        instructions = demo.get_api_info()["instructions"]
+        assert '"X-HF-Authorization: Bearer $HF_TOKEN"' in instructions
+        assert "https://huggingface.co/spaces/owner/space/agents.md" in instructions
+        assert ("ZeroGPU" in instructions) == zero_gpu
+        assert "oauth_token" not in instructions
+
+    def test_instructions_mention_oauth_token_body_field(self, monkeypatch):
+        monkeypatch.setenv("SYSTEM", "spaces")
+        monkeypatch.setenv("SPACE_ID", "owner/space")
+
+        def greet(name: str, token: gr.OAuthToken) -> str:
+            return name
+
+        with gr.Blocks() as demo:
+            text = gr.Textbox()
+            text.change(greet, text, text, api_name="greet")
+
+        api_info = demo.get_api_info()
+        assert api_info["named_endpoints"]["/greet"]["oauth_token"] == "required"
+        assert '"oauth_token" in the JSON request body' in api_info["instructions"]
+
 
 class TestAddRequests:
     def test_no_type_hints(self):

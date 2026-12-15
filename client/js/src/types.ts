@@ -43,6 +43,7 @@ export interface EndpointInfo<T extends ApiData | JsApiData> {
 export interface ApiInfo<T extends ApiData | JsApiData> {
 	named_endpoints: Record<string, EndpointInfo<T>>;
 	unnamed_endpoints: Record<string, EndpointInfo<T>>;
+	instructions?: string;
 }
 
 export interface BlobRef {

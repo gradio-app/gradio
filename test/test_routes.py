@@ -410,6 +410,19 @@ class TestRoutes:
         assert first.status_code == second.status_code == 200
         assert get_info.call_count == 1
 
+    def test_api_info_has_instructions_on_spaces(self, monkeypatch):
+        monkeypatch.setenv("SYSTEM", "spaces")
+        monkeypatch.setenv("SPACE_ID", "owner/space")
+        with Blocks() as demo:
+            text = Textbox()
+            text.change(lambda value: value, text, text, api_name="echo")
+
+        client = TestClient(routes.App.create_app(demo))
+        info = client.get(f"{API_PREFIX}/info").json()
+
+        assert "/echo" in info["named_endpoints"]
+        assert "X-HF-Authorization" in info["instructions"]
+
     def test_page_api_info_supports_legacy_blocks_override(self):
         class CustomBlocks(Blocks):
             # This intentionally models an override written against the public
