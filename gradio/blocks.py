@@ -4115,9 +4115,13 @@ Received inputs:
 
         if self.space_id:
             instructions = (
-                "This app is hosted on Hugging Face Spaces. Send "
-                '"X-HF-Authorization: Bearer $HF_TOKEN" on every request. '
-                "Hugging Face reads it and does not pass it to the app."
+                "This app is hosted on Hugging Face Spaces. If a Hugging Face token "
+                "is already available, send "
+                '"X-HF-Authorization: Bearer $HF_TOKEN" with each request to this Space. '
+                "Hugging Face consumes the header before the request reaches the app. "
+                "If no token is available, try the request without the header. "
+                "Ask the user to authenticate only if the Space requires it or the "
+                "anonymous quota prevents the call."
             )
             if any(
                 "oauth_token" in endpoint
