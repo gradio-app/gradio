@@ -136,8 +136,11 @@ _MEDIA_HINTS: dict[Any, str] = {
 def _av_returns(cls: Any, emitting: list[str]) -> list:
     """The output types of an AudioVideoStreamHandler endpoint, from the
     return hint of its emit methods (emit()'s when both carry the media). Both
-    return the same outputs, so when both are hinted, both or neither mark the
-    media, at the same place, each with its own kind."""
+    return the same outputs. A media type in emit()'s hint places the media for
+    both, as the audio methods' hints do for a handler that sends back what it
+    takes, so video_emit()'s hint is then read only if it marks the media too.
+    Otherwise, when both are hinted, both or neither mark the media. Marked
+    hints mark it at the same place, each with its own kind."""
     hinted = [
         (kind, _return_types(getattr(cls, method)))
         for kind, method in (("audio", "emit"), ("video", "video_emit"))
@@ -148,11 +151,13 @@ def _av_returns(cls: Any, emitting: list[str]) -> list:
     base = {"audio": [AudioEmitType], "video": [VideoEmitType]}
     hinted = [(kind, types) for kind, types in hinted if types and types != base[kind]]
     marked = [h for h in hinted if any(t in _MEDIA_HINTS for t in h[1])]
+    if any(kind == "audio" for kind, _ in marked):
+        hinted = marked
     if marked and len(marked) < len(hinted):
         raise ValueError(
-            f"{cls.__name__}.emit() and video_emit() return the same outputs: "
-            "mark the media with gr.AudioChunk or gr.VideoFrame in both return "
-            "hints, or in neither."
+            f"{cls.__name__}.emit() and video_emit() return the same outputs, "
+            "and video_emit() marks the media: mark it with gr.AudioChunk in "
+            "emit()'s return hint too, or in neither."
         )
     places = set()
     for kind, types in marked:

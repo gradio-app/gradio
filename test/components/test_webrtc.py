@@ -6801,12 +6801,13 @@ def test_a_server_webrtc_endpoint_marks_its_media_with_a_type_hint():
         with pytest.raises(ValueError, match="implements none"):
             api_stream(AsyncAudioVideoStreamHandler, **kwargs)
 
-        # Its emit methods share the outputs, so both or neither mark the media
+        # Its emit methods share the outputs: video_emit()'s marker needs one
+        # in emit()'s hint too
         class Disagree(Talk):
             async def emit(self) -> str | None:  # ty: ignore[incompatible-method-override]  # a value, not audio
                 return None
 
-        with pytest.raises(ValueError, match="in both return hints, or in neither"):
+        with pytest.raises(ValueError, match="in emit\\(\\)'s return hint too"):
             api_stream(Disagree, **kwargs)
 
         # A hint of the other kind of media
@@ -6838,6 +6839,17 @@ def test_a_server_webrtc_endpoint_marks_its_media_with_a_type_hint():
         stream_fn, _ = api_stream(Copied, **kwargs)
         assert stream_fn.transport is not None
         assert stream_fn.transport["output_media"] == ["audio", "video"]
+
+        # Nor does an unmarked one next to emit()'s marker, as before
+        class Unmarked(Both):
+            async def video_emit(self) -> np.ndarray | None:  # ty: ignore[incompatible-method-override]  # an ordinary hint, as apps write it
+                return None
+
+        stream_fn, _ = api_stream(Unmarked, **kwargs)
+        assert stream_fn.transport is not None
+        assert stream_fn.transport["output_media"] == ["audio", "video"]
+        assert stream_fn.transport["media_output"] == 0
+        assert len(stream_fn.outputs) == 2
 
         # Without a media type in the return hint, the emit methods update
         # the other outputs only
