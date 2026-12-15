@@ -34,7 +34,7 @@ import anyio
 import fastapi
 import httpx
 import markupsafe
-import orjson
+import meteorjson
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -190,9 +190,9 @@ class ORJSONResponse(JSONResponse):
 
     @staticmethod
     def _render(content: Any) -> bytes:
-        return orjson.dumps(
+        return meteorjson.dumps(
             content,
-            option=orjson.OPT_SERIALIZE_NUMPY | orjson.OPT_PASSTHROUGH_DATETIME,
+            option=meteorjson.OPT_SERIALIZE_NUMPY | meteorjson.OPT_PASSTHROUGH_DATETIME,
             default=ORJSONResponse.default,
         )
 
@@ -642,13 +642,13 @@ class App(FastAPI):
                         UserProvidedPath(f"{deep_link}/state.json"),
                     )
                 )
-                components = orjson.loads(path.read_bytes())
+                components = meteorjson.loads(path.read_bytes())
             except fastapi.HTTPException as err:
                 # 403/404 only mean the link names no readable file.
                 if err.status_code not in (403, 404):
                     raise
                 return None, "invalid"
-            except (OSError, orjson.JSONDecodeError):
+            except (OSError, meteorjson.JSONDecodeError):
                 return None, "invalid"
             if page is not None:
                 components = [
@@ -888,9 +888,10 @@ class App(FastAPI):
                     utils.safe_deepcopy(c)
                     for c in app.state_holder[session_hash].components
                 ]
-                components_json = orjson.dumps(
+                components_json = meteorjson.dumps(
                     components,
-                    option=orjson.OPT_SERIALIZE_NUMPY | orjson.OPT_PASSTHROUGH_DATETIME,
+                    option=meteorjson.OPT_SERIALIZE_NUMPY
+                    | meteorjson.OPT_PASSTHROUGH_DATETIME,
                     default=str,
                 )
                 deep_link = route_utils.create_url_safe_hash(components_json)
@@ -1830,7 +1831,7 @@ class App(FastAPI):
             session_hash: str,
         ):
             def process_msg(message: EventMessage) -> str:
-                return f"data: {orjson.dumps(message.model_dump(), default=str).decode('utf-8')}\n\n"
+                return f"data: {meteorjson.dumps(message.model_dump(), default=str).decode('utf-8')}\n\n"
 
             return await queue_data_helper(request, session_hash, process_msg)
 

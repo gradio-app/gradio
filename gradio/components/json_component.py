@@ -10,7 +10,7 @@ from typing import (
     Literal,
 )
 
-import orjson
+import meteorjson
 from gradio_client.documentation import document
 
 from gradio.components.base import Component
@@ -127,8 +127,8 @@ class JSON(Component):
             parse it as JSON without the need to double quote it as string.
             """
             try:
-                return orjson.loads(str(o))
-            except orjson.JSONDecodeError:
+                return meteorjson.loads(str(o))
+            except meteorjson.JSONDecodeError:
                 return str(o)
 
         if value is None:
@@ -143,19 +143,19 @@ class JSON(Component):
 
         if isinstance(value, str):
             try:
-                return JsonData(root=orjson.loads(value))
-            except orjson.JSONDecodeError as e:
+                return JsonData(root=meteorjson.loads(value))
+            except meteorjson.JSONDecodeError as e:
                 raise Error(f"Invalid JSON string: {e}") from e
         else:
-            # Use orjson to convert NumPy arrays and datetime objects to JSON.
+            # Use meteorjson to convert NumPy arrays and datetime objects to JSON.
             # This ensures a backward compatibility with the previous behavior.
             # See https://github.com/gradio-app/gradio/pull/8041
             return JsonData(
-                root=orjson.loads(
-                    orjson.dumps(
+                root=meteorjson.loads(
+                    meteorjson.dumps(
                         value,
-                        option=orjson.OPT_SERIALIZE_NUMPY
-                        | orjson.OPT_PASSTHROUGH_DATETIME,
+                        option=meteorjson.OPT_SERIALIZE_NUMPY
+                        | meteorjson.OPT_PASSTHROUGH_DATETIME,
                         default=default_json,
                     )
                 )

@@ -9,8 +9,8 @@ httpx>=0.24.1,<1.0
 huggingface_hub>=1.16.0,<3.0
 Jinja2<4.0
 markupsafe>=2.0,<4.0
+meteorjson>=3.13.0,<4.0
 numpy>=1.0,<3.0
-orjson~=3.0
 packaging
 pandas>=1.0,<4.0
 pillow>=8.0,<14.0

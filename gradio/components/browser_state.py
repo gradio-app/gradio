@@ -17,7 +17,7 @@ def _to_json_serializable(value: Any) -> Any:
     """Convert a value to a JSON-serializable form.
 
     Pydantic BaseModel instances are converted to dicts via model_dump(),
-    since they cannot be directly serialized by orjson and would otherwise
+    since they cannot be directly serialized by meteorjson and would otherwise
     fall back to str() representation.
     """
     if isinstance(value, PydanticBaseModel):
