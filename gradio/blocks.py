@@ -4116,8 +4116,8 @@ Received inputs:
         if self.space_id:
             instructions = (
                 "This app is hosted on Hugging Face Spaces. Send "
-                '"X-HF-Authorization: Bearer $HF_TOKEN" on every request: Hugging Face '
-                "reads it and does not pass it to the app."
+                '"X-HF-Authorization: Bearer $HF_TOKEN" on every request. '
+                "Hugging Face reads it and does not pass it to the app."
             )
             if any(
                 "oauth_token" in endpoint
