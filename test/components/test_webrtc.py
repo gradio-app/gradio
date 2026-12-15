@@ -1,6 +1,9 @@
 import asyncio
 import json
+import os
 import re
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Generator, Iterator
@@ -16,6 +19,7 @@ import pytest_asyncio
 
 pytest.importorskip("aiortc")
 
+import av
 from aiortc import (
     AudioStreamTrack,
     RTCPeerConnection,
@@ -478,6 +482,14 @@ class TestWebRTC:
         )
         assert (candidate.sdpMid, candidate.sdpMLineIndex) == ("0", 0)
         assert webrtc_connection._parse_ice_candidate({"candidate": "nonsense"}) is None
+
+    def test_an_older_pyav_than_the_extra_asks_for_is_refused(self, monkeypatch):
+        # Gradio installed without the extra keeps whatever PyAV is there
+        from gradio.webrtc import require_webrtc
+
+        monkeypatch.setattr(av, "__version__", "16.0.1")
+        with pytest.raises(ImportError, match="PyAV 16.0.1 is too old"):
+            require_webrtc()
 
     @pytest.mark.parametrize(
         "video_bitrate",
@@ -4162,6 +4174,16 @@ def video_frame(pts: int):
     return frame
 
 
+def as_sent(array):
+    """
+    An RGB array after the yuv420p round trip that sent frames go through. Its
+    rounding depends on which CPU code FFmpeg runs, so tests compare against
+    this rather than against fixed pixel values.
+    """
+    frame = av.VideoFrame.from_ndarray(array, format="rgb24")
+    return frame.reformat(format="yuv420p", threads=1).to_ndarray(format="rgb24")
+
+
 def left_column_frame():
     import fractions
 
@@ -4365,10 +4387,13 @@ class TestVideoTracks:
         # array as
         array = np.zeros(shape, dtype=dtype)
         array[0] = top
-        sent = rgb_frame(array).to_ndarray(format="rgb24")
-        assert sent.shape == (16, 16, 3)
-        assert sent[0, 0].tolist() == [255, 255, 255]
-        assert sent[-1, 0].tolist() == [0, 0, 0]
+        frame = rgb_frame(array)
+        assert frame.format.name == "yuv420p"
+        expected = np.zeros((16, 16, 3), dtype=np.uint8)
+        expected[0] = 255
+        np.testing.assert_array_equal(
+            frame.to_ndarray(format="rgb24"), as_sent(expected)
+        )
 
     def test_frames_of_odd_size_are_padded_to_even(self):
         import numpy as np
@@ -4376,9 +4401,111 @@ class TestVideoTracks:
         from gradio.webrtc.tracks import rgb_frame
 
         array = np.random.default_rng(0).integers(0, 256, (67, 101, 3), np.uint8)
-        sent = rgb_frame(array).to_ndarray(format="rgb24")
-        assert sent.shape == (68, 102, 3)
-        assert (sent[:67, :101] == array).all()
+        padded = np.pad(array, ((0, 1), (0, 1), (0, 0)), mode="edge")
+        np.testing.assert_array_equal(
+            rgb_frame(array).to_ndarray(format="rgb24"), as_sent(padded)
+        )
+
+    @pytest.mark.skipif(not hasattr(os, "fork"), reason="Requires fork")
+    @pytest.mark.parametrize(
+        "case",
+        [
+            pytest.param(
+                "video",
+                marks=pytest.mark.skipif(
+                    int(av.__version__.split(".")[0]) < 19,
+                    reason="PyAV keeps a converter per thread from 19.0.0",
+                ),
+            ),
+            "audio",
+            "gc_enabled",
+        ],
+    )
+    def test_a_process_forked_after_a_stream_converted_media_runs(self, case):
+        # On ZeroGPU, a GPU call forks the server process while the threads
+        # that converted frames are alive, and before an ended stream is
+        # collected (#14122)
+        script = """
+import gc, os, sys, threading, time
+import numpy as np
+from aiortc import AudioStreamTrack, VideoStreamTrack
+from aiortc.codecs.vpx import Vp8Encoder
+from av import AudioFrame, VideoFrame
+from gradio.streaming import StreamHandler
+from gradio.streaming.utils import Context
+from gradio.webrtc.tracks import AudioCallback, VideoCallback
+from gradio.webrtc.utils import freeze_gc_in_forked_processes
+
+def video():
+    callback = VideoCallback(VideoStreamTrack(), event_handler=None, context=Context("id"))
+    incoming = VideoFrame.from_ndarray(np.zeros((720, 640), np.uint8), format="yuv420p")
+    outgoing = []
+    converted, encoded = threading.Event(), threading.Event()
+
+    def convert():
+        outgoing.append(callback.array_to_frame(np.zeros((480, 640, 3), np.uint8)))
+        # Last, as in mode="send", which makes no outgoing frames
+        callback.frame_to_array(incoming)
+        converted.set()
+        time.sleep(60)
+
+    def encode():
+        converted.wait()
+        Vp8Encoder().encode(outgoing[0])
+        encoded.set()
+        time.sleep(60)
+
+    for target in (convert, encode):
+        threading.Thread(target=target, daemon=True).start()
+    if not encoded.wait(30):
+        sys.exit("converting or encoding failed")
+
+class Handler(StreamHandler):
+    def receive(self, frame):
+        pass
+
+    def emit(self):
+        return None
+
+def audio():
+    # The track and its handler reference each other
+    gc.disable()
+    track = AudioCallback(AudioStreamTrack(), event_handler=Handler(), context=Context("id"))
+    frame = AudioFrame.from_ndarray(np.zeros((1, 1920), np.int16), format="s16", layout="stereo")
+    frame.sample_rate = 48000
+    list(track.resample(frame))
+    track.stop()
+
+def gc_enabled():
+    assert gc.isenabled()
+
+globals()[sys.argv[1]]()
+# As when a stream starts
+freeze_gc_in_forked_processes()
+enabled = gc.isenabled()
+pid = os.fork()
+if pid == 0:
+    gc.collect()
+    os._exit(0 if gc.isenabled() == enabled else 3)
+for _ in range(100):
+    done, status = os.waitpid(pid, os.WNOHANG)
+    if done:
+        code = os.waitstatus_to_exitcode(status)
+        if code == 0 and gc.isenabled() != enabled:
+            sys.exit("the fork changed whether the GC is enabled")
+        sys.exit(0 if code == 0 else f"the forked process failed: {code}")
+    time.sleep(0.1)
+os.kill(pid, 9)
+sys.exit("the forked process hung")
+"""
+        result = subprocess.run(
+            [sys.executable, "-W", "ignore", "-c", script, case],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert result.returncode == 0, result.stderr
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("kind", ["video", "receive-video", "audio"])
@@ -4659,6 +4786,16 @@ class TestVideoTracks:
         await asyncio.wait_for(track.process_task, 2)
 
     @pytest.mark.asyncio
+    async def test_a_frame_sent_back_unprocessed_is_in_the_encoders_format(self):
+        cb = self.callback(flip)
+        # Before the values of the extra inputs arrive
+        cb.latest_args = None
+        cb.frame_queue.put_nowait(video_frame(3000))
+        out = await cb.recv()
+        assert out.format.name == "yuv420p"
+        assert out.pts == 3000
+
+    @pytest.mark.asyncio
     async def test_frames_are_rgb_both_ways(self):
         import fractions
 
@@ -4683,7 +4820,7 @@ class TestVideoTracks:
         out = await cb.recv()
         # Like the numpy arrays of gr.Image and gr.Video
         assert received[0][0, 0].tolist() == [255, 0, 0]
-        assert out.to_ndarray(format="rgb24")[0, 0].tolist() == [255, 0, 0]
+        np.testing.assert_array_equal(out.to_ndarray(format="rgb24"), as_sent(red))
 
         def generate():
             yield red
@@ -4691,7 +4828,7 @@ class TestVideoTracks:
         track = ServerToClientVideo(generate, context=Context("id"))
         track.set_args([])
         frame = await track.recv()
-        assert frame.to_ndarray(format="rgb24")[0, 0].tolist() == [255, 0, 0]
+        np.testing.assert_array_equal(frame.to_ndarray(format="rgb24"), as_sent(red))
 
     @pytest.mark.asyncio
     async def test_sync_handler_does_not_block_the_event_loop(self):

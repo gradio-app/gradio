@@ -86,6 +86,7 @@ from gradio.webrtc.utils import (
     HandlerFailedError,
     StreamErrors,
     current_errors,
+    freeze_gc_in_forked_processes,
     is_async,
     is_skip,
     webrtc_error_handler,
@@ -1028,6 +1029,7 @@ class ConnectionManager:
         stream.errors = errors
         stream.handler_context = HandlerContext.capture()
         current_calls.set(stream.calls)
+        freeze_gc_in_forked_processes()
         pc = RTCPeerConnection(configuration=self.server_rtc_configuration)
         stream.pc = pc
         stream.state = StreamState.CONNECTING
