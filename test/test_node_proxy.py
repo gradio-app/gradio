@@ -273,6 +273,7 @@ class TestNodeProxyStartupOrdering:
                 "window receive 502 errors from the proxy. "
                 f"Observed event order: {events}"
             )
+            assert node_kwargs["current_app_id"]() == demo.app_id
         finally:
             self._cleanup(demo)
 
@@ -451,3 +452,57 @@ class TestNodeShutdown:
         handler(signal.SIGINT, None)
 
         assert log == ["node_terminated"]
+
+
+class TestVerifyServerStartup:
+    """Another app can take the port before Node listens on it, so answering on
+    the port is not enough."""
+
+    def test_requires_this_apps_id(self):
+        import http.server
+        import json
+        import threading
+
+        from gradio.node_server import verify_server_startup
+
+        class OtherApp(http.server.BaseHTTPRequestHandler):
+            def do_HEAD(self):
+                self.send_response(200)
+                self.end_headers()
+
+            def do_GET(self):
+                body = json.dumps({"app_id": 1}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), OtherApp)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = server.server_address[1]
+        try:
+            assert not verify_server_startup(
+                "127.0.0.1", port, timeout=1, current_app_id=lambda: 2
+            )
+            assert verify_server_startup(
+                "127.0.0.1", port, timeout=1, current_app_id=lambda: 1
+            )
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_gives_up_once_node_exits(self):
+        import subprocess
+        import sys
+        import time
+
+        from gradio.node_server import verify_server_startup
+
+        node = subprocess.Popen([sys.executable, "-c", ""])
+        node.wait()
+        start = time.monotonic()
+        assert not verify_server_startup("127.0.0.1", 1, timeout=30, node_process=node)
+        assert time.monotonic() - start < 5
