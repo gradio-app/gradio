@@ -318,8 +318,11 @@ export interface Dependency {
 /** How a WebRTC stream connects (see .stream(transport=...)). */
 export interface StreamTransport {
 	type: "webrtc";
-	modality: "video" | "audio" | "audio-video";
 	mode: "send-receive" | "send" | "receive";
+	/** The kinds of media the page sends. */
+	input_media: ("video" | "audio")[];
+	/** The kinds of media the page receives. */
+	output_media: ("video" | "audio")[];
 	media_output: number | null;
 	media_input?: number | null;
 	/** Passed to `RTCRtpSender.setParameters` for the tracks the page sends. */
