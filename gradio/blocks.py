@@ -4113,23 +4113,15 @@ Received inputs:
             if not skip_endpoint:
                 api_info["named_endpoints"][f"/{fn.api_name}"] = dependency_info
 
-        # Agents that read /info directly otherwise call anonymously, which quickly
-        # exhausts the anonymous ZeroGPU quota.
         if self.space_id:
             instructions = (
                 "This app is hosted on Hugging Face Spaces. Send "
                 '"X-HF-Authorization: Bearer $HF_TOKEN" on every request: Hugging Face '
                 "reads it and does not pass it to the app."
             )
-            # The Spaces proxy strips x-hf-* headers, so gr.OAuthToken endpoints
-            # only get the token from the request body.
             if any(
                 "oauth_token" in endpoint
-                for endpoints in (
-                    api_info["named_endpoints"],
-                    api_info["unnamed_endpoints"],
-                )
-                for endpoint in endpoints.values()
+                for endpoint in api_info["named_endpoints"].values()
             ):
                 instructions += (
                     ' Endpoints marked "oauth_token" also accept/require the token as'

@@ -43,7 +43,6 @@ export interface EndpointInfo<T extends ApiData | JsApiData> {
 export interface ApiInfo<T extends ApiData | JsApiData> {
 	named_endpoints: Record<string, EndpointInfo<T>>;
 	unnamed_endpoints: Record<string, EndpointInfo<T>>;
-	/** Set only on Hugging Face Spaces, for agents that read this endpoint directly. */
 	instructions?: string;
 }
 

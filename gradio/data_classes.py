@@ -474,5 +474,4 @@ class APIEndpointInfo(TypedDict):
 class APIInfo(TypedDict):
     named_endpoints: dict[str, APIEndpointInfo]
     unnamed_endpoints: dict[str, APIEndpointInfo]
-    # Set only on Hugging Face Spaces, for agents that read this endpoint directly.
     instructions: NotRequired[str]
