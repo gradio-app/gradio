@@ -120,8 +120,7 @@ def start_node_process(
     node_errors: str = ""
     busy_ports: list[int] = []
     attempted_start = False
-    # Probe the address that the printed URL and launch's own requests use, so the
-    # Python app sees the same Host header as for them.
+    # The host that the printed URL and launch's own requests use.
     probe_host = "localhost" if server_name == "0.0.0.0" else server_name
 
     for port in server_ports:
@@ -136,8 +135,7 @@ def start_node_process(
             s.bind((server_name, port))
             s.close()
             if server_name == "0.0.0.0":
-                # macOS lets Node bind 0.0.0.0 while another server listens on
-                # 127.0.0.1, and that server then gets the traffic for localhost.
+                # On macOS, a server on 127.0.0.1 would get localhost's traffic.
                 with closing(socket.socket()) as s:
                     # On Windows SO_REUSEADDR lets bind succeed on a busy port.
                     if sys.platform != "win32":
@@ -210,10 +208,8 @@ def start_node_process(
                 return node_process, port
 
             else:
-                # Node exits when another app took the port, so try the next
-                # port then. If it is still running, another port won't help.
+                # Try the next port only if Node exited (the port was taken).
                 port_taken = node_process.poll() is not None
-                # A Node that hangs ignores SIGTERM, so make sure it is gone.
                 stop_node_process(node_process, timeout=2)
                 # Let the reader finish the lines already in the pipe before we
                 # look at them, otherwise the diagnosis can race the output.
@@ -308,12 +304,8 @@ def verify_server_startup(
 ) -> bool:
     """Polls ``HEAD /`` until the server returns a non-5xx status (or the
     timeout elapses), confirming it can actually serve requests rather than
-    just that its TCP port is open.
-
-    Another app can take the port before Node listens on it, so with
-    ``node_process`` this gives up as soon as Node exits, and with
-    ``current_app_id`` the server must also serve this app's id from the Python
-    backend."""
+    just that its TCP port is open. Gives up once ``node_process`` exits, and
+    with ``current_app_id`` also requires the server to serve this app."""
     start_time = time.time()
     while time.time() - start_time < timeout:
         if node_process is not None and node_process.poll() is not None:
