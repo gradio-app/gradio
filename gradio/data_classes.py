@@ -474,3 +474,4 @@ class APIEndpointInfo(TypedDict):
 class APIInfo(TypedDict):
     named_endpoints: dict[str, APIEndpointInfo]
     unnamed_endpoints: dict[str, APIEndpointInfo]
+    instructions: NotRequired[str]
