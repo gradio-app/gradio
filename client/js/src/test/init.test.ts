@@ -465,10 +465,11 @@ describe("Client class", () => {
 				app.stream_status.open = true;
 				(app.config!.dependencies[0] as any).transport = {
 					type: "webrtc",
-					modality: "video",
 					mode: "receive",
 					media_input: null,
-					media_output: 0
+					media_output: 0,
+					input_media: [],
+					output_media: ["video"]
 				};
 
 				const [submission] = app.resume_jobs([
