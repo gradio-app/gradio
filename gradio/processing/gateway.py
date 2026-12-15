@@ -249,6 +249,7 @@ class Pool:
         self.group_limits: dict[str, int] = {}
         self.expected = 1
         self.autoscaler: Any = None
+        self.replace_server_routes: Callable[[list], None] | None = None
 
     @property
     def primary(self) -> Link:
@@ -437,17 +438,22 @@ class Pool:
         its limit, which adds up the processes (see `scale_limits`). None
         when the stream has no process yet."""
         placement = self.placements.get(event._id)
+        # A stream called once is not placed, but its process holds its slot
+        own = (
+            placement.link
+            if placement is not None
+            else next((link for link in self.links if event._id in link.held), None)
+        )
         limit = self.process_limit(event.fn)
         group = self.blocks._queue.event_queue_per_concurrency_id.get(
             event.concurrency_id
         )
-        if placement is None or limit is None or group is None:
+        if own is None or limit is None or group is None:
             return None
 
         def full(link: Link) -> bool:
             return link.slot(event.concurrency_id, limit)._value <= 0
 
-        own = placement.link
         with self.lock:
             nowhere = all(full(link) for link in self.serving() or self.links)
             if own.draining and group.queue and not nowhere:
@@ -681,6 +687,8 @@ class Pool:
                 from gradio.utils import get_upload_folder
 
                 description = protocol.unpack_files(description, get_upload_folder())
+            if "server_routes" in description and self.replace_server_routes:
+                self.replace_server_routes(description["server_routes"])
             configure(self.blocks, description)
             reassign_pending_event_fns(self.blocks)
             self.fingerprint = description["fingerprint"]
@@ -688,6 +696,9 @@ class Pool:
             self.group_limits.clear()
             self.scale_limits()
             app = self.blocks.app
+            app.api_info = None
+            app.all_app_info = None
+            app.page_api_info.clear()
             for session in app.state_holder.session_data.values():
                 session.blocks_config = copy.copy(self.blocks.default_config)
         self.blocks.app.reload_error_message = error
@@ -698,15 +709,8 @@ class Pool:
         from gradio.server_messages import LogMessage, ProgressMessage
 
         kind, event_id, data = message
-        queue = self.blocks._queue
-        if kind == "log":
-            queue.dispatch_event_message(event_id, LogMessage(**data))
-            return
-        for job in queue.active_jobs:
-            for event in job or []:
-                if event._id == event_id:
-                    event.progress = ProgressMessage(**data)
-                    event.progress_pending = True
+        message_class = LogMessage if kind == "log" else ProgressMessage
+        self.blocks._queue.dispatch_event_message(event_id, message_class(**data))
 
     def status(self) -> dict:
         return {
@@ -844,6 +848,7 @@ async def forward_event(
                 "root_path": root_path,
                 "probe_cache": probing,
                 "concurrency_limit": pool.process_limit(fn),
+                "ending": pool.blocks._queue.ending(queue_event_id),
             },
         )
         actions = output.pop("event_actions", None)
@@ -1251,7 +1256,8 @@ def add_forwarded_routes(
 
     from fastapi import Depends, HTTPException
     from fastapi.routing import APIRoute
-    from starlette.routing import Mount, WebSocketRoute
+    from starlette.routing import Mount, WebSocketRoute, request_response
+    from starlette.staticfiles import StaticFiles
 
     from gradio.processing.proxy import (
         METHODS,
@@ -1329,30 +1335,63 @@ def add_forwarded_routes(
             dependencies=[Depends(login_check)],
         )
     )
-    for kind, path, data in bootstrap["server_routes"]:
-        if kind == "http":
-            routes.append(APIRoute(path, to_app, methods=data, include_in_schema=False))
-        elif kind == "static":
-            static_files, name = data
-            mount = Mount if path else RootStaticMount
-            routes.append(mount(path, app=static_files, name=name))
-        elif kind == "websocket":
-            routes.append(WebSocketRoute(path, websocket_to_app))
-        else:
-            routes.append(
-                APIRoute(
-                    path.rstrip("/") + "/{rest:path}",
-                    to_app,
-                    methods=METHODS,
-                    include_in_schema=False,
+
+    def build_server_routes(entries):
+        routes = []
+        for kind, path, data in entries:
+            if kind == "http":
+                routes.append(
+                    APIRoute(path, to_app, methods=data, include_in_schema=False)
                 )
-            )
+            elif kind in ("static", "static_config", "static_proxy"):
+                if kind == "static":
+                    static_files, name = data
+                elif kind == "static_config":
+                    name = data["name"]
+                    static_files = StaticFiles(
+                        directory=data["directory"],
+                        packages=[
+                            tuple(p) if isinstance(p, list) else p
+                            for p in data["packages"] or []
+                        ],
+                        html=data["html"],
+                        follow_symlink=data["follow_symlink"],
+                        check_dir=False,
+                    )
+                else:
+                    static_files, name = request_response(to_app), data
+                mount = Mount if path else RootStaticMount
+                routes.append(mount(path, app=static_files, name=name))
+            elif kind == "websocket":
+                routes.append(WebSocketRoute(path, websocket_to_app))
+            else:
+                routes.append(
+                    APIRoute(
+                        path.rstrip("/") + "/{rest:path}",
+                        to_app,
+                        methods=METHODS,
+                        include_in_schema=False,
+                    )
+                )
+        return routes
+
     for router in gateway_routers:
         count = len(app.router.routes)
         app.include_router(router)
         routes[:0] = app.router.routes[count:]
         del app.router.routes[count:]
-    app.router.routes[:0] = routes
+    start = len(routes)
+    user_routes = build_server_routes(bootstrap["server_routes"])
+    end = start + len(user_routes)
+    app.router.routes[:0] = routes + user_routes
+
+    def replace_server_routes(entries):
+        nonlocal end
+        updated = build_server_routes(entries)
+        app.router.routes[start:end] = updated
+        end = start + len(updated)
+
+    pool.replace_server_routes = replace_server_routes
     app.router.routes.append(
         APIRoute("/{path:path}", to_app, methods=METHODS, include_in_schema=False)
     )
