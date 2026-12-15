@@ -112,7 +112,8 @@ exclude = [
 
 [tool.uv]
 exclude-newer = "7 days"
-exclude-newer-package = {hf-gradio = false, gradio-client = false, starlette = false, brotli = false}
+# Drop the meteorjson exception once its security release clears seven days (2026-12-17).
+exclude-newer-package = {hf-gradio = false, gradio-client = false, starlette = false, brotli = false, meteorjson = "4 days"}
 
 # Use the in-repo client for development. An unpacked sdist has no
 # client/python, so pass --no-sources when installing from one with uv.
