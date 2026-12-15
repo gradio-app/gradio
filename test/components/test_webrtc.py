@@ -7611,6 +7611,27 @@ def test_a_server_receive_generator_called_once_is_sent_its_inputs():
         gr.close_all()
 
 
+def test_a_server_receive_generator_with_parameters_gets_its_inputs_as_arguments():
+    import numpy as np
+    from gradio_client import Client
+
+    server = gr.Server()
+
+    # Taking its inputs as parameters, it is not sent them, whatever its hint says
+    @server.api(name="world", transport="webrtc")
+    def world(prompt: str) -> Generator[tuple[gr.VideoFrame, str], str, None]:
+        for step in range(2):
+            yield cast(Any, np.zeros((4, 6, 3), dtype=np.uint8)), f"{prompt} {step}"
+
+    _, local_url, _ = server.launch(prevent_thread_lock=True)
+    try:
+        client = Client(local_url, verbose=False)
+        _, text = client.predict("w", api_name="/world")
+        assert text == "w 1"
+    finally:
+        gr.close_all()
+
+
 def test_a_receive_generator_called_once_carries_its_state():
     import numpy as np
     from gradio_client import Client

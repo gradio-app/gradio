@@ -680,7 +680,6 @@ def api_stream(
     elif (sent := _sent_inputs(fn)) is not None:
         # A generator sent the inputs' values: they are named and typed by
         # what it is sent, `Generator[outputs, inputs, None]`
-        utils.check_stream_generator(fn)
         names, hints, pack_sent = sent
         defaults = getattr(pack_sent, "_field_defaults", {})
         params = [
