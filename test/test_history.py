@@ -1124,8 +1124,12 @@ def test_an_oauth_session_is_only_used_on_a_space():
     close_all()
 
 
-def test_oauth_is_available_only_on_a_space_with_a_login_button():
-    with gr.Blocks() as with_login:
+def test_oauth_is_available_only_on_a_space_with_a_login_button(monkeypatch):
+    monkeypatch.delenv("SYSTEM", raising=False)
+    with (
+        patch("gradio.oauth._get_mocked_oauth_info", return_value={}),
+        gr.Blocks() as with_login,
+    ):
         gr.LoginButton()
     with gr.Blocks() as without_login:
         gr.Textbox()
