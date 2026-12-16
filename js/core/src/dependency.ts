@@ -1078,7 +1078,8 @@ export class DependencyManager {
 					});
 					await this.update_loading_stati_state();
 				}
-				if (outcome !== null) {
+				// `cancel()` runs a cancelled run's chain
+				if (outcome !== null && !this.cancelled.has(submission)) {
 					// As for a run that was not interrupted: `.then()` and
 					// `.success()` follow a completed run, `.then()` and
 					// `.failure()` a failed one.

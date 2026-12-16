@@ -778,7 +778,7 @@ class Interface(Blocks):
                     validator=self.validator,
                 )
 
-                final_event = predict_event.then(
+                predict_event.then(
                     cleanup,
                     inputs=None,
                     outputs=extra_output,
@@ -794,7 +794,7 @@ class Interface(Blocks):
                     queue=False,
                     api_visibility="undocumented",
                 )
-                return final_event
+                return predict_event
             else:
                 return on(
                     triggers,

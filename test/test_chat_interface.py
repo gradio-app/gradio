@@ -106,6 +106,17 @@ class TestInit:
             None,
         )
 
+    def test_steps_after_submit_run_only_if_it_succeeds(self):
+        # A submit whose validator raises sent nothing, so the steps after it
+        # must not send the previous message again
+        chatbot = gr.ChatInterface(double)
+        dependencies = list(chatbot.fns.values())
+        submit = next(
+            d for d in dependencies if d.fn == chatbot._clear_and_save_textbox
+        )
+        after = [d for d in dependencies if d.trigger_after == submit._id]
+        assert after and all(d.trigger_only_on_success for d in after)
+
     def test_example_caching(self, connect):
         with patch(
             "gradio.utils.get_cache_folder", return_value=Path(tempfile.mkdtemp())

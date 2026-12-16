@@ -595,7 +595,7 @@ class ChatInterface(Blocks):
             validator=self.validator,
         )
 
-        submit_event = user_submit.then(  # The reason we do this outside of the submit_fn is that we want to update the chatbot UI with the user message immediately, before the submit_fn is called
+        submit_event = user_submit.success(  # The reason we do this outside of the submit_fn is that we want to update the chatbot UI with the user message immediately, before the submit_fn is called
             self._append_message_to_history,
             [self.saved_input, self.chatbot],
             [self.chatbot],

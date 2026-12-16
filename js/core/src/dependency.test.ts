@@ -1740,6 +1740,49 @@ describe("DependencyManager.resume", () => {
 		expect((await resume_with("error")).sort()).toEqual([1, 3]);
 	});
 
+	test.each(["complete", "error"])(
+		"a resumed run that is stopped runs .then() and .failure() once when it ends with %s",
+		async (stage) => {
+			let cancelled!: () => void;
+			const cancelling = new Promise<void>((resolve) => (cancelled = resolve));
+			const resumed = Object.assign(
+				submission(
+					(async function* () {
+						yield {
+							type: "status",
+							stage: "pending",
+							fn_index: 0,
+							queue: true
+						};
+						await cancelling;
+						yield { type: "status", stage, fn_index: 0, queue: true };
+					})()
+				),
+				{ cancel: vi.fn(async () => cancelled()) }
+			);
+			const client = {
+				resume_jobs: vi.fn(() => [resumed])
+			} as unknown as Client;
+			const dependency_manager = manager(chain(), client);
+			const dispatch = vi
+				.spyOn(dependency_manager, "dispatch")
+				.mockResolvedValue(undefined);
+
+			const resuming = dependency_manager.resume([
+				{ event_id: "e", fn_index: 0 }
+			]);
+			await vi.waitFor(() =>
+				expect(dependency_manager.submissions.has(0)).toBe(true)
+			);
+			await dependency_manager.cancel([0]);
+			await resuming;
+
+			expect(
+				dispatch.mock.calls.map(([meta]) => (meta as any).fn_index).sort()
+			).toEqual([1, 3]);
+		}
+	);
+
 	test("settles the status of a resumed run that throws or ends without one", async () => {
 		async function* events(): AsyncGenerator<unknown> {
 			yield { type: "status", stage: "pending", fn_index: 0, queue: true };
