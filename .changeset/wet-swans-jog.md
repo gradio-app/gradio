@@ -1,6 +1,7 @@
 ---
 "@gradio/client": minor
 "@gradio/core": minor
+"@gradio/statustracker": minor
 "@self/spa": minor
 "gradio": minor
 "gradio_components": minor
