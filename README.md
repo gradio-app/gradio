@@ -27,7 +27,7 @@
 
 </div>
 
-# Gradio: Build Machine Learning Web Apps — in Python
+# Gradio: Build Machine Learning Web Apps in Python
 
 
 
