@@ -745,7 +745,7 @@ class ChatInterface(Blocks):
                 lambda: update(interactive=False),
                 outputs=[self.textbox],
                 api_visibility="undocumented",
-            ).success(**submit_fn_kwargs).success(**synchronize_chat_state_kwargs).then(
+            ).success(**submit_fn_kwargs).then(**synchronize_chat_state_kwargs).then(
                 lambda: update(interactive=True),
                 outputs=[self.textbox],
                 api_visibility="undocumented",

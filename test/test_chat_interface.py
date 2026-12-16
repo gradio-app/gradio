@@ -117,6 +117,18 @@ class TestInit:
         after = [d for d in dependencies if d.trigger_after == submit._id]
         assert after and all(d.trigger_only_on_success for d in after)
 
+    def test_chat_state_syncs_even_if_the_step_before_fails(self):
+        # Re-enabling the textbox is chained after the sync, so a sync that
+        # only follows success leaves it disabled when fn raises
+        chatbot = gr.ChatInterface(double, editable=True)
+        sync_outputs = [chatbot.chatbot_state._id, chatbot.chatbot_value._id]
+        syncs = [
+            d
+            for d in chatbot.fns.values()
+            if [o._id for o in d.outputs] == sync_outputs
+        ]
+        assert syncs and not any(d.trigger_only_on_success for d in syncs)
+
     def test_example_caching(self, connect):
         with patch(
             "gradio.utils.get_cache_folder", return_value=Path(tempfile.mkdtemp())
