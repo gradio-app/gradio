@@ -1,7 +1,7 @@
 ---
-"@gradio/core": minor
-"gradio": minor
-"gradio_components": minor
+"@gradio/core": patch
+"gradio": patch
+"gradio_components": patch
 ---
 
-feat:Run `.then()` steps after the preceding event fails
+fix:Run `.then()` steps after the preceding event fails
