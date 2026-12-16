@@ -1339,7 +1339,6 @@ class TestRoutes:
         assert response.status_code == 403  # not a 404
 
     def test_proxy_route_is_restricted_to_load_urls(self):
-        gr.context.Context.hf_token = "abcdef"  # type: ignore
         app = routes.App()
         interface = gr.Interface(lambda x: x, "text", "text")
         app.configure_app(interface)
@@ -1389,21 +1388,87 @@ class TestRoutes:
         assert url.path.split("file=", 1)[1] == cached_path
         assert not url.query and not url.fragment
 
-    def test_proxy_does_not_leak_hf_token_externally(self):
-        gr.context.Context.token = "abcdef"  # type: ignore
-        app = routes.App()
-        interface = gr.Interface(lambda x: x, "text", "text")
-        interface.proxy_urls = {
-            "https://gradio-tests-test-loading-examples-private.hf.space",
+    def test_proxy_credentials_belong_to_the_loaded_space(self):
+        from packaging.version import Version
+
+        with gr.Blocks() as source:
+            gr.Textbox()
+        config = source.get_config_file()
+        for component in config["components"]:
+            component["props"]["proxy_url"] = "https://child.hf.space/"
+
+        def client(space, **kwargs):
+            return SimpleNamespace(
+                src=f"https://{space}.hf.space/",
+                config=config,
+                endpoints={},
+                app_version=Version("6.0"),
+            )
+
+        def fetch(url, **kwargs):
+            if url.endswith("/host"):
+                return httpx.Response(200, json={"host": "https://example.hf.space"})
+            return httpx.Response(200, json=config)
+
+        with patch("gradio.external.Client", client), patch("httpx.get", fetch):
+            first = gr.load("spaces/first", token="first-token")
+            with gr.Blocks() as demo:
+                first.render()
+                gr.load("spaces/second", token="second-token")
+                gr.load("spaces/public")
+            other = gr.load("spaces/first")
+
+        def headers(app, host):
+            return app.build_proxy_request(f"https://{host}.hf.space/file=a.png")[1]
+
+        assert headers(demo.app, "first") == {"Authorization": "Bearer first-token"}
+        assert headers(demo.app, "second") == {"Authorization": "Bearer second-token"}
+        assert headers(demo.app, "public") == {}
+        assert headers(demo.app, "child") == {}
+        assert headers(other.app, "first") == {}
+        assert "first-token" not in json.dumps(demo.get_config_file())
+        for target in (
             "https://google.com",
-        }
-        app.configure_app(interface)
-        url, headers = app.build_proxy_request(
-            "https://gradio-tests-test-loading-examples-private.hf.space/file=Bunny.obj"
+            "http://first.hf.space",
+            "https://first.hf.space:8080",
+        ):
+            with pytest.raises(PermissionError):
+                demo.app.build_proxy_request(target + "/file=a.png")
+
+    @pytest.mark.parametrize(
+        "mime, expected_type, disposition",
+        [
+            ("text/html; charset=utf-8", "application/octet-stream", "attachment"),
+            ("image/svg+xml", "application/octet-stream", "attachment"),
+            ("image/png; charset=binary", "image/png", "inline"),
+            (None, "image/png", "inline"),
+        ],
+    )
+    def test_remote_file_content_type(
+        self, monkeypatch, mime, expected_type, disposition
+    ):
+        async def validate(host):
+            return "192.0.2.1"
+
+        def upstream(request):
+            return httpx.Response(
+                200,
+                headers={"Content-Type": mime} if mime else {},
+                stream=httpx.ByteStream(b"data"),
+            )
+
+        monkeypatch.setattr(route_utils.safehttpx, "async_validate_url", validate)
+        monkeypatch.setattr(
+            route_utils.safehttpx,
+            "AsyncSecureTransport",
+            lambda ip: httpx.MockTransport(upstream),
         )
-        assert "Authorization" in dict(headers)
-        with pytest.raises(PermissionError):
-            app.build_proxy_request("https://google.com")
+        with TestClient(routes.App.create_app(gr.Blocks())) as client:
+            response = client.get(f"{API_PREFIX}/file=https://remote.example/image.png")
+        assert response.content == b"data"
+        assert response.headers["content-type"] == expected_type
+        assert response.headers["content-disposition"] == disposition
+        assert response.headers["x-content-type-options"] == "nosniff"
 
     def test_proxy_rejects_non_hf_space_urls(self):
         """Proxy should reject non-.hf.space URLs even if they are in proxy_urls,
@@ -4032,3 +4097,32 @@ def test_a_parent_apps_session_is_not_used_for_requests_from_other_sites():
         assert user(Origin="http://evil.example", **spoofed) != "alice"
         # The parent's own session cookie is left alone.
         assert user(Origin="http://app.example") == "alice"
+
+
+def test_cross_origin_requests_do_not_inherit_parent_request_state():
+    parent = FastAPI()
+
+    @parent.middleware("http")
+    async def identify(request: Request, call_next):
+        request.state.username = request.cookies.get("username")
+        response = await call_next(request)
+        assert request.state.username == "alice"
+        return response
+
+    app = gr.mount_gradio_app(
+        parent,
+        gr.Blocks(),
+        path="/gradio",
+        auth_dependency=lambda request: getattr(request.state, "username", None),
+    )
+    with TestClient(app, base_url="https://app.example") as client:
+        client.cookies.set("username", "alice")
+        path = "/gradio/gradio_api/user"
+        assert (
+            client.get(path, headers={"Origin": "https://app.example"}).json()
+            == "alice"
+        )
+        assert (
+            client.get(path, headers={"Origin": "https://other.example"}).json()
+            != "alice"
+        )

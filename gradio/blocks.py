@@ -1456,6 +1456,7 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
         self.blocked_paths = []
         self.root_path = os.environ.get("GRADIO_ROOT_PATH", "")
         self.proxy_urls = set()
+        self._proxy_tokens: dict[str, str] = {}
 
         self.pages: list[tuple[str, str, bool]] = [("", "Home", True)]
         self.current_page = ""
@@ -1808,6 +1809,7 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
             root_context.fn_id = max(root_context.fns.keys(), default=-1) + 1
             root_block.temp_file_sets.extend(self.temp_file_sets)
             root_block.proxy_urls.update(self.proxy_urls)
+            root_block._proxy_tokens.update(self._proxy_tokens)
             root_block.extra_startup_events.extend(self.extra_startup_events)
 
         render_context = get_render_context()

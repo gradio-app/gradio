@@ -76,7 +76,6 @@ from gradio import (
     utils,
 )
 from gradio.brotli_middleware import BrotliMiddleware
-from gradio.context import Context
 from gradio.data_classes import (
     APIInfo,
     BlocksConfigDict,
@@ -324,20 +323,20 @@ class App(FastAPI):
     def build_proxy_request(self, url_path):
         url = httpx.URL(route_utils.requote_proxied_url(url_path))
         assert self.blocks  # noqa: S101
-        # Don't proxy a URL unless it's a URL specifically loaded by the user using
-        # gr.load() to prevent SSRF or harvesting of HF tokens by malicious Spaces.
-        is_safe_url = any(
-            url.host == httpx.URL(root).host for root in self.blocks.proxy_urls
-        )
-        if not is_safe_url:
-            raise PermissionError("This URL cannot be proxied.")
-        # Only allow proxying to Hugging Face Space URLs to prevent SSRF
-        # via malicious proxy_url values in untrusted configs.
-        if not url.host.endswith(".hf.space"):
+        # A loaded host only authorizes the standard HTTPS Space origin.
+        if (
+            url.scheme != "https"
+            or url.port is not None
+            or url.userinfo
+            or not url.host.endswith(".hf.space")
+            or not any(
+                url.host == httpx.URL(root).host for root in self.blocks.proxy_urls
+            )
+        ):
             raise PermissionError("This URL cannot be proxied.")
         headers = {}
-        if Context.token is not None:
-            headers["Authorization"] = f"Bearer {Context.token}"
+        if token := self.blocks._proxy_tokens.get(url.host):
+            headers["Authorization"] = f"Bearer {token}"
         # Build a plain request rather than `client.build_request` so that
         # the proxy does not share an `httpx.AsyncClient` (or cookie jar)
         # across calls (see GHSA-2mr9-9r47-px2g).
