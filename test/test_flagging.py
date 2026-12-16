@@ -116,9 +116,10 @@ class TestInterfaceSetsUpFlagging:
             yield x
 
         io = gr.Interface(gen, "text", "text", flagging_mode="auto")
+        fn_event = next(d for d in io.fns.values() if d.api_name == "gen")
         flag = next(d for d in io.fns.values() if isinstance(d.fn, flagging.FlagMethod))
         assert flag.trigger_only_on_success
-        assert io.fns[flag.trigger_after].api_name == "gen"
+        assert flag.trigger_after == fn_event._id
 
     @pytest.mark.parametrize(
         "options, processed_options",
