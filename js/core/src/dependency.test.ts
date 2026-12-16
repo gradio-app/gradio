@@ -1182,7 +1182,34 @@ describe("DependencyManager.dispatch", () => {
 		await vi.waitFor(() => expect(submitted).toContainEqual([1, 5]));
 	});
 
-	test.each(["ends", "completes"])(
+	test("a run that fails runs .then() and .failure(), not .success()", async () => {
+		const client = {
+			submit: () =>
+				submission(
+					(async function* () {
+						yield {
+							type: "status",
+							stage: "error",
+							queue: true,
+							message: "boom"
+						};
+					})()
+				)
+		} as unknown as Client;
+		const dependency_manager = manager(chain(), client);
+		const dispatch = dependency_manager.dispatch.bind(dependency_manager);
+		const chained = vi
+			.spyOn(dependency_manager, "dispatch")
+			.mockResolvedValue(undefined);
+
+		await dispatch({ type: "fn", fn_index: 0, event_data: null });
+
+		expect(
+			chained.mock.calls.map(([meta]) => (meta as any).fn_index).sort()
+		).toEqual([1, 3]);
+	});
+
+	test.each(["ends", "completes", "fails"])(
 		"a cancelled run runs .then() and .failure() once when its iterator %s",
 		async (ending) => {
 			let cancelled!: () => void;
@@ -1192,11 +1219,14 @@ describe("DependencyManager.dispatch", () => {
 					(async function* () {
 						yield { type: "status", stage: "pending", queue: true };
 						await cancelling;
-						// The server's completion of a cancelled event, if it
+						// The server's completion of a cancelled event, or the error
+						// of a run that failed just as it was cancelled, if it
 						// arrives before the client acknowledges the event; once it
 						// does, the iterator just ends
 						if (ending === "completes") {
 							yield { type: "status", stage: "complete", queue: true };
+						} else if (ending === "fails") {
+							yield { type: "status", stage: "error", queue: true };
 						}
 					})()
 				),
@@ -1706,8 +1736,8 @@ describe("DependencyManager.resume", () => {
 		expect((await resume_with("complete")).sort()).toEqual([1, 2]);
 	});
 
-	test("runs only the failure handlers when a resumed run fails", async () => {
-		expect(await resume_with("error")).toEqual([3]);
+	test("runs .then() and .failure() when a resumed run fails", async () => {
+		expect((await resume_with("error")).sort()).toEqual([1, 3]);
 	});
 
 	test("settles the status of a resumed run that throws or ends without one", async () => {
@@ -1788,12 +1818,12 @@ describe("DependencyManager.resume", () => {
 
 	test.each([
 		[
-			"that had failed before the reload runs its failure handlers",
+			"that had failed before the reload runs .then() and .failure()",
 			[
 				{ type: "status", stage: "pending", fn_index: 0, queue: true },
 				{ type: "status", stage: "error", fn_index: 0, queue: true }
 			],
-			[3]
+			[1, 3]
 		],
 		[
 			"that was running when the page was reloaded runs .then() and .success(), as a stopped one",
@@ -1870,9 +1900,9 @@ describe("DependencyManager.resume", () => {
 		// connection; the page acknowledges it only after that
 		expect(resumed.close_stream).toHaveBeenCalledWith({ read_to_end: true });
 		expect(handle_data).toHaveBeenCalledWith([7], ["sent during the reload"]);
-		expect(dispatch.mock.calls.map(([meta]) => (meta as any).fn_index)).toEqual(
-			[3]
-		);
+		expect(
+			dispatch.mock.calls.map(([meta]) => (meta as any).fn_index).sort()
+		).toEqual([1, 3]);
 	});
 
 	test("a replayed stream runs the .change listeners of the state it changed", async () => {

@@ -866,7 +866,12 @@ export class DependencyManager {
 						this.clear_submission(dep.id, active_submission);
 						this.end_live_stream(dep, active_submission);
 					}
-					failure.forEach((dep_id) => {
+					// `cancel()` runs a cancelled run's chain
+					const chained =
+						active_submission && this.cancelled.has(active_submission)
+							? []
+							: [...failure, ...all];
+					chained.forEach((dep_id) => {
 						this.dispatch({
 							type: "fn",
 							fn_index: dep_id,
@@ -974,11 +979,9 @@ export class DependencyManager {
 					if (outcome === "gone" || outcome === null) return;
 					const { success, failure, all } = dep.get_triggers();
 					const chained =
-						outcome === "error"
-							? failure
-							: outcome === "cancelled"
-								? [...failure, ...all]
-								: [...success, ...all];
+						outcome === "complete"
+							? [...success, ...all]
+							: [...failure, ...all];
 					for (const dep_id of chained) {
 						this.dispatch({ type: "fn", fn_index: dep_id, event_data: null });
 					}
@@ -1077,9 +1080,12 @@ export class DependencyManager {
 				}
 				if (outcome !== null) {
 					// As for a run that was not interrupted: `.then()` and
-					// `.success()` follow a completed run, `.failure()` a failed one.
+					// `.success()` follow a completed run, `.then()` and
+					// `.failure()` a failed one.
 					const chained =
-						outcome === "complete" ? [...success, ...all] : failure;
+						outcome === "complete"
+							? [...success, ...all]
+							: [...failure, ...all];
 					for (const dep_id of chained) {
 						this.dispatch({
 							type: "fn",
