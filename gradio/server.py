@@ -87,7 +87,7 @@ class Server(App):
     page's running events, the code for the last run, and the "api", "gradio"
     and "runs" items of `footer_links`. The client shows it; nothing is added
     to the page's HTML. Pass `footer_links=[]` to launch() to turn it off, or
-    `Client.connect(url, { launcher: false })` to leave it off one page.
+    `Client.connect(url, { launcher: false })` to opt out for that client.
 
     Example:
         import gradio as gr
@@ -343,7 +343,6 @@ class Server(App):
             Literal["api", "gradio", "settings", "runs"] | dict[str, str]
         ]
         | None = None,
-        footer_position: Literal["bottom-left", "bottom-right"] = "bottom-right",
         run_history: bool | None = None,
         allowed_paths: list[str] | None = None,
         blocked_paths: list[str] | None = None,
@@ -421,7 +420,6 @@ class Server(App):
             ssl_verify=ssl_verify,
             quiet=quiet,
             footer_links=footer_links,
-            footer_position=footer_position,
             run_history=run_history,
             allowed_paths=allowed_paths,
             blocked_paths=blocked_paths,

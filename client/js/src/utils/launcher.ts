@@ -5,11 +5,16 @@
 // frontend), it loads the launcher (../launcher/ui.ts) and reports each event
 // to it. Nothing is added to the page's HTML.
 //
-// An app turns it off with `footer_links=[]`, and a page with
+// An app turns it off with `footer_links=[]`, and a client with
 // `Client.connect(url, { launcher: false })`.
 
 import type { ClientOptions, Config } from "../types";
-import type { Launcher, LauncherOptions } from "../launcher/ui";
+import { is_automatic_run } from "./run_history";
+import type {
+	Launcher,
+	LauncherOptions,
+	LauncherMessage
+} from "../launcher/ui";
 
 const LINKS: Record<LauncherOptions["mode"], string[]> = {
 	blocks: ["api", "gradio", "settings", "runs"],
@@ -22,10 +27,9 @@ const MAX_QUEUED = 500;
 // Blocks page's and the page's own, say) uses the same launcher.
 interface LauncherState {
 	launcher: Launcher | null;
-	root?: string;
-	loading: boolean;
-	disabled: boolean;
-	queue: [keyof Launcher, ...unknown[]][];
+	config?: Config;
+	ready?: Promise<Launcher | null>;
+	queue: ((launcher: Launcher) => void)[];
 }
 
 type LauncherWindow = Window & { __gradio_launcher?: LauncherState };
@@ -36,8 +40,6 @@ function launcher_state(): LauncherState | null {
 	const w = window as LauncherWindow;
 	return (w.__gradio_launcher ??= {
 		launcher: null,
-		loading: false,
-		disabled: false,
 		queue: []
 	});
 }
@@ -60,63 +62,54 @@ export function launcher_options(config: Config): LauncherOptions | null {
 			LINKS[mode].includes(link) &&
 			(link !== "runs" || config.run_history !== false)
 	);
-	return links.length
-		? { links, root: config.root, mode, position: config.footer_position }
-		: null;
+	return links.length ? { links, root: config.root, mode } : null;
 }
 
-/** Shows the launcher if the page is the app's own and the app has links for
- * it, or removes it from the page if `enabled` is false. Returns whether the
- * page shows the launcher, so that the Blocks page can leave out its footer. */
+/** A null return opts this client out. If the chunk fails, the promise
+ * resolves to null so Blocks can restore its footer. */
 export function mount_launcher(
 	config: Config,
 	enabled: ClientOptions["launcher"] = true
-): boolean {
+): Promise<Launcher | null> | null {
+	if (!enabled) return null;
 	const state = launcher_state();
-	// In Node, or a page on another site that calls the app
-	if (!state || !is_own_page(config)) return false;
-	if (!enabled) {
-		state.disabled = true;
-		state.queue = [];
-		state.launcher?.destroy();
-		state.launcher = null;
-		return false;
-	}
-	if (state.disabled) return false;
+	if (!state || !is_own_page(config)) return null;
 	const options = launcher_options(config);
-	if (!options) return false;
-	if (state.launcher || state.loading) return state.root === config.root;
-	state.root = config.root;
+	if (!options) return null;
+	if (state.ready)
+		return state.config?.root === config.root ? state.ready : null;
+	state.config = config;
 	if (typeof enabled === "object") {
-		options.position = enabled.position ?? options.position;
+		options.position = enabled.position;
 		options.exclude = enabled.exclude?.map(
 			(name) => "/" + name.replace(/^\//, "")
 		);
 	}
-	state.loading = true;
-	import("../launcher/ui")
+	state.ready = import("../launcher/ui")
 		.then(({ create_launcher }) => {
-			state.loading = false;
-			if (state.disabled) return;
 			state.launcher = create_launcher(options, config);
-			for (const [kind, ...args] of state.queue.splice(0))
-				(state.launcher[kind] as (...a: unknown[]) => void)(...args);
+			for (const send of state.queue.splice(0)) send(state.launcher);
+			return state.launcher;
 		})
 		.catch(() => {
-			state.loading = false;
+			state.ready = undefined;
+			state.config = undefined;
+			state.launcher?.destroy();
+			state.launcher = null;
 			state.queue = [];
+			return null;
 		});
-	return true;
+	return state.ready;
 }
 
-function report(kind: keyof Launcher, ...args: unknown[]): void {
+function report(send: (launcher: Launcher) => void): void {
 	const state = launcher_state();
-	if (!state || state.disabled) return;
+	if (!state) return;
 	try {
 		if (state.launcher) {
-			(state.launcher[kind] as (...a: unknown[]) => void)(...args);
-		} else if (state.loading && state.queue.length < MAX_QUEUED) {
-			state.queue.push([kind, ...args]);
+			send(state.launcher);
+		} else if (state.ready && state.queue.length < MAX_QUEUED) {
+			state.queue.push(send);
 		}
 	} catch (e) {}
 }
@@ -127,15 +120,44 @@ export function report_launcher_join(
 	body: {
 		fn_index: number;
 		data?: unknown[];
-		session_hash?: string;
 		trigger_id?: number | null;
 	},
 	event_id: string
 ): void {
-	report("join", root, body, event_id);
+	const config = launcher_state()?.config;
+	if (!config || config.root !== root) return;
+	const dep = config.dependencies.find((d) => d.id === body.fn_index);
+	if (
+		!dep ||
+		(config.mode !== "server" && dep.show_progress === "hidden") ||
+		is_automatic_run(config.dependencies, dep, body.trigger_id)
+	)
+		return;
+	const endpoint =
+		dep.launcher_api === undefined
+			? dep
+			: config.dependencies.find((d) => d.id === dep.launcher_api);
+	const name = endpoint?.api_visibility === "public" ? endpoint.api_name : null;
+	// Keep private inputs, password values and State references out of the
+	// launcher, including the buffer used while its chunk is loading.
+	const data =
+		name && endpoint
+			? body.data?.flatMap((value, i) => {
+					const component = config.components.find(
+						(c) => c.id === endpoint.inputs?.[i]
+					);
+					if (component?.type === "state") return [];
+					return [
+						component?.type === "textbox" && component.props.type === "password"
+							? null
+							: value
+					];
+				})
+			: undefined;
+	report((ui) => ui.join(event_id, name, data));
 }
 
 /** Passes one of the event's queue messages on to the launcher. */
-export function report_launcher_message(msg: unknown): void {
-	report("message", msg);
+export function report_launcher_message(msg: LauncherMessage): void {
+	report((ui) => ui.message(msg));
 }

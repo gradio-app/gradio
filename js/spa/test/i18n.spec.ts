@@ -1,10 +1,12 @@
 import { test, expect } from "@self/tootils";
 import type { Page } from "@playwright/test";
 
-async function open_settings(page: Page): Promise<void> {
+async function open_settings(page: Page, name = "Settings"): Promise<void> {
 	const launcher = page.locator("gradio-launcher");
-	await launcher.getByRole("button", { name: "Gradio", exact: true }).click();
-	await launcher.getByRole("button", { name: "Settings", exact: true }).click();
+	await launcher
+		.getByRole("button", { name: "Gradio launcher", exact: true })
+		.click();
+	await launcher.getByRole("button", { name, exact: true }).click();
 }
 
 test("i18n labels render correctly", async ({ page }) => {
@@ -45,7 +47,7 @@ test("changing language via settings updates UI and persists selection", async (
 	await page.locator(".backdrop").click();
 	await expect(page.getByLabel("Tu Nombre")).toBeVisible();
 
-	await open_settings(page);
+	await open_settings(page, "Configuración");
 	await expect(
 		page.getByRole("dialog", { name: "Configuración" })
 	).toBeVisible();
@@ -62,7 +64,7 @@ test("changing language via settings updates UI and persists selection", async (
 	await page.locator(".backdrop").click();
 	await expect(page.getByLabel("Dein Name")).toBeVisible();
 
-	await open_settings(page);
+	await open_settings(page, "Einstellungen");
 	await expect(
 		page.getByRole("dialog", { name: "Einstellungen" })
 	).toBeVisible();

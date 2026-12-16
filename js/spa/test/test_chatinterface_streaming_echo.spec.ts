@@ -82,7 +82,9 @@ for (const test_case of cases) {
 		await textbox.fill("hi");
 
 		const launcher = page.locator("gradio-launcher");
-		await launcher.getByRole("button", { name: "Gradio", exact: true }).click();
+		await launcher
+			.getByRole("button", { name: "Gradio launcher", exact: true })
+			.click();
 		await launcher
 			.getByRole("button", { name: /^Use via API(?: or MCP)?$/, exact: true })
 			.click();

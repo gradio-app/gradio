@@ -19,6 +19,21 @@ test("renders the launcher without flashing the legacy footer", async ({
 	expect(initial_html).not.toContain('aria-label="Gradio footer navigation"');
 	await expect(page.locator("footer")).toHaveCount(0);
 	await expect(
-		page.locator("gradio-launcher").getByRole("button", { name: "Gradio" })
+		page
+			.locator("gradio-launcher")
+			.getByRole("button", { name: "Gradio launcher" })
 	).toBeVisible();
+});
+
+test("keeps footer links available if the launcher fails to load", async ({
+	page
+}) => {
+	await page.route(/\/(?:ui-[\w-]+\.js|launcher\/ui\.ts)(?:\?.*)?$/, (route) =>
+		route.abort()
+	);
+	await page.reload();
+	await expect(
+		page.locator("footer").getByRole("button", { name: /Settings/ })
+	).toBeVisible();
+	await expect(page.locator("gradio-launcher")).toHaveCount(0);
 });

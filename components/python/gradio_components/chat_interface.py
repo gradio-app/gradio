@@ -554,6 +554,8 @@ class ChatInterface(Blocks):
 
         submit_fn = self._stream_fn if self.is_generator else self._submit_fn
 
+        context = get_blocks_context()
+        existing_fns = set(context.fns) if context else set()
         submit_wrapped = self._api_wrapper(self.fn, submit_fn)
         # To not conflict with the api_name
         submit_wrapped.__name__ = "_submit_fn"
@@ -623,16 +625,10 @@ class ChatInterface(Blocks):
             postprocess=False,
         )
 
-        context = get_blocks_context()
-        if (
-            context
-            and self.api_visibility == "public"
-            and self.show_progress != "hidden"
-        ):
+        if context:
             context.fns[
                 user_submit["id"]
             ].launcher_message_output = self.saved_input._id
-            context.fns[submit_event["id"]].launcher_api = context.fns[api_event["id"]]
 
         example_select_event = None
         example_select_runs = False
@@ -814,6 +810,16 @@ class ChatInterface(Blocks):
             [self.chatbot],
             api_visibility="undocumented",
         ).then(**synchronize_chat_state_kwargs)
+
+        if context:
+            # Show one run per model invocation, including retries and edits.
+            # The other callbacks just synchronize the chat UI and its state.
+            for index in context.fns.keys() - existing_fns:
+                event = context.fns[index]
+                if event.fn is submit_wrapped:
+                    event.launcher_api = context.fns[api_event["id"]]
+                elif index != api_event["id"]:
+                    event.launcher_hidden = True
 
     def _setup_stop_events(
         self,

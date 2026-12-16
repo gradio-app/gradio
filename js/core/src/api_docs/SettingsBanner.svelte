@@ -16,7 +16,7 @@
 	</div>
 </h2>
 
-<button onclick={() => onclose?.()}>
+<button aria-label="Close" onclick={() => onclose?.()}>
 	<Clear />
 </button>
 
@@ -25,7 +25,9 @@
 		display: flex;
 		color: var(--body-text-color);
 		font-weight: var(--weight-semibold);
-		font-size: var(--text-xl);
+		font-size: 16px;
+		padding-right: 28px;
+		align-items: center;
 		gap: var(--size-3);
 	}
 
@@ -36,8 +38,16 @@
 	}
 
 	.url {
-		color: var(--color-accent);
+		color: color-mix(
+			in srgb,
+			var(--body-text-color) 75%,
+			var(--background-fill-primary)
+		);
 		font-weight: normal;
+		font-size: 13px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	button {
@@ -63,7 +73,7 @@
 	}
 	.title {
 		display: flex;
-		flex-direction: row;
-		gap: 0.5rem;
+		flex-direction: column;
+		min-width: 0;
 	}
 </style>

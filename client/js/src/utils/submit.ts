@@ -224,20 +224,13 @@ export function submit(
 			values.map((value, index) =>
 				blank_inputs.has(dependency.inputs[index]) ? null : value
 			);
-		const launcher_dep =
-			dependency.launcher_api === undefined
-				? dependency
-				: config.dependencies.find((dep) => dep.id === dependency.launcher_api);
 		const chat_state =
 			dependency.launcher_api !== undefined
 				? this.session_store.get(dependency.inputs[0])
 				: undefined;
 		const chat = chat_state !== undefined && chat_messages.has(chat_state);
 		const chat_message = chat_state && chat_messages.get(chat_state);
-		const report_to_launcher =
-			this.has_launcher &&
-			launcher_dep?.api_visibility === "public" &&
-			(dependency.launcher_api === undefined || chat);
+		const report_to_launcher = this.has_launcher && !dependency.launcher_hidden;
 
 		function apply_state(updates: StateUpdates | undefined): void {
 			that.session_store.apply(updates);
@@ -392,6 +385,12 @@ export function submit(
 		}
 
 		async function cancel(): Promise<void> {
+			const cancelling_stream = own_stream_active && !own_stream_cancelled;
+			if (cancelling_stream) {
+				own_stream_cancelled = true;
+				// A cancellation can arrive before the server assigns an event ID.
+				if (!own_stream_callback) await own_stream_started;
+			}
 			const cancel_event_id = direct_launcher_id || event_id || event_id_final;
 			if (report_to_launcher && cancel_event_id) {
 				report_launcher_message({
@@ -399,11 +398,7 @@ export function submit(
 					event_id: cancel_event_id
 				});
 			}
-			if (own_stream_active && !own_stream_cancelled) {
-				own_stream_cancelled = true;
-				if (!own_stream_callback) {
-					await own_stream_started;
-				}
+			if (cancelling_stream) {
 				abort_own_stream();
 				if (!own_stream_callback) close();
 				if (own_stream_callback && !own_stream_completion_delivered) {
@@ -411,7 +406,6 @@ export function submit(
 						msg: "process_completed",
 						output: {},
 						success: true,
-						cancelled: true,
 						event_id
 					});
 					await new Promise((resolve) => setTimeout(resolve, 0));
@@ -518,15 +512,18 @@ export function submit(
 		}
 
 		function join_launcher(id: string): void {
-			if (!report_to_launcher || !launcher_dep) return;
+			if (!report_to_launcher) return;
 			report_launcher_join(
 				root,
 				{
 					fn_index,
-					data: payload?.data.map((value, i) => {
-						if (passwords.has(launcher_dep.inputs[i])) return null;
-						return chat && i === 0 ? chat_message : value;
-					}),
+					// Retries and edits have a State reference, not the original input.
+					data:
+						dependency.launcher_api !== undefined && !chat
+							? undefined
+							: payload?.data.map((value, i) =>
+									chat && i === 0 ? chat_message : value
+								),
 					trigger_id
 				},
 				id

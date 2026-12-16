@@ -302,12 +302,43 @@
 	// appears to stop a screen recording. The launcher opens the API docs and
 	// settings with a "gradio:launcher" event. When rendering on the server,
 	// the page will show it if the app has links for it.
-	const launcher =
+	let launcher = $state(
 		typeof window === "undefined"
 			? footer_links.some((link) =>
 					["api", "gradio", "settings", "runs"].includes(link)
 				)
-			: (app?.has_launcher ?? false);
+			: (app?.has_launcher ?? false)
+	);
+	let dock = $state<{ side: string; bottom: number }>();
+	$effect(() => {
+		const ready = app?.launcher;
+		if (!ready) return;
+		const labels = {
+			settings: $reactive_formatter("common.settings"),
+			api: $reactive_formatter(
+				app.config?.mcp_server
+					? "errors.use_via_api_or_mcp"
+					: "errors.use_via_api"
+			),
+			runs: $reactive_formatter("common.runs"),
+			gradio: $reactive_formatter("common.built_with_gradio"),
+			code: $reactive_formatter("code.code")
+		};
+		let disposed = false;
+		let unsubscribe: (() => void) | undefined;
+		ready.then((ui) => {
+			if (disposed) return;
+			launcher = !!ui;
+			ui?.set_labels(labels);
+			unsubscribe = ui?.on_layout((side, bottom) => {
+				dock = { side, bottom };
+			});
+		});
+		return () => {
+			disposed = true;
+			unsubscribe?.();
+		};
+	});
 	let footer_items = $derived(launcher ? [] : footer_links);
 	let api_recorder_visible = $derived(
 		search_params.get("view") === "api-recorder" && footer_links.includes("api")
@@ -421,6 +452,12 @@
 	let is_screen_recording = writable(false);
 
 	let footer_height = 0;
+	let viewport_width = $state(0);
+	let content_width = $state(0);
+	// The tab fits in the margin when the centered app has 70px on each side.
+	const reserve_corner = $derived(
+		launcher && viewport_width - content_width < 140
+	);
 
 	let root_container: HTMLElement;
 
@@ -578,6 +615,8 @@
 	}
 </script>
 
+<svelte:window bind:innerWidth={viewport_width} />
+
 <svelte:head>
 	{#if control_page_title}
 		<title>{title}</title>
@@ -590,7 +629,8 @@
 <div class="wrap" style:min-height={app_mode ? "100%" : "auto"}>
 	<main
 		class="contain"
-		class:launcher
+		class:reserve_corner
+		bind:clientWidth={content_width}
 		style:flex-grow={app_mode ? "1" : "auto"}
 		bind:this={root_container}
 	>
@@ -746,7 +786,7 @@
 					set_settings_visible(false);
 				}}
 			/>
-			<div class="api-docs-wrap" role="document">
+			<div class="api-docs-wrap settings-panel" role="document">
 				<Settings
 					bind:allow_zoom
 					bind:allow_video_trim
@@ -778,7 +818,7 @@
 </div>
 
 {#if messages}
-	<Toast {messages} on_close={handle_close} />
+	<Toast {messages} {dock} on_close={handle_close} />
 {/if}
 
 <style>
@@ -796,8 +836,8 @@
 		flex-direction: column;
 	}
 
-	main.contain.launcher {
-		padding-bottom: 50px;
+	main.reserve_corner {
+		padding-bottom: 44px;
 	}
 
 	footer {
@@ -896,6 +936,15 @@
 		.api-docs-wrap {
 			width: 1150px;
 		}
+	}
+
+	.api-docs-wrap.settings-panel {
+		width: min(100%, 540px);
+		font:
+			14px/1.4 "Source Sans Pro",
+			ui-sans-serif,
+			system-ui,
+			sans-serif;
 	}
 
 	#api-recorder-container {

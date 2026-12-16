@@ -177,16 +177,8 @@
 <div class="banner-wrap">
 	<h2>{i18n("common.screen_studio")} <span class="beta-tag">beta</span></h2>
 	<p class="padded">
-		Screen Studio allows you to record your screen and generates a video of your
-		app with automatically adding zoom in and zoom out effects as well as
-		trimming the video to remove the prediction time.
-		<br /><br />
-		Start recording by clicking the <i>Start Recording</i> button below and then
-		sharing the current browser tab of your Gradio demo. Use your app as you
-		would normally to generate a prediction.
-		<br />
-		Stop recording by clicking the <i>Stop Recording</i> button in the footer of
-		the demo.
+		Share this tab to record your app. Select <i>Stop Recording</i> in the
+		footer when you finish.
 		<br /><br />
 		<Checkbox
 			label="Include automatic zoom in/out"
@@ -255,29 +247,40 @@
 	.banner-wrap {
 		position: relative;
 		border-bottom: 1px solid var(--border-color-primary);
-		padding: var(--size-4) var(--size-6);
-		font-size: var(--text-md);
+		padding: 16px 20px;
+	}
+	.banner-wrap p {
+		color: color-mix(
+			in srgb,
+			var(--body-text-color) 75%,
+			var(--background-fill-primary)
+		);
 	}
 
 	.banner-wrap h2 {
-		font-size: var(--text-xl);
+		font-size: 15px;
+		font-weight: 600;
+		color: var(--body-text-color);
 	}
 
 	a {
 		text-decoration: underline;
 	}
 
-	p.padded {
-		padding: 15px 0px;
+	.padded {
+		padding: 8px 0 0;
 	}
 
 	.theme-buttons {
 		display: flex;
-		align-items: center;
-	}
-
-	.theme-buttons > * + * {
-		margin-left: var(--size-2);
+		gap: 3px;
+		margin-top: 8px;
+		padding: 3px;
+		background: var(--background-fill-secondary);
+		border-radius: 8px;
+		width: fit-content;
+		max-width: 100%;
+		flex-wrap: wrap;
 	}
 
 	.theme-button,
@@ -294,9 +297,12 @@
 		cursor: pointer;
 	}
 
-	.theme-button,
+	.theme-button {
+		border: 0;
+		padding: 0;
+	}
 	.record-button {
-		text-transform: capitalize;
+		margin-top: 10px;
 	}
 
 	.run-history-button {
@@ -314,10 +320,7 @@
 		background: var(--background-fill-primary);
 	}
 
-	.history-section {
-		padding-block: var(--size-6);
-	}
-
+	.history-heading,
 	.session-heading {
 		display: flex;
 		align-items: center;
@@ -325,10 +328,12 @@
 		gap: var(--size-4);
 	}
 
+	.history-heading h2,
 	.session-heading h2 {
 		margin: 0;
 	}
 
+	.history-heading p,
 	.session-heading p {
 		margin: var(--size-2) 0 0;
 	}
@@ -354,19 +359,7 @@
 	}
 
 	.history-heading {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--size-4);
 		margin-bottom: var(--size-4);
-	}
-
-	.history-heading h2 {
-		margin: 0;
-	}
-
-	.history-heading p {
-		margin: var(--size-2) 0 0;
 	}
 
 	.record-button img {
@@ -379,12 +372,17 @@
 	}
 
 	.current-theme {
-		border: 1px solid var(--body-text-color-subdued);
+		background: var(--background-fill-primary);
+		box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 		color: var(--body-text-color);
 	}
 
 	.inactive-theme {
-		color: var(--body-text-color-subdued);
+		color: color-mix(
+			in srgb,
+			var(--body-text-color) 75%,
+			var(--background-fill-primary)
+		);
 	}
 
 	.inactive-theme:hover,
@@ -394,16 +392,22 @@
 	}
 
 	.theme-button button {
-		all: unset;
+		background: transparent;
+		color: inherit;
+		font: inherit;
+		padding: 7px 10px;
 		cursor: pointer;
 	}
 
 	.beta-tag {
-		position: relative;
-		top: -5px;
+		vertical-align: middle;
 		font-size: var(--text-xs);
-		background-color: var(--color-accent);
-		color: white;
+		background-color: var(--background-fill-secondary);
+		color: color-mix(
+			in srgb,
+			var(--body-text-color) 75%,
+			var(--background-fill-primary)
+		);
 		padding: 2px 6px;
 		border-radius: 10px;
 		margin-left: 5px;
@@ -412,6 +416,7 @@
 	}
 
 	@media (max-width: 700px) {
+		.session-heading,
 		.history-heading {
 			align-items: flex-start;
 			flex-direction: column;

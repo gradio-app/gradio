@@ -69,26 +69,26 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 
 	test("shows the launcher on a gr.Server or Blocks app's own page, without a <script> tag", async () => {
 		const scripts = document.scripts.length;
-		expect(mount_launcher(app_config())).toBe(true);
-		expect(mount_launcher(app_config())).toBe(true);
+		expect(mount_launcher(app_config())).not.toBeNull();
+		expect(mount_launcher(app_config())).not.toBeNull();
 		await shown();
 		expect(document.scripts.length).toBe(scripts);
 
 		(window as unknown as W).__gradio_launcher.launcher.destroy();
 		delete (window as unknown as W).__gradio_launcher;
 		expect(launchers()).toHaveLength(0);
-		expect(mount_launcher(app_config({ mode: "blocks" }))).toBe(true);
+		expect(mount_launcher(app_config({ mode: "blocks" }))).not.toBeNull();
 		await shown();
 	});
 
 	test("leaves other sites and apps without links alone", async () => {
 		expect(
 			mount_launcher(app_config({ root: "https://someone-else.hf.space" }))
-		).toBe(false);
-		expect(mount_launcher(app_config({ footer_links: [] }))).toBe(false);
-		expect(mount_launcher(app_config({ footer_links: ["settings"] }))).toBe(
-			false
-		);
+		).toBeNull();
+		expect(mount_launcher(app_config({ footer_links: [] }))).toBeNull();
+		expect(
+			mount_launcher(app_config({ footer_links: ["settings"] }))
+		).toBeNull();
 		report_launcher_message({ msg: "process_starts", event_id: "a" });
 		await new Promise((r) => setTimeout(r, 50));
 		expect(launchers()).toHaveLength(0);
@@ -105,7 +105,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		);
 		report_launcher_join(
 			window.location.origin,
-			{ fn_index: 0, data: ["hi"], session_hash: "s" },
+			{ fn_index: 0, data: ["hi"] },
 			"a"
 		);
 		report_launcher_message({ msg: "process_starts", event_id: "a" });
@@ -119,7 +119,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 			success: true,
 			output: { data: ["HI"] }
 		});
-		await vi.waitFor(() => expect(tab()).toBe("Gradio"));
+		await vi.waitFor(() => expect(tab()).toBe("Gradio launcher"));
 	});
 
 	test("ignores excluded server endpoints and events from a second app", async () => {
@@ -131,18 +131,14 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		});
 		mount_launcher(config, { exclude: ["/whoami"] });
 		const other = location.origin + "/second";
-		expect(mount_launcher({ ...config, root: other })).toBe(false);
+		expect(mount_launcher({ ...config, root: other })).toBeNull();
 		await shown();
 		const shadow = launchers()[0].shadowRoot!;
 		for (const [root, fn_index] of [
 			[location.origin, 0],
 			[other, 1]
 		] as const) {
-			report_launcher_join(
-				root,
-				{ fn_index, data: [], session_hash: "s" },
-				root
-			);
+			report_launcher_join(root, { fn_index, data: [] }, root);
 			report_launcher_message({
 				msg: "process_completed",
 				event_id: root,
@@ -154,32 +150,20 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		shadow.querySelector<HTMLButtonElement>(".tab")!.click();
 		await vi.waitFor(() => expect(shadow.querySelector(".pop")).not.toBeNull());
 		expect(shadow.querySelector(".ev")).toBeNull();
-		report_launcher_join(
-			location.origin,
-			{ fn_index: 1, data: [], session_hash: "s" },
-			"greet"
-		);
+		report_launcher_join(location.origin, { fn_index: 1, data: [] }, "greet");
 		await vi.waitFor(() =>
 			expect(shadow.querySelector(".ev")?.textContent).toContain("/greet")
 		);
 	});
 
-	test("launcher: false removes it and keeps it off the page", async () => {
-		mount_launcher(app_config());
+	test("a client opting out does not disable other clients, in either order", async () => {
+		expect(mount_launcher(app_config(), false)).toBeNull();
+		const ready = mount_launcher(app_config());
+		expect(mount_launcher(app_config(), false)).toBeNull();
 		await shown();
-		expect(mount_launcher(app_config(), false)).toBe(false);
-		expect(launchers()).toHaveLength(0);
-		expect(mount_launcher(app_config())).toBe(false);
-		report_launcher_message({ msg: "process_starts", event_id: "a" });
-		await new Promise((r) => setTimeout(r, 50));
-		expect(launchers()).toHaveLength(0);
-	});
-
-	test("launcher: false before it loads keeps it from appearing", async () => {
-		mount_launcher(app_config());
-		mount_launcher(app_config(), false);
-		await new Promise((r) => setTimeout(r, 200));
-		expect(launchers()).toHaveLength(0);
+		expect(mount_launcher(app_config(), false)).toBeNull();
+		expect(mount_launcher(app_config())).toBe(ready);
+		expect(launchers()).toHaveLength(1);
 	});
 
 	test("launcher: false for another site does not affect this page", async () => {
@@ -187,7 +171,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 			app_config({ root: "https://someone-else.hf.space" }),
 			false
 		);
-		expect(mount_launcher(app_config())).toBe(true);
+		expect(mount_launcher(app_config())).not.toBeNull();
 		await shown();
 	});
 
@@ -233,10 +217,11 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 			["u1", 0],
 			["p1", 1]
 		] as const) {
-			report_launcher_join(
-				window.location.origin,
-				{ fn_index, data: [], session_hash: "s" },
-				id
+			report_launcher_join(window.location.origin, { fn_index, data: [] }, id);
+			await vi.waitFor(() =>
+				expect(shadow().querySelector("button")?.title).toBe(
+					"1 event in progress"
+				)
 			);
 			report_launcher_message({
 				msg: "process_completed",
@@ -249,21 +234,23 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		expect(shadow().querySelector(".badge")).toBeNull();
 		expect(shadow().querySelector(".tab.peek")).toBeNull();
 
-		// Open panel: neither undocumented nor private should have a Code button or lastRun card
+		// Open panel: neither undocumented nor private should have a Code button
 		shadow().querySelector<HTMLButtonElement>(".tab")!.click();
 		await vi.waitFor(() =>
 			expect(shadow().querySelector(".pop")).not.toBeNull()
 		);
-		expect(shadow().querySelector(".last")).toBeNull();
+
 		expect(shadow().querySelector("[data-code]")).toBeNull();
-		expect(shadow().querySelector(".ev")).toBeNull();
+		expect(shadow().querySelectorAll(".ev")).toHaveLength(2);
+		expect(shadow().textContent).not.toContain("secret_ep");
+		expect(shadow().textContent).not.toContain("lambda_1");
 
 		// Close panel, then run the public endpoint: it should slide out
 		shadow().querySelector<HTMLButtonElement>(".tab")!.click();
 		await vi.waitFor(() => expect(shadow().querySelector(".pop")).toBeNull());
 		report_launcher_join(
 			window.location.origin,
-			{ fn_index: 2, data: [], session_hash: "s" },
+			{ fn_index: 2, data: [] },
 			"pub1"
 		);
 		report_launcher_message({
@@ -329,8 +316,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 			window.location.origin,
 			{
 				fn_index: 0,
-				data: [null, "Alice", "top-secret-pw"],
-				session_hash: "s"
+				data: [null, "Alice", "top-secret-pw"]
 			},
 			"ev1"
 		);
@@ -364,9 +350,82 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		shadow().querySelector<HTMLButtonElement>('[data-tab="curl"]')!.click();
 		await vi.waitFor(() => {
 			const code = shadow().querySelector("pre")?.textContent || "";
-			expect(code).toContain('["Alice",null]');
+			expect(code).toContain("/gradio_api/call/v2/with_state");
+			expect(code).toContain("Accept: text/event-stream");
+			expect(code).toContain('{"name":"Alice","pw":null}');
+			expect(code).not.toContain("EVENT_ID");
 			expect(code).not.toContain("top-secret-pw");
 		});
+	});
+
+	test("MCP uses registered tool names and skips non-tools", async () => {
+		// The browser test server has no Gradio API or MCP routes.
+		vi.spyOn(window, "fetch").mockImplementation(async (url) =>
+			Response.json(
+				String(url).endsWith("/mcp/schema")
+					? [
+							{
+								name: "slow_report",
+								meta: { mcp_type: "tool", endpoint_name: "report" }
+							},
+							{
+								name: "manual",
+								meta: { mcp_type: "resource", endpoint_name: "docs" }
+							}
+						]
+					: {
+							named_endpoints: {
+								"/report": { parameters: [] },
+								"/docs": { parameters: [] }
+							}
+						}
+			)
+		);
+		mount_launcher(
+			app_config({
+				mcp_server: true,
+				dependencies: ["report", "docs"].map((api_name, id) => ({
+					id,
+					api_name,
+					api_visibility: "public",
+					inputs: [],
+					targets: []
+				})) as Config["dependencies"]
+			})
+		);
+		await shown();
+		const shadow = launchers()[0].shadowRoot!;
+		for (const fn_index of [0, 1]) {
+			const event_id = String(fn_index);
+			report_launcher_join(location.origin, { fn_index, data: [] }, event_id);
+			report_launcher_message({
+				msg: "process_completed",
+				event_id,
+				success: true
+			});
+			await vi.waitFor(() =>
+				expect(shadow.querySelector('[data-act="peek"]')).not.toBeNull()
+			);
+			shadow.querySelector<HTMLButtonElement>('[data-act="peek"]')!.click();
+			await vi.waitFor(() =>
+				expect(shadow.querySelector("pre")?.textContent).toContain(
+					"client.predict"
+				)
+			);
+			const mcp = shadow.querySelector<HTMLButtonElement>('[data-tab="mcp"]');
+			if (fn_index === 0) {
+				mcp!.click();
+				await vi.waitFor(() =>
+					expect(shadow.querySelector("pre")?.textContent).toContain(
+						"slow_report({})"
+					)
+				);
+			} else {
+				expect(mcp).toBeNull();
+			}
+			shadow.querySelector<HTMLButtonElement>('[data-act="close"]')!.click();
+			await vi.waitFor(() => expect(shadow.querySelector("pre")).toBeNull());
+		}
 	});
 
 	test("cancelled runs are not shown as successes", async () => {
@@ -391,7 +450,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 
 		report_launcher_join(
 			window.location.origin,
-			{ fn_index: 0, data: [], session_hash: "s" },
+			{ fn_index: 0, data: [] },
 			"c1"
 		);
 		report_launcher_message({ msg: "process_starts", event_id: "c1" });
@@ -404,7 +463,6 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 			msg: "process_completed",
 			event_id: "c1",
 			success: true,
-			cancelled: true,
 			output: {}
 		});
 		await vi.waitFor(() => expect(shadow().querySelector(".badge")).toBeNull());
@@ -414,7 +472,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		await vi.waitFor(() =>
 			expect(shadow().querySelector(".pop")).not.toBeNull()
 		);
-		expect(shadow().querySelector(".last")).toBeNull();
+
 		expect(shadow().querySelector(".ev")).toBeNull();
 	});
 
@@ -450,7 +508,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		// Hidden event shows no badge or progress bar while running
 		report_launcher_join(
 			window.location.origin,
-			{ fn_index: 1, data: [], session_hash: "s", trigger_id: 2 },
+			{ fn_index: 1, data: [], trigger_id: 2 },
 			"h1"
 		);
 		report_launcher_message({ msg: "process_starts", event_id: "h1" });
@@ -467,7 +525,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		// Automatic demo.load event does not slide out or set done badge
 		report_launcher_join(
 			window.location.origin,
-			{ fn_index: 0, data: [], session_hash: "s", trigger_id: 0 },
+			{ fn_index: 0, data: [], trigger_id: 0 },
 			"l1"
 		);
 		report_launcher_message({ msg: "process_starts", event_id: "l1" });
@@ -511,7 +569,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 
 		report_launcher_join(
 			window.location.origin,
-			{ fn_index: 0, data: ["Gradio"], session_hash: "s" },
+			{ fn_index: 0, data: ["Gradio"] },
 			"s1"
 		);
 		report_launcher_message({ msg: "process_starts", event_id: "s1" });
@@ -532,8 +590,8 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 	});
 
 	test("the visitor's saved corner overrides the author's default on the next visit", async () => {
-		mount_launcher(app_config({ footer_position: "bottom-left" }), {
-			exclude: []
+		mount_launcher(app_config(), {
+			position: "bottom-left"
 		});
 		await shown();
 		const shadow = (): ShadowRoot => launchers()[0].shadowRoot!;
@@ -553,8 +611,8 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		).toBe("right");
 		(window as unknown as W).__gradio_launcher.launcher.destroy();
 		delete (window as unknown as W).__gradio_launcher;
-		mount_launcher(app_config({ footer_position: "bottom-left" }), {
-			exclude: []
+		mount_launcher(app_config(), {
+			position: "bottom-left"
 		});
 		await shown();
 		await vi.waitFor(() =>
@@ -565,7 +623,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 
 describe.skipIf(in_browser)("launcher outside a browser", () => {
 	test("does nothing", () => {
-		expect(mount_launcher(app_config())).toBe(false);
+		expect(mount_launcher(app_config())).toBeNull();
 		expect(() =>
 			report_launcher_message({ msg: "process_starts", event_id: "a" })
 		).not.toThrow();

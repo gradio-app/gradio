@@ -1,4 +1,3 @@
-// @ts-nocheck
 /*
  * The Gradio launcher: a tab docked in the bottom-right corner of an app's
  * page, in place of the footer. It shows the page's running and queued
@@ -14,7 +13,44 @@
  * the launcher opens them with a "gradio:launcher" window event.
  */
 
-import { is_automatic_run } from "../utils/run_history";
+import type { ApiData, ApiInfo, Config, Status } from "../types";
+
+type Progress = NonNullable<Status["progress_data"]>[number];
+
+export interface LauncherMessage {
+	event_id: string;
+	msg?: string;
+	rank?: number;
+	queue_size?: number;
+	progress_data?: Progress[];
+	success?: boolean;
+	output?: { error?: unknown; data?: unknown[] };
+	message?: string;
+}
+
+interface Run {
+	id: string;
+	api_name: string | null;
+	data?: unknown[];
+	status: "queued" | "running" | "done" | "failed" | "example";
+	rank?: number;
+	size?: number;
+	progress?: Progress;
+	error?: string;
+}
+
+interface Tool {
+	name: string;
+	meta: { mcp_type: string; endpoint_name: string };
+}
+
+type Labels = {
+	settings: string;
+	api: string;
+	runs: string;
+	gradio: string;
+	code: string;
+};
 
 export interface LauncherOptions {
 	/** The footer_links items to show: "api", "gradio", "settings", "runs" */
@@ -27,14 +63,16 @@ export interface LauncherOptions {
 }
 
 export interface Launcher {
-	join(root: string, body: unknown, event_id: string): void;
-	message(msg: unknown): void;
+	join(id: string, name: string | null, data?: unknown[]): void;
+	message(msg: LauncherMessage): void;
+	set_labels(labels: Labels): void;
+	on_layout(callback: (side: string, bottom: number) => void): () => void;
 	destroy(): void;
 }
 
 export function create_launcher(
 	OPTIONS: LauncherOptions,
-	app_config: unknown
+	app_config: Config
 ): Launcher {
 	const LINKS = OPTIONS.links;
 	// Everything the launcher listens to stops when it is destroyed
@@ -50,81 +88,53 @@ export function create_launcher(
 		const saved = localStorage.getItem(SIDE_KEY);
 		if (saved === "left" || saved === "right") initial_side = saved;
 	} catch (err) {}
+	const root = OPTIONS.root.replace(/\/?$/, "/");
+	let labels: Labels = {
+		api: app_config.mcp_server ? "Use via API or MCP" : "Use via API",
+		settings: "Settings",
+		runs: "Runs",
+		gradio: "Built with Gradio",
+		code: "Code"
+	};
 	const state = {
-		events: new Map(), // event_id -> event
-		root: OPTIONS.root ? OPTIONS.root.replace(/\/?$/, "/") : null, // the app's root URL
-		config: app_config || null,
-		info: null,
-		lastRun: null,
-		unseen: null, // "done" | "err"
+		events: new Map<string, Run>(),
+		info: null as ApiInfo<ApiData> | null,
+		lastRun: null as Run | null,
+		unseen: null as "done" | "err" | null,
 		offline: !navigator.onLine,
 		open: false,
 		view: "list", // "list" | "code"
-		codeEvent: null,
+		codeEvent: null as Run | null,
 		tab: "python",
-		peekUntil: 0,
+		peek: false,
+		peekPending: false,
 		side: initial_side, // "right" | "left"
-		runsUrl:
-			LINKS.includes("runs") && OPTIONS.root
-				? OPTIONS.root.replace(/\/?$/, "/") + "gradio_api/runs"
-				: "",
+		runsUrl: LINKS.includes("runs") ? root + "gradio_api/runs" : "",
 		copied: false,
 		enter: false // play the panel's opening animation on the next render
 	};
 
-	function prune_finished() {
-		const completed = [...state.events.values()]
-			.filter(
-				(e) =>
-					e.status === "done" ||
-					e.status === "failed" ||
-					e.status === "cancelled"
-			)
-			.sort((a, b) => (b.ended_at || 0) - (a.ended_at || 0));
-		const keep = new Set(
-			completed.filter((e) => e.status !== "cancelled").slice(0, MAX_FINISHED)
-		);
-		if (state.lastRun) keep.add(state.lastRun);
-		const now = Date.now();
-		for (const ev of completed) {
-			if (ev.status === "cancelled" && now - (ev.ended_at || 0) < 30000)
-				continue;
-			if (!keep.has(ev)) state.events.delete(ev.id);
-		}
-	}
+	const completed: Run[] = [];
+	let peek_timer: ReturnType<typeof setTimeout> | undefined;
 
-	function on_join(root, body, event_id) {
-		if (root !== state.root || state.events.has(event_id)) return;
-		const ev = {
-			id: event_id,
-			fn: body.fn_index,
-			data: body.data,
-			status: "queued",
-			queued_at: Date.now()
-		};
-		const dep = dependency(ev);
+	function on_join(id: string, api_name: string | null, data?: unknown[]) {
 		if (
-			!dep ||
-			(BLOCKS && dep.show_progress === "hidden") ||
-			is_automatic_run(state.config.dependencies, dep, body.trigger_id)
+			state.events.has(id) ||
+			(api_name && OPTIONS.exclude?.includes("/" + api_name))
 		)
 			return;
-		ev.fn = dep.launcher_api ?? dep.id;
-		const name = public_api_name(ev);
-		if (!name || OPTIONS.exclude?.includes("/" + name)) return;
-		state.events.set(event_id, ev);
+		state.peek = false;
+		state.events.set(id, { id, api_name, data, status: "queued" });
 		render();
 	}
 
-	function on_message(msg) {
+	function on_message(msg: LauncherMessage) {
 		if (!msg || !msg.event_id || !msg.msg) return;
 		const ev = state.events.get(msg.event_id);
-		if (!ev || ["done", "failed", "cancelled"].includes(ev.status)) return;
+		if (!ev || ev.status === "done" || ev.status === "failed") return;
 		switch (msg.msg) {
 			case "cancelled":
-				ev.status = "cancelled";
-				ev.ended_at = Date.now();
-				prune_finished();
+				state.events.delete(ev.id);
 				break;
 			case "estimation":
 				if (ev.status === "queued") {
@@ -132,55 +142,54 @@ export function create_launcher(
 					ev.size = msg.queue_size;
 				}
 				break;
-			case "process_starts":
-				ev.status = "running";
-				ev.started_at = Date.now();
-				break;
 			case "progress": {
 				ev.status = "running";
-				ev.started_at = ev.started_at || Date.now();
-				const p = (msg.progress_data || []).find((p) => p) || null;
-				ev.progress = p;
+				ev.progress = msg.progress_data?.find(Boolean);
 				break;
 			}
+			case "process_starts":
 			case "process_generating":
 				ev.status = "running";
-				ev.started_at = ev.started_at || Date.now();
 				break;
 			case "process_completed": {
-				ev.ended_at = Date.now();
-				if (msg.cancelled) {
-					ev.status = "cancelled";
-					prune_finished();
-					break;
-				}
 				const out = msg.output || {};
 				if (msg.success === false || out.error) {
 					ev.status = "failed";
-					ev.error = (out.error && String(out.error)) || "Error";
+					ev.error = out.error ? String(out.error) : "Error";
 					if (!state.open) state.unseen = "err";
 				} else {
 					ev.status = "done";
 					if (ev.data) state.lastRun = ev;
 					if (!state.open && ev.data) {
-						state.peekUntil = Date.now() + PEEK_MS;
 						state.peekPending = true;
 						if (state.unseen !== "err") state.unseen = "done";
 					}
 				}
-				prune_finished();
 				break;
 			}
 			case "broken_connection":
 			case "unexpected_error":
 				ev.status = "failed";
 				ev.error = msg.message || "Unexpected error";
-				ev.ended_at = Date.now();
 				if (!state.open) state.unseen = "err";
-				prune_finished();
 				break;
 			default:
 				return;
+		}
+		if (ev.status === "done" || ev.status === "failed") {
+			completed.unshift(ev);
+			if (completed.length > MAX_FINISHED)
+				state.events.delete(completed.pop()!.id);
+		}
+		if (state.peekPending && !active().length) {
+			state.peekPending = false;
+			state.peek = !state.open && state.unseen !== "err";
+			clearTimeout(peek_timer);
+			if (state.peek)
+				peek_timer = setTimeout(() => {
+					state.peek = false;
+					render();
+				}, PEEK_MS);
 		}
 		render();
 	}
@@ -195,73 +204,55 @@ export function create_launcher(
 	// ------------------------------------------------------------------
 	// App config and API info
 	// ------------------------------------------------------------------
-	let config_promise = null;
-	function load_config() {
-		if (state.config || config_promise) return config_promise;
-		if (!state.root) return null;
-		config_promise = fetch(state.root + "config")
-			.then((r) => (r.ok ? r.json() : null))
-			.then((c) => {
-				state.config = c;
-				render();
-			})
-			.catch(() => {});
-		return config_promise;
-	}
-	let info_promise = null;
+	let info_promise: Promise<void> | undefined;
+	const tools = new Map<string, string>();
+	let loading = false;
 	function load_info() {
-		if (state.info || info_promise || !state.root) return info_promise;
-		info_promise = fetch(state.root + "gradio_api/info")
+		if (info_promise) return info_promise;
+		loading = true;
+		info_promise = fetch(root + "gradio_api/info", { signal })
 			.then((r) => (r.ok ? r.json() : null))
-			.then((i) => {
-				state.info = i;
-				render();
+			.then((info) => {
+				state.info = info;
 			})
-			.catch(() => {});
+			.catch(() => {})
+			.finally(() => {
+				loading = false;
+				render();
+			});
+		if (app_config.mcp_server) {
+			fetch(root + "gradio_api/mcp/schema", { signal })
+				.then((r) => (r.ok ? r.json() : []))
+				.then((schema: Tool[]) => {
+					for (const tool of schema) {
+						if (tool.meta.mcp_type === "tool")
+							tools.set(tool.meta.endpoint_name, tool.name);
+					}
+					render();
+				})
+				.catch(() => {});
+		}
 		return info_promise;
 	}
-	function dependency(ev) {
-		const deps = (state.config && state.config.dependencies) || [];
-		return deps.find((d) => d.id === ev.fn) || null;
-	}
-	function dep_name(ev) {
-		if (ev.status === "example" && ev.api_name) return ev.api_name;
-		const dep = dependency(ev);
-		if (dep && typeof dep.api_name === "string" && dep.api_name)
-			return dep.api_name;
-		return null;
-	}
-	function public_api_name(ev) {
-		if (ev.status === "example" && ev.api_name) return ev.api_name;
-		const dep = dependency(ev);
-		if (!dep || typeof dep.api_name !== "string" || !dep.api_name) return null;
-		if (dep.api_visibility !== "public") return null;
-		if (
-			state.info &&
-			state.info.named_endpoints &&
-			!state.info.named_endpoints["/" + dep.api_name]
-		) {
-			return null;
-		}
-		return dep.api_name;
-	}
-	function label(ev) {
-		const name = dep_name(ev);
-		return name ? "/" + name : ev.fn != null ? `fn ${ev.fn}` : "event";
+	function label(ev: Run) {
+		return ev.api_name ? "/" + ev.api_name : "Run";
 	}
 
 	// ------------------------------------------------------------------
 	// Snippets for a run
 	// ------------------------------------------------------------------
-	const is_file = (v) =>
-		v &&
-		typeof v === "object" &&
-		!Array.isArray(v) &&
-		(v.meta?._type === "gradio.FileData" ||
-			("path" in v && ("url" in v || "orig_name" in v)));
-	const file_url = (v) =>
-		v.url || (state.root ? state.root + "gradio_api/file=" + v.path : v.path);
-	function py(v, indent = "") {
+	type FileValue = { path: string; url?: string; meta?: { _type?: string } };
+	function is_file(v: unknown): v is FileValue {
+		if (!v || typeof v !== "object" || !("path" in v)) return false;
+		return (
+			(v as FileValue).meta?._type === "gradio.FileData" ||
+			"url" in v ||
+			"orig_name" in v
+		);
+	}
+	const file_url = (v: FileValue) =>
+		v.url || root + "gradio_api/file=" + v.path;
+	function py(v: unknown): string {
 		if (v === null || v === undefined) return "None";
 		if (v === true) return "True";
 		if (v === false) return "False";
@@ -269,7 +260,7 @@ export function create_launcher(
 		if (typeof v === "number") return String(v);
 		if (is_file(v)) return `handle_file(${JSON.stringify(file_url(v))})`;
 		if (Array.isArray(v)) {
-			const parts = v.map((x) => py(x, indent));
+			const parts = v.map(py);
 			return `[${parts.join(", ")}]`;
 		}
 		const flat = `{${Object.entries(v)
@@ -277,7 +268,7 @@ export function create_launcher(
 			.join(", ")}}`;
 		return flat;
 	}
-	function js(v) {
+	function js(v: unknown): string {
 		if (v === undefined) return "null";
 		if (typeof v === "string") return JSON.stringify(v);
 		if (is_file(v)) return `handle_file(${JSON.stringify(file_url(v))})`;
@@ -288,7 +279,7 @@ export function create_launcher(
 				.join(", ")} }`;
 		return JSON.stringify(v);
 	}
-	function plain(v) {
+	function plain(v: unknown): unknown {
 		if (typeof v === "string") return v;
 		if (is_file(v))
 			return { path: file_url(v), meta: { _type: "gradio.FileData" } };
@@ -300,42 +291,10 @@ export function create_launcher(
 		return v;
 	}
 
-	function component_for(id) {
-		const comps = (state.config && state.config.components) || [];
-		return comps.find((c) => c.id === id) || null;
-	}
-	function is_password_component(comp) {
-		return comp?.type === "textbox" && comp.props?.type === "password";
-	}
-	function sanitized_values(ev) {
-		const values = ev.data || [];
-		const dep = dependency(ev);
-		if (
-			ev.status !== "example" &&
-			dep &&
-			Array.isArray(dep.inputs) &&
-			dep.inputs.length === values.length
-		) {
-			const out = [];
-			for (let i = 0; i < values.length; i++) {
-				const comp = component_for(dep.inputs[i]);
-				if (comp?.type === "state") continue;
-				out.push(is_password_component(comp) ? null : values[i]);
-			}
-			return out;
-		}
-		return values;
-	}
-
-	function params(ev) {
-		const name = public_api_name(ev);
-		const ep =
-			name &&
-			state.info &&
-			state.info.named_endpoints &&
-			state.info.named_endpoints["/" + name];
-		const values = sanitized_values(ev);
-		if (!ep) return values.map((v) => ({ name: null, value: v }));
+	function params(ev: Run): { name: string | null; value: unknown }[] {
+		const ep = state.info?.named_endpoints[label(ev)];
+		const values = ev.data ?? [];
+		if (!ep) return [];
 		const p = ep.parameters || [];
 		let vals = values;
 		if (values.length !== p.length)
@@ -345,12 +304,12 @@ export function create_launcher(
 			value: i < vals.length ? vals[i] : (param.example_input ?? null)
 		}));
 	}
-	function target() {
-		const sid = state.config && state.config.space_id;
-		return sid || (state.root || location.origin + "/").replace(/\/$/, "");
-	}
-	function snippet(ev, tab) {
-		const name = public_api_name(ev) || String(ev.fn);
+	const base = root.replace(/\/$/, "");
+	const target = app_config.space_id || base;
+	function snippet(ev: Run, tab: string) {
+		const name = ev.api_name;
+		if (!name || loading || !state.info?.named_endpoints[label(ev)])
+			return null;
 		const ps = params(ev);
 		const uses_file = ps.some(
 			(p) =>
@@ -358,7 +317,6 @@ export function create_launcher(
 				is_file(p.value)
 		);
 		const named = ps.every((p) => p.name);
-		const root = (state.root || location.origin + "/").replace(/\/$/, "");
 		if (tab === "python") {
 			const args = ps.map(
 				(p) => `    ${named ? p.name + "=" : ""}${py(p.value)},`
@@ -366,7 +324,7 @@ export function create_launcher(
 			return [
 				`from gradio_client import Client${uses_file ? ", handle_file" : ""}`,
 				"",
-				`client = Client(${JSON.stringify(target())})`,
+				`client = Client(${JSON.stringify(target)})`,
 				`result = client.predict(`,
 				...args,
 				`    api_name=${JSON.stringify("/" + name)},`,
@@ -381,30 +339,31 @@ export function create_launcher(
 			return [
 				`import { Client${uses_file ? ", handle_file" : ""} } from "@gradio/client";`,
 				"",
-				`const client = await Client.connect(${JSON.stringify(target())});`,
+				`const client = await Client.connect(${JSON.stringify(target)});`,
 				`const result = await client.predict(${JSON.stringify("/" + name)}, ${body});`,
 				`console.log(result.data);`
 			].join("\n");
 		}
+		if (!named) return null;
+		const args = Object.fromEntries(ps.map((p) => [p.name, plain(p.value)]));
 		if (tab === "curl") {
-			const data = JSON.stringify({ data: ps.map((p) => plain(p.value)) });
+			const quote = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'";
 			return [
-				`EVENT_ID=$(curl -X POST ${root}/gradio_api/call/${name} -s \\`,
+				`curl -s -N -X POST ${quote(base + "/gradio_api/call/v2/" + encodeURIComponent(name))} \\`,
 				`  -H "Content-Type: application/json" \\`,
-				`  -d '${data.replace(/'/g, "'\\''")}' \\`,
-				`  | awk -F'"' '{ print $4 }')`,
-				`curl -N ${root}/gradio_api/call/${name}/$EVENT_ID`
+				`  -H "Accept: text/event-stream" -d ${quote(JSON.stringify(args))}`
 			].join("\n");
 		}
-		// MCP
-		const args = {};
-		ps.forEach((p, i) => (args[p.name || `arg_${i}`] = plain(p.value)));
+		const tool = tools.get(name);
+		if (!tool) return null;
 		return [
 			`// 1. Add this app to your agent's MCP servers`,
 			JSON.stringify(
 				{
 					mcpServers: {
-						[target().split("/").pop()]: { url: `${root}/gradio_api/mcp/` }
+						[target.split("/").pop() || "gradio"]: {
+							url: `${base}/gradio_api/mcp/`
+						}
 					}
 				},
 				null,
@@ -412,11 +371,11 @@ export function create_launcher(
 			),
 			"",
 			`// 2. The tool call for this run`,
-			`${name}(${JSON.stringify(args, null, 2)})`
+			`${tool}(${JSON.stringify(args, null, 2)})`
 		].join("\n");
 	}
 
-	function open_in_blocks(panel) {
+	function open_in_blocks(panel: "api" | "settings") {
 		window.dispatchEvent(new CustomEvent("gradio:launcher", { detail: panel }));
 	}
 
@@ -437,8 +396,7 @@ export function create_launcher(
 		copy: `<svg class="i" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`,
 		bot: `<svg class="i" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>`,
 		arrow: `<svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>`,
-		moveLeft: `<svg class="i" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>`,
-		moveRight: `<svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>`
+		moveLeft: `<svg class="i" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>`
 	};
 
 	const CSS = `
@@ -467,9 +425,10 @@ code, pre { font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, C
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 a { color: inherit; text-decoration: none; }
 
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 /* ---- the tab ---- */
 .tab {
-  position: fixed; right: 0; bottom: 0; z-index: 2147483000;
+  position: fixed; right: 0; bottom: 0; z-index: var(--layer-5, 50);
   height: 50px; min-width: 62px; padding: 0 18px 0 19px;
   display: flex; align-items: center; justify-content: center; gap: 9px;
   background: var(--panel); color: var(--text);
@@ -505,9 +464,9 @@ a { color: inherit; text-decoration: none; }
 .badge.err { background: var(--err); }
 
 /* ---- the panel ---- */
-.scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 2147482998; display: none; }
+.scrim { position: fixed; inset: 0; background: var(--scrim); z-index: var(--layer-5, 50); display: none; }
 .pop {
-  position: fixed; right: 10px; bottom: 60px; z-index: 2147482999;
+  position: fixed; right: 10px; bottom: 60px; z-index: var(--layer-5, 50);
   width: 316px; max-height: calc(100vh - 80px); overflow: auto;
   background: var(--panel); border: 1px solid var(--hairline); border-radius: 12px;
   box-shadow: var(--shadow); display: flex; flex-direction: column;
@@ -527,7 +486,6 @@ a { color: inherit; text-decoration: none; }
 .ev .body { flex: 1; min-width: 0; }
 .ev .l1 { display: flex; gap: 8px; align-items: baseline; }
 .ev code { font-size: 12.5px; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ev .t { margin-left: auto; font-size: 12px; color: var(--faint); white-space: nowrap; }
 .ev .l2 { font-size: 12.5px; color: var(--subdued); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ev.failed .l2 { color: var(--err); }
 .ev .go { font-size: 12.5px; font-weight: 600; color: var(--accent-strong); white-space: nowrap; align-self: center; }
@@ -536,14 +494,6 @@ a { color: inherit; text-decoration: none; }
 .prog.indet i { width: 30%; animation: slide 1.3s ease-in-out infinite; }
 .spin { width: 13px; height: 13px; border-radius: 50%; background: conic-gradient(var(--accent) 0 30%, var(--accent-line) 0); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); animation: turn 1s linear infinite; }
 @keyframes turn { to { transform: rotate(360deg); } }
-.last { margin: 10px 10px 4px; padding: 10px 11px; border-radius: 10px; background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-line); }
-.last .l1 { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--subdued); }
-.last .l1 code { font-size: 12.5px; color: var(--text-strong); }
-.last .ttl { margin: 5px 0 8px; font-weight: 700; color: var(--text-strong); }
-.chips { display: flex; gap: 5px; flex-wrap: wrap; }
-.chips button { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; background: var(--panel); color: var(--accent-strong); font-size: 12.5px; font-weight: 600; box-shadow: inset 0 0 0 1px var(--accent-line); }
-.chips button:hover { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
-.chips .i { width: 13px; height: 13px; }
 .menu { padding: 4px 0; border-bottom: 1px solid var(--hairline); }
 .mi { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 14px; text-align: left; color: var(--text); }
 .mi:hover { background: var(--chip); }
@@ -563,7 +513,6 @@ a { color: inherit; text-decoration: none; }
 .head .x:hover, .head .back:hover { color: var(--text-strong); background: var(--chip); }
 .pad { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 10px; }
 .meta { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--subdued); }
-.meta .ok { color: var(--ok); display: flex; }
 .meta code { font-size: 12px; color: var(--text-strong); background: var(--chip); padding: 1px 6px; border-radius: 5px; }
 .tabs { display: flex; gap: 2px; padding: 3px; background: var(--chip); border-radius: 8px; }
 .tabs button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 4px 6px; border-radius: 6px; font-size: 13px; color: var(--subdued); }
@@ -595,7 +544,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 	const host = document.createElement("gradio-launcher");
 	const shadow = host.attachShadow({ mode: "open" });
 	shadow.innerHTML = `<style>${CSS}</style><div class="root"></div>`;
-	const root_el = shadow.querySelector(".root");
+	const root_el = shadow.querySelector<HTMLElement>(".root")!;
 	const mount = () => {
 		if (!host.isConnected) document.body.appendChild(host);
 		apply_theme();
@@ -636,27 +585,14 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 	);
 
 	// ---- formatting ----
-	const esc = (s) =>
-		String(s).replace(
-			/[&<>"]/g,
-			(c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]
-		);
-	function dur(ms) {
-		const s = Math.max(0, Math.round(ms / 1000));
-		if (s < 60) return `${s}s`;
-		const m = Math.floor(s / 60);
-		return m < 60
-			? `${m}m ${String(s % 60).padStart(2, "0")}s`
-			: `${Math.floor(m / 60)}h ${m % 60}m`;
-	}
-	function ago(t) {
-		const s = Math.round((Date.now() - t) / 1000);
-		if (s < 10) return "just now";
-		if (s < 60) return `${s}s ago`;
-		const m = Math.round(s / 60);
-		return m < 60 ? `${m} min ago` : `${Math.round(m / 60)}h ago`;
-	}
-	function progress_text(p) {
+	const entities: Record<string, string> = {
+		"&": "&amp;",
+		"<": "&lt;",
+		">": "&gt;",
+		'"': "&quot;"
+	};
+	const esc = (s: unknown) => String(s).replace(/[&<>"]/g, (c) => entities[c]);
+	function progress_text(p?: Progress) {
 		if (!p) return null;
 		if (p.length != null && p.index != null) {
 			const unit = p.unit && p.unit !== "steps" ? ` ${p.unit}` : "";
@@ -666,7 +602,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			return `${p.desc ? p.desc + " · " : ""}${Math.round(p.progress * 100)}%`;
 		return p.desc || null;
 	}
-	function fraction(p) {
+	function fraction(p?: Progress) {
 		if (!p) return null;
 		if (p.length && p.index != null) return Math.min(1, p.index / p.length);
 		if (p.progress != null) return Math.min(1, p.progress);
@@ -677,18 +613,12 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		[...state.events.values()].filter(
 			(e) => e.status === "queued" || e.status === "running"
 		);
-	const finished = () =>
-		[...state.events.values()]
-			.filter((e) => e.status === "done" || e.status === "failed")
-			.sort((a, b) => b.ended_at - a.ended_at)
-			.slice(0, MAX_FINISHED);
-
-	function ev_row(e) {
+	function ev_row(e: Run) {
 		if (e.status === "running") {
 			const f = fraction(e.progress);
 			const txt = progress_text(e.progress) || "Running";
 			return `<div class="ev"><span class="st"><span class="spin"></span></span><div class="body">
-        <div class="l1"><code>${esc(label(e))}</code><span class="t">${dur(Date.now() - (e.started_at || e.queued_at))}</span></div>
+        <div class="l1"><code>${esc(label(e))}</code></div>
         <div class="l2">${esc(txt)}</div>
         <div class="prog${f == null ? " indet" : ""}"><i style="width:${f == null ? 30 : Math.round(f * 100)}%"></i></div></div></div>`;
 		}
@@ -698,84 +628,68 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 					? `In queue · ${e.rank + 1}${e.size ? ` of ${e.size}` : ""}`
 					: "Waiting in queue";
 			return `<div class="ev"><span class="st">${I.clock}</span><div class="body">
-        <div class="l1"><code>${esc(label(e))}</code><span class="t">${dur(Date.now() - e.queued_at)}</span></div>
+        <div class="l1"><code>${esc(label(e))}</code></div>
         <div class="l2">${pos}</div></div></div>`;
 		}
 		if (e.status === "failed") {
 			return `<div class="ev failed"><span class="st err">${I.alert}</span><div class="body">
-        <div class="l1"><code>${esc(label(e))}</code><span class="t">${ago(e.ended_at)}</span></div>
+        <div class="l1"><code>${esc(label(e))}</code></div>
         <div class="l2" title="${esc(e.error)}">${esc(e.error)}</div></div></div>`;
 		}
 		return `<div class="ev"><span class="st ok">${I.check}</span><div class="body">
-      <div class="l1"><code>${esc(label(e))}</code><span class="t">${ago(e.ended_at)} · ${dur(e.ended_at - (e.started_at || e.queued_at))}</span></div></div>
-      ${e.data && public_api_name(e) ? `<button class="go" data-code="${esc(e.id)}">Code</button>` : ""}</div>`;
+      <div class="l1"><code>${esc(label(e))}</code></div></div>
+      ${e.data && e.api_name ? `<button class="go" data-code="${esc(e.id)}">${esc(labels.code)}</button>` : ""}</div>`;
 	}
 
 	function list_view() {
 		const run = active();
-		const done = finished();
-		const last =
-			state.lastRun && public_api_name(state.lastRun) ? state.lastRun : null;
 		let html = "";
-		if (last) {
-			html += `<div class="last"><div class="l1"><span style="color:var(--ok);display:flex">${I.check}</span><code>${esc(label(last))}</code>· ${dur(last.ended_at - (last.started_at || last.queued_at))} · ${ago(last.ended_at)}</div>
-        <div class="ttl">Run this from code or an agent</div>
-        <div class="chips"><button data-tab="python">Python</button><button data-tab="js">JS</button><button data-tab="curl">cURL</button>${mcp_on() ? `<button data-tab="mcp">${I.bot}MCP</button>` : ""}</div></div>`;
-		}
 		if (run.length) {
 			html += `<div class="sec"><div class="sec-h">Running<span class="n">${run.length}</span></div>${run.map(ev_row).join("")}</div>`;
 		}
-		const shown = done.filter((e) => e !== last);
-		if (shown.length || (last && run.length === 0)) {
-			html += `<div class="sec"><div class="sec-h">Finished${state.runsUrl ? `<a class="all" href="${esc(state.runsUrl)}" target="_blank">All runs →</a>` : ""}</div>${(shown.length ? shown : [last]).map(ev_row).join("")}</div>`;
+		if (completed.length) {
+			html += `<div class="sec"><div class="sec-h">Finished${state.runsUrl ? `<a class="all" href="${esc(state.runsUrl)}" target="_blank">All runs →</a>` : ""}</div>${completed.map(ev_row).join("")}</div>`;
 		}
 		if (!html)
 			html = `<div class="empty">Nothing running in this session.</div>`;
 		const menu = [];
 		if (LINKS.includes("api"))
 			menu.push(
-				`<button class="mi" data-act="api">${I.code}Use via API${mcp_on() ? " or MCP" : ""}</button>`
+				`<button class="mi" data-act="api">${I.code}${esc(labels.api)}</button>`
 			);
 		if (state.runsUrl)
 			menu.push(
-				`<a class="mi" href="${esc(state.runsUrl)}" target="_blank">${I.history}Runs</a>`
+				`<a class="mi" href="${esc(state.runsUrl)}" target="_blank">${I.history}${esc(labels.runs)}</a>`
 			);
 		if (BLOCKS && LINKS.includes("settings"))
 			menu.push(
-				`<button class="mi" data-act="settings">${I.gear}Settings</button>`
+				`<button class="mi" data-act="settings">${I.gear}${esc(labels.settings)}</button>`
 			);
 		menu.push(
-			`<button class="mi" data-act="move">${state.side === "left" ? I.moveRight : I.moveLeft}Move to ${state.side === "left" ? "bottom-right" : "bottom-left"}</button>`
+			`<button class="mi" data-act="move">${state.side === "left" ? I.arrow : I.moveLeft}Move to ${state.side === "left" ? "bottom-right" : "bottom-left"}</button>`
 		);
 		if (menu.length) html += `<div class="menu">${menu.join("")}</div>`;
 		if (LINKS.includes("gradio"))
-			html += `<a class="foot" href="https://gradio.app" target="_blank" rel="noreferrer">${I.logo}Built with Gradio<span class="r">gradio.app ↗</span></a>`;
+			html += `<a class="foot" href="https://gradio.app" target="_blank" rel="noreferrer">${I.logo}${esc(labels.gradio)}<span class="r">gradio.app ↗</span></a>`;
 		return `<div class="pop">${html}</div>`;
 	}
 
-	function mcp_on() {
-		return !!(state.config && state.config.mcp_server);
-	}
-
-	function code_view() {
-		const ev = state.codeEvent;
+	function code_view(ev: Run) {
 		load_info();
 		const tabs = [
 			["python", "Python"],
 			["js", "JavaScript"],
 			["curl", "cURL"]
 		];
-		if (mcp_on()) tabs.push(["mcp", `${I.bot}MCP`]);
+		if (ev.api_name && tools.has(ev.api_name))
+			tabs.push(["mcp", `${I.bot}MCP`]);
 		if (!tabs.some(([k]) => k === state.tab)) state.tab = "python";
 		const text = snippet(ev, state.tab);
-		const meta =
-			ev.status === "done"
-				? `<span class="ok">${I.check}</span>Ran <code>${esc(label(ev))}</code>· ${dur(ev.ended_at - (ev.started_at || ev.queued_at))} · ${ago(ev.ended_at)}`
-				: `<code>${esc(label(ev))}</code>`;
+
 		return `<div class="pop wide"><div class="head"><button class="back" data-act="back" title="Back">${I.back}</button>Run this from code or an agent<button class="x" data-act="close" title="Close">${I.x}</button></div>
-      <div class="pad"><div class="meta">${meta}</div>
+      <div class="pad"><div class="meta"><code>${esc(label(ev))}</code></div>
       <div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${k === state.tab ? "on" : ""}">${l}</button>`).join("")}</div>
-      <div class="codebox"><pre>${esc(text)}</pre><button class="copy${state.copied ? " done" : ""}" data-act="copy">${state.copied ? I.check + "Copied" : I.copy + "Copy"}</button></div>
+      <div class="codebox"><pre>${esc(text ?? (loading ? "Loading…" : "API details unavailable"))}</pre><button ${text ? "" : "disabled"} class="copy${state.copied ? " done" : ""}" data-act="copy">${state.copied ? I.check + "Copied" : I.copy + "Copy"}</button></div>
       <div class="pf"><span>${ev.status === "example" ? "Example inputs" : "Uses your inputs from this run"}</span>${BLOCKS && LINKS.includes("api") ? `<button data-act="docs">Full API docs →</button>` : ""}</div></div></div>`;
 	}
 
@@ -790,16 +704,15 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			!state.open &&
 			!run.length &&
 			state.unseen !== "err" &&
-			state.peekUntil > Date.now() &&
-			state.lastRun &&
-			public_api_name(state.lastRun);
+			state.peek &&
+			state.lastRun;
 		let inner = state.open ? I.x : I.logo;
 		if (peek) {
 			cls.push("peek");
 			inner =
 				state.side === "left"
-					? `${I.logo}<span class="sep"></span><span class="msg">Run <code>${esc(label(state.lastRun))}</code> from code ${I.arrow}</span>`
-					: `<span class="msg">Run <code>${esc(label(state.lastRun))}</code> from code ${I.arrow}</span><span class="sep"></span>${I.logo}`;
+					? `${I.logo}<span class="sep"></span><span class="msg" id="peek" aria-hidden="true">Run <code>${esc(label(peek))}</code> from code ${I.arrow}</span>`
+					: `<span class="msg" id="peek" aria-hidden="true">Run <code>${esc(label(peek))}</code> from code ${I.arrow}</span><span class="sep"></span>${I.logo}`;
 		}
 		let extra = "";
 		if (state.offline) extra += `<span class="bar off"></span>`;
@@ -814,25 +727,37 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		if (state.unseen === "err" && !state.open)
 			extra += `<span class="badge err">${I.bang}</span>`;
 		else if (run.length)
-			extra += `<span class="badge${running.length ? "" : " queued"}">${run.length}</span>`;
+			extra += `<span aria-hidden="true" class="badge${running.length ? "" : " queued"}">${run.length}</span>`;
 		else if (state.unseen === "done" && !state.open && !peek)
 			extra += `<span class="badge done">${I.check}</span>`;
 		const title = run.length
 			? `${run.length} event${run.length > 1 ? "s" : ""} in progress`
-			: "Gradio";
-		return `<button class="${cls.join(" ")}" data-act="${peek ? "peek" : "toggle"}" title="${title}" aria-label="${title}" aria-expanded="${state.open}">${inner}${extra}</button>`;
+			: "Gradio launcher";
+		return `<button class="${cls.join(" ")}" data-act="${peek ? "peek" : "toggle"}" title="${title}" ${peek ? 'aria-describedby="peek"' : ""} aria-expanded="${state.open}"><span class="sr-only">${title}</span>${inner}${extra}</button>`;
 	}
 
+	// Keep Blocks notifications immediately above the tab or open panel.
+	const listeners = new Set<(side: string, bottom: number) => void>();
+	function notify_layout() {
+		if (!listeners.size) return;
+		const panel = root_el.querySelector<HTMLElement>(".pop");
+		const bottom = panel
+			? panel.offsetHeight + parseFloat(getComputedStyle(panel).bottom) + 8
+			: 60;
+		for (const listener of listeners) listener(state.side, bottom);
+	}
+	const resize = new ResizeObserver(notify_layout);
 	let scheduled = false;
 	let last_html = "";
 	function render() {
-		if (scheduled) return;
+		if (scheduled || signal.aborted) return;
 		scheduled = true;
 		requestAnimationFrame(() => {
 			scheduled = false;
+			if (signal.aborted) return;
 			let pop = state.open
 				? state.view === "code" && state.codeEvent
-					? code_view()
+					? code_view(state.codeEvent)
 					: list_view()
 				: "";
 			if (state.enter)
@@ -843,6 +768,10 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			last_html = html;
 			const focused = shadow.activeElement;
 			root_el.innerHTML = html;
+			resize.disconnect();
+			const panel = root_el.querySelector(".pop");
+			if (panel) resize.observe(panel);
+			notify_layout();
 			// Status updates replace the markup, including the focused control.
 			if (focused) {
 				const key = ["data-tab", "data-code", "data-act", "href"].find((attr) =>
@@ -850,60 +779,57 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 				);
 				const selector =
 					key &&
-					`${focused.localName}[${key}="${window.CSS.escape(focused.getAttribute(key))}"]`;
+					`${focused.localName}[${key}="${window.CSS.escape(focused.getAttribute(key)!)}"]`;
 				(
-					(selector && root_el.querySelector(selector)) ||
-					root_el.querySelector(".tab")
+					(selector && root_el.querySelector<HTMLElement>(selector)) ||
+					root_el.querySelector<HTMLElement>(".tab")
 				)?.focus({ preventScroll: true });
 			}
 		});
 	}
 
-	function first_endpoint_event() {
-		// "Use via API" before any run: the first named endpoint, with its example inputs.
-		const names = Object.keys((state.info && state.info.named_endpoints) || {});
-		if (!names.length) return null;
-		const deps = (state.config && state.config.dependencies) || [];
-		const dep = deps.find((d) => "/" + d.api_name === names[0]);
+	function first_endpoint_event(): Run | null {
+		const first = Object.entries(state.info?.named_endpoints ?? {}).find(
+			([name]) => !OPTIONS.exclude?.includes(name)
+		);
+		if (!first) return null;
+		const [name, endpoint] = first;
 		return {
 			id: "example",
-			fn: dep ? (dep.id ?? deps.indexOf(dep)) : null,
-			api_name: names[0].replace(/^\//, ""),
-			data: (state.info.named_endpoints[names[0]].parameters || []).map(
-				(p) => p.example_input ?? null
-			),
+			api_name: name.replace(/^\//, ""),
+			data: endpoint.parameters.map((p) => p.example_input ?? null),
 			status: "example"
 		};
 	}
 
 	root_el.addEventListener("click", async (e) => {
-		const el = e.target.closest("[data-act], [data-tab], [data-code]");
+		if (!(e.target instanceof Element)) return;
+		const el = e.target.closest<HTMLElement>(
+			"[data-act], [data-tab], [data-code]"
+		);
 		if (!el) return;
 		const act = el.dataset.act;
 		if (el.dataset.code) {
-			state.codeEvent = state.events.get(el.dataset.code);
+			state.codeEvent = state.events.get(el.dataset.code) ?? null;
 			state.view = "code";
 			state.copied = false;
 		} else if (el.dataset.tab) {
 			state.tab = el.dataset.tab;
 			state.copied = false;
-			if (state.view !== "code") {
-				state.codeEvent = state.lastRun;
-				state.view = "code";
-			}
 		} else if (act === "toggle") {
 			state.open = !state.open;
 			state.enter = state.open;
 			state.view = "list";
 			if (state.open) {
+				state.peek = false;
 				state.unseen = null;
-				load_config();
+				state.peekPending = false;
 			}
 		} else if (act === "peek") {
 			state.open = true;
 			state.enter = true;
 			state.unseen = null;
-			state.peekUntil = 0;
+			state.peek = false;
 			state.codeEvent = state.lastRun;
 			state.view = "code";
 			state.copied = false;
@@ -912,7 +838,9 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		} else if (act === "back") {
 			state.view = "list";
 		} else if (act === "copy") {
+			if (!state.codeEvent) return;
 			const text = snippet(state.codeEvent, state.tab);
+			if (!text) return;
 			try {
 				await navigator.clipboard.writeText(text);
 			} catch (err) {
@@ -925,7 +853,6 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 				state.open = false;
 				open_in_blocks("api");
 			} else {
-				await load_config();
 				await load_info();
 				const ev = state.lastRun || first_endpoint_event();
 				if (ev) {
@@ -966,38 +893,26 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		{ signal }
 	);
 
-	// Keep the clocks and the peek moving. A run that finished while others
-	// were still going peeks once they are all done.
-	const ticker = setInterval(() => {
-		if (state.peekPending && !active().length) {
-			state.peekPending = false;
-			if (!state.open) state.peekUntil = Date.now() + PEEK_MS;
-		}
-		if (
-			active().length ||
-			state.peekUntil ||
-			(state.open && state.view === "list")
-		) {
-			if (state.peekUntil && state.peekUntil < Date.now()) state.peekUntil = 0;
-			render();
-		}
-	}, 1000);
-
 	render();
 
 	return {
-		// What @gradio/client reports: each queued event, then its messages
-		join(root, body, event_id) {
-			if (root && event_id)
-				on_join(root.replace(/\/?$/, "/"), body || {}, event_id);
+		join: on_join,
+		on_layout(callback) {
+			listeners.add(callback);
+			notify_layout();
+			return () => listeners.delete(callback);
 		},
-		message(msg) {
-			on_message(msg);
+		message: on_message,
+		set_labels(next) {
+			labels = next;
+			render();
 		},
 		destroy() {
 			lifetime.abort();
+			resize.disconnect();
+			listeners.clear();
 			theme_observer.disconnect();
-			clearInterval(ticker);
+			clearTimeout(peek_timer);
 			host.remove();
 		}
 	};

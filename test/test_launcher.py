@@ -2,32 +2,36 @@ import httpx2
 import pytest
 
 import gradio as gr
-from gradio.launcher import server_footer_links
 
 
-def test_server_footer_links():
-    links = ["api", "gradio", "settings", "runs", {"label": "x"}]
-    assert server_footer_links(links, runs_page=True) == ["api", "gradio", "runs"]
-    assert server_footer_links(links, runs_page=False) == ["api", "gradio"]
-    assert server_footer_links(None, runs_page=True) == []
+def test_server_footer_links_without_runs_page():
+    app = gr.Blocks(mode="server")
+    app.footer_links = ["api", "gradio", "settings", "runs"]
+    app.run_history = False
+    assert app.get_config_file()["footer_links"] == ["api", "gradio"]
 
 
 @pytest.mark.parametrize("visibility", ["public", "private", "undocumented"])
-def test_nested_chat_launcher_uses_its_own_public_endpoint(visibility):
+def test_nested_chat_launcher_maps_model_calls_to_their_own_endpoint(visibility):
     def respond(message, history):
         return message
 
     with gr.Blocks() as demo:
         gr.ChatInterface(respond, api_name="chat")
-        gr.ChatInterface(respond, api_name="chat", api_visibility=visibility)
+        gr.ChatInterface(
+            respond, api_name="chat", api_visibility=visibility, editable=True
+        )
     deps = {dep["id"]: dep for dep in demo.config["dependencies"]}
     mapped = [
         deps[dep["launcher_api"]] for dep in deps.values() if "launcher_api" in dep
     ]
-    assert [dep["api_name"] for dep in mapped] == (
-        ["chat", "chat_1"] if visibility == "public" else ["chat"]
+    assert [dep["api_name"] for dep in mapped] == ["chat"] * 3 + ["chat_1"] * 4
+    assert all(dep["api_visibility"] == visibility for dep in mapped[3:])
+    assert all(
+        dep.get("launcher_hidden")
+        for dep in deps.values()
+        if "launcher_message_output" in dep
     )
-    assert all(dep["api_visibility"] == "public" for dep in mapped)
 
 
 def test_blocks_page_has_no_launcher_script():
@@ -35,15 +39,12 @@ def test_blocks_page_has_no_launcher_script():
     doesn't load it, and the config keeps every footer link."""
     with gr.Blocks() as demo:
         gr.Textbox()
-    _, url, _ = demo.launch(
-        prevent_thread_lock=True, ssr_mode=False, footer_position="bottom-left"
-    )
+    _, url, _ = demo.launch(prevent_thread_lock=True, ssr_mode=False)
     try:
         page = httpx2.get(url).text
         assert "launcher.js" not in page
         assert httpx2.get(url + "gradio_api/launcher.js").status_code == 404
         config = httpx2.get(url + "config").json()
-        assert config["footer_position"] == "bottom-left"
         assert config["footer_links"] == [
             "api",
             "gradio",

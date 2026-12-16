@@ -199,7 +199,6 @@ export interface Config {
 	is_space: boolean;
 	is_colab: boolean;
 	footer_links: string[];
-	footer_position?: "bottom-left" | "bottom-right";
 	stylesheets: string[];
 	current_page: string;
 	page: Record<
@@ -314,6 +313,7 @@ export interface Dependency {
 	like_user_message: boolean;
 	event_specific_args: string[];
 	component_prop_inputs: number[];
+	launcher_hidden?: boolean;
 	launcher_api?: number;
 	launcher_message_output?: number;
 }
@@ -401,7 +401,7 @@ export interface ClientOptions {
 	 * that shows this page's running events and the code for the last run, in
 	 * place of the footer. Defaults to true. It only appears in a browser, on
 	 * the app's own page (the Blocks page, or a gr.Server app's frontend), and
-	 * false keeps it off the whole page. The app can turn it off for everyone
+	 * false opts out just this client. The app can turn it off for everyone
 	 * with `footer_links=[]`.
 	 */
 	launcher?:
