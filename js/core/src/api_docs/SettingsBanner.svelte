@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { _ } from "svelte-i18n";
 	import settings_logo from "./img/settings-logo.svg";
-	import Clear from "./img/clear.svelte";
+	import { Clear } from "@gradio/icons";
 
 	let { root, onclose }: { root: string; onclose?: () => void } = $props();
 </script>
