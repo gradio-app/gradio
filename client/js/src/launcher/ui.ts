@@ -692,7 +692,6 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
   .tabs button { font-size: 12px; padding-inline: 3px; }
   .pop, .pop.wide, .root.left .pop, .root.left .pop.wide { left: 0; right: 0; bottom: 0; width: auto; border-radius: 16px 16px 0 0; border-width: 1px 0 0; max-height: 80vh; }
   .tab.open { display: none; }
-  .pop::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: var(--chip-hover); align-self: center; margin-top: 7px; flex: none; }
 }
 `;
 
