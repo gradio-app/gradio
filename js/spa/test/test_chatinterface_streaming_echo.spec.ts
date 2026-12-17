@@ -88,6 +88,7 @@ for (const test_case of cases) {
 		await launcher
 			.getByRole("button", { name: /^Use via API(?: or MCP)?$/, exact: true })
 			.click();
+		await launcher.getByRole("button", { name: /Full API docs/ }).click();
 		await page.locator("#start-api-recorder").click();
 		await submit_button.click();
 		await expect(textbox).toHaveValue("");

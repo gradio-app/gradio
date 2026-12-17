@@ -22,7 +22,7 @@
 		dev_mode: boolean;
 		enable_queue: boolean;
 		layout: LayoutNode;
-		mode: "blocks" | "interface";
+		mode: "blocks" | "interface" | "server";
 		root: string;
 		theme: string;
 		title: string;
@@ -171,7 +171,7 @@
 		await mount_css(
 			resolve_current_origin_url(
 				config.root,
-				`/theme.css?v=${config.theme_hash}`
+				`${config.mode === "server" ? config.api_prefix : ""}/theme.css?v=${config.theme_hash}`
 			).toString(),
 			document.head
 		);

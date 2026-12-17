@@ -325,7 +325,9 @@ export class Client {
 			| undefined;
 		if (resolved?.config) {
 			const config = resolved.config;
-			const launcher = mount_launcher(config, this.options.launcher);
+			const launcher = mount_launcher(config, this.options.launcher, () =>
+				this.clear_session()
+			);
 			this.launcher = launcher;
 			launcher?.then((ui) => {
 				if (!ui && this.launcher === launcher) this.launcher = null;

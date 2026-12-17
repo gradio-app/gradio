@@ -9,10 +9,10 @@
  * messages to it. Nothing is added to the page's HTML, and the page's
  * requests are not watched.
  *
- * In a Blocks app, the API docs and settings are panels of the Blocks page:
- * the launcher opens them with a "gradio:launcher" window event.
+ * Blocks can also open its full API documentation from the code view.
  */
 
+import locales from "./locales.json";
 import type { ApiData, ApiInfo, Config, Status } from "../types";
 
 type Progress = NonNullable<Status["progress_data"]>[number];
@@ -45,9 +45,8 @@ interface Tool {
 }
 
 type Labels = {
-	settings: string;
+	locale: string;
 	api: string;
-	runs: string;
 	gradio: string;
 	code: string;
 };
@@ -65,14 +64,15 @@ export interface LauncherOptions {
 export interface Launcher {
 	join(id: string, name: string | null, data?: unknown[]): void;
 	message(msg: LauncherMessage): void;
-	set_labels(labels: Labels): void;
+	set_labels(labels: Labels, change_locale: (locale: string) => void): void;
 	on_layout(callback: (side: string, bottom: number) => void): () => void;
 	destroy(): void;
 }
 
 export function create_launcher(
 	OPTIONS: LauncherOptions,
-	app_config: Config
+	app_config: Config,
+	clear_session?: () => Promise<void>
 ): Launcher {
 	const LINKS = OPTIONS.links;
 	// Everything the launcher listens to stops when it is destroyed
@@ -82,20 +82,38 @@ export function create_launcher(
 
 	const MAX_FINISHED = 5;
 	const PEEK_MS = 7000;
-	const SIDE_KEY = "gradio:launcher-side:" + OPTIONS.root.replace(/\/+$/, "");
+	const scope = OPTIONS.root.replace(/\/+$/, "");
+	const SIDE_KEY = "gradio:launcher-side:" + scope;
+	const LANGUAGE_KEY = "gradio:launcher-language:" + scope;
+	let saved_language: string | null = null;
 	let initial_side = OPTIONS.position === "bottom-left" ? "left" : "right";
 	try {
+		if (LINKS.includes("settings"))
+			saved_language = localStorage.getItem(LANGUAGE_KEY);
 		const saved = localStorage.getItem(SIDE_KEY);
 		if (saved === "left" || saved === "right") initial_side = saved;
 	} catch (err) {}
 	const root = OPTIONS.root.replace(/\/?$/, "/");
-	let labels: Labels = {
-		api: app_config.mcp_server ? "Use via API or MCP" : "Use via API",
-		settings: "Settings",
-		runs: "Runs",
-		gradio: "Built with Gradio",
-		code: "Code"
-	};
+	// The client also runs on custom pages without the Blocks i18n runtime.
+	const translations: Record<string, typeof locales.en> = locales;
+	const languages = Object.keys(translations);
+	function resolve_language(code: string): string {
+		const base = code.split("-")[0];
+		if (languages.includes(code)) return code;
+		return languages.includes(base) ? base : "en";
+	}
+	let language = resolve_language(saved_language ?? navigator.language);
+	function menu_labels(code: string) {
+		const strings = translations[code];
+		return {
+			...strings,
+			api: app_config.mcp_server ? strings.mcp : strings.api
+		};
+	}
+	let labels = menu_labels(language);
+	let change_language: ((language: string) => void) | undefined;
+	let clearing = false;
+	let clear_failed = false;
 	const state = {
 		events: new Map<string, Run>(),
 		info: null as ApiInfo<ApiData> | null,
@@ -375,10 +393,6 @@ export function create_launcher(
 		].join("\n");
 	}
 
-	function open_in_blocks(panel: "api" | "settings") {
-		window.dispatchEvent(new CustomEvent("gradio:launcher", { detail: panel }));
-	}
-
 	// ------------------------------------------------------------------
 	// UI
 	// ------------------------------------------------------------------
@@ -386,7 +400,8 @@ export function create_launcher(
 		logo: `<svg class="logo" viewBox="0 0 576 576" fill="none"><defs><linearGradient id="la" x1="60" y1="341" x2="429.5" y2="344" gradientUnits="userSpaceOnUse"><stop stop-color="#F9D100"/><stop offset="1" stop-color="#F97700"/></linearGradient><linearGradient id="lb" x1="513.5" y1="231" x2="143.5" y2="231" gradientUnits="userSpaceOnUse"><stop stop-color="#F9D100"/><stop offset="1" stop-color="#F97700"/></linearGradient><linearGradient id="lc" x1="60" y1="344" x2="428.987" y2="341.811" gradientUnits="userSpaceOnUse"><stop stop-color="#F9D100"/><stop offset="1" stop-color="#F97700"/></linearGradient></defs><path d="M287.5 229L86 344.5L287.5 460L489 344.5L287.5 229Z" stroke="url(#la)" stroke-width="59" stroke-linejoin="round"/><path d="M287.5 116L86 231.5L287.5 347L489 231.5L287.5 116Z" stroke="url(#lb)" stroke-width="59" stroke-linejoin="round"/><path d="M86 344L288 229" stroke="url(#lc)" stroke-width="59" stroke-linejoin="bevel"/></svg>`,
 		code: `<svg class="i" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/></svg>`,
 		history: `<svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>`,
-		gear: `<svg class="i" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>`,
+		language: `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.5" ry="10"/><path d="M2 12h20"/></svg>`,
+		clear: `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 14 10-11a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3L11 21H8l-5-5a2 2 0 0 1 0-2ZM8 9l9 9M10 21h11"/></svg>`,
 		check: `<svg class="i" viewBox="0 0 24 24" style="stroke-width:2.5"><path d="M20 6 9 17l-5-5"/></svg>`,
 		bang: `<svg class="i" viewBox="0 0 24 24" style="stroke-width:3"><path d="M12 6v7"/><path d="M12 18h.01"/></svg>`,
 		alert: `<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>`,
@@ -499,7 +514,13 @@ a { color: inherit; text-decoration: none; }
 .mi:hover { background: var(--chip); }
 .mi .i { color: var(--subdued); }
 .mi .move { width: 19px; height: 19px; margin-inline: -2px; stroke-width: 1.75; }
-.mi .r { margin-left: auto; font-size: 12px; color: var(--faint); }
+.language { position: relative; cursor: pointer; }
+.language:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+.language .current { margin-left: auto; font-size: 12px; color: var(--subdued); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.language .current::after { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 2px 3px 8px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.language select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.root.dark select { color-scheme: dark; }
+.mi:disabled { opacity: .6; cursor: wait; }
 .foot { display: flex; align-items: center; gap: 7px; padding: 9px 14px; font-size: 12.5px; color: var(--subdued); background: var(--chip); }
 .root.dark .foot { background: #141416; }
 .foot .logo { width: 15px; height: 15px; }
@@ -652,8 +673,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		if (completed.length) {
 			html += `<div class="sec"><div class="sec-h">Finished${state.runsUrl ? `<a class="all" href="${esc(state.runsUrl)}" target="_blank">All runs →</a>` : ""}</div>${completed.map(ev_row).join("")}</div>`;
 		}
-		if (!html)
-			html = `<div class="empty">Nothing running in this session.</div>`;
+		if (!html) html = `<div class="empty">${esc(labels.empty)}</div>`;
 		const menu = [];
 		if (LINKS.includes("api"))
 			menu.push(
@@ -663,20 +683,39 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			menu.push(
 				`<a class="mi" href="${esc(state.runsUrl)}" target="_blank">${I.history}${esc(labels.runs)}</a>`
 			);
-		if (BLOCKS && LINKS.includes("settings"))
+		if (LINKS.includes("settings")) {
+			const choices = Object.entries(translations)
+				.map(
+					([code, strings]) =>
+						`<option value="${code}" lang="${code}"${language === code ? " selected" : ""}>${esc(strings.name)}</option>`
+				)
+				.join("");
 			menu.push(
-				`<button class="mi" data-act="settings">${I.gear}${esc(labels.settings)}</button>`
+				`<label class="mi language">${I.language}${esc(labels.language)}<span class="current" aria-hidden="true">${esc(labels.name)}</span><select data-act="language" aria-label="${esc(labels.language)}">${choices}</select></label>`,
+				`<button class="mi" data-act="clear" ${clearing ? "disabled" : ""}>${I.clear}${esc(labels.clear)}</button>`
+			);
+		}
+		if (clear_failed)
+			menu.push(
+				`<div class="empty" role="alert">Could not clear the session. Please try again.</div>`
 			);
 		menu.push(
-			`<button class="mi" data-act="move">${I.move}Move to ${state.side === "left" ? "right" : "left"}</button>`
+			`<button class="mi" data-act="move">${I.move}${esc(state.side === "left" ? labels.right : labels.left)}</button>`
 		);
-		if (menu.length) html += `<div class="menu">${menu.join("")}</div>`;
+		html += `<div class="menu">${menu.join("")}</div>`;
 		if (LINKS.includes("gradio"))
 			html += `<a class="foot" href="https://gradio.app" target="_blank" rel="noreferrer">${I.logo}${esc(labels.gradio)}<span class="r">gradio.app ↗</span></a>`;
 		return `<div class="pop">${html}</div>`;
 	}
 
-	function code_view(ev: Run) {
+	function code_view(ev: Run | null) {
+		const header = `<div class="head"><button class="back" data-act="back" title="Back">${I.back}</button>Run this from code or an agent<button class="x" data-act="close" title="Close">${I.x}</button></div>`;
+		const docs =
+			BLOCKS && LINKS.includes("api")
+				? `<button data-act="docs">Full API docs →</button>`
+				: "";
+		if (!ev)
+			return `<div class="pop wide">${header}<div class="pad"><div class="pf" role="status"><span>${loading ? "Loading…" : state.info ? "No public endpoints available." : "API details unavailable."}</span>${docs}</div></div></div>`;
 		load_info();
 		const tabs = [
 			["python", "Python"],
@@ -688,11 +727,11 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		if (!tabs.some(([k]) => k === state.tab)) state.tab = "python";
 		const text = snippet(ev, state.tab);
 
-		return `<div class="pop wide"><div class="head"><button class="back" data-act="back" title="Back">${I.back}</button>Run this from code or an agent<button class="x" data-act="close" title="Close">${I.x}</button></div>
+		return `<div class="pop wide">${header}
       <div class="pad"><div class="meta"><code>${esc(label(ev))}</code></div>
       <div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${k === state.tab ? "on" : ""}">${l}</button>`).join("")}</div>
       <div class="codebox"><pre>${esc(text ?? (loading ? "Loading…" : "API details unavailable"))}</pre><button ${text ? "" : "disabled"} class="copy${state.copied ? " done" : ""}" data-act="copy">${state.copied ? I.check + "Copied" : I.copy + "Copy"}</button></div>
-      <div class="pf"><span>${ev.status === "example" ? "Example inputs" : "Uses your inputs from this run"}</span>${BLOCKS && LINKS.includes("api") ? `<button data-act="docs">Full API docs →</button>` : ""}</div></div></div>`;
+      <div class="pf"><span>${ev.status === "example" ? "Example inputs" : "Uses your inputs from this run"}</span>${docs}</div></div></div>`;
 	}
 
 	function tab_html() {
@@ -758,7 +797,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			scheduled = false;
 			if (signal.aborted) return;
 			let pop = state.open
-				? state.view === "code" && state.codeEvent
+				? state.view === "code"
 					? code_view(state.codeEvent)
 					: list_view()
 				: "";
@@ -804,6 +843,21 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		};
 	}
 
+	root_el.addEventListener("change", (e) => {
+		const select = e.target;
+		if (
+			!(select instanceof HTMLSelectElement) ||
+			select.dataset.act !== "language"
+		)
+			return;
+		language = resolve_language(select.value);
+		labels = menu_labels(language);
+		try {
+			localStorage.setItem(LANGUAGE_KEY, language);
+		} catch {}
+		change_language?.(language);
+		render();
+	});
 	root_el.addEventListener("click", async (e) => {
 		if (!(e.target instanceof Element)) return;
 		const el = e.target.closest<HTMLElement>(
@@ -850,21 +904,31 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			}
 			state.copied = true;
 			setTimeout(() => ((state.copied = false), render()), 1600);
-		} else if (act === "api" || act === "docs") {
-			if (BLOCKS) {
-				state.open = false;
-				open_in_blocks("api");
-			} else {
-				await load_info();
-				const ev = state.lastRun || first_endpoint_event();
-				if (ev) {
-					state.codeEvent = ev;
-					state.view = "code";
-				}
-			}
-		} else if (act === "settings") {
+		} else if (act === "api") {
+			state.view = "code";
+			state.codeEvent = state.lastRun;
+			const ready = load_info();
+			render();
+			await ready;
+			if (state.view !== "code" || !state.open) return;
+			state.codeEvent ??= first_endpoint_event();
+		} else if (act === "docs" && BLOCKS) {
 			state.open = false;
-			open_in_blocks("settings");
+			window.dispatchEvent(
+				new CustomEvent("gradio:launcher", { detail: "api" })
+			);
+		} else if (act === "clear" && !clearing) {
+			clearing = true;
+			clear_failed = false;
+			render();
+			try {
+				await clear_session?.();
+				window.location.reload();
+			} catch {
+				clear_failed = true;
+				clearing = false;
+				render();
+			}
 		} else if (act === "move") {
 			state.side = state.side === "left" ? "right" : "left";
 			try {
@@ -905,8 +969,20 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			return () => listeners.delete(callback);
 		},
 		message: on_message,
-		set_labels(next) {
-			labels = next;
+		set_labels(next, on_change) {
+			// Restore the saved choice once, then follow the app’s locale.
+			if (!change_language && saved_language && language !== next.locale) {
+				on_change(language);
+			} else {
+				language = resolve_language(next.locale);
+				labels = {
+					...menu_labels(language),
+					api: next.api,
+					code: next.code,
+					gradio: next.gradio
+				};
+			}
+			change_language = on_change;
 			render();
 		},
 		destroy() {

@@ -38,6 +38,23 @@ test("refreshing the page while an event runs keeps it running", async ({
 	await expect(total).toHaveValue("Count: 102");
 });
 
+test("Clear session starts over with the initial output and state", async ({
+	page
+}) => {
+	const total = page.getByLabel("Total");
+	await expect(total).toHaveValue("Welcome");
+	await page.getByRole("button", { name: "Add" }).click();
+	await expect(total).toHaveValue("Count: 1");
+	await page.reload();
+	await expect(total).toHaveValue("Count: 1");
+	const launcher = page.locator("gradio-launcher");
+	await launcher.getByRole("button", { name: "Gradio launcher" }).click();
+	await launcher.getByRole("button", { name: "Clear session" }).click();
+	await expect(total).toHaveValue("Welcome");
+	await page.getByRole("button", { name: "Add" }).click();
+	await expect(total).toHaveValue("Count: 1");
+});
+
 test("a new tab starts a new session", async ({ page, context }) => {
 	await expect(page.getByLabel("Total")).toHaveValue("Welcome");
 	await page.getByRole("button", { name: "Add" }).click();

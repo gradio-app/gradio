@@ -16,10 +16,7 @@ import type {
 	LauncherMessage
 } from "../launcher/ui";
 
-const LINKS: Record<LauncherOptions["mode"], string[]> = {
-	blocks: ["api", "gradio", "settings", "runs"],
-	server: ["api", "gradio", "runs"]
-};
+const LINKS = ["api", "gradio", "settings", "runs"];
 // Events reported while the launcher loads wait for it, up to this many
 const MAX_QUEUED = 500;
 
@@ -59,7 +56,7 @@ export function launcher_options(config: Config): LauncherOptions | null {
 	const links = (config.footer_links || []).filter(
 		(link) =>
 			typeof link === "string" &&
-			LINKS[mode].includes(link) &&
+			LINKS.includes(link) &&
 			(link !== "runs" || config.run_history !== false)
 	);
 	return links.length ? { links, root: config.root, mode } : null;
@@ -69,7 +66,8 @@ export function launcher_options(config: Config): LauncherOptions | null {
  * resolves to null so Blocks can restore its footer. */
 export function mount_launcher(
 	config: Config,
-	enabled: ClientOptions["launcher"] = true
+	enabled: ClientOptions["launcher"] = true,
+	clear_session?: () => Promise<void>
 ): Promise<Launcher | null> | null {
 	if (!enabled) return null;
 	const state = launcher_state();
@@ -87,7 +85,7 @@ export function mount_launcher(
 	}
 	state.ready = import("../launcher/ui")
 		.then(({ create_launcher }) => {
-			state.launcher = create_launcher(options, config);
+			state.launcher = create_launcher(options, config, clear_session);
 			for (const send of state.queue.splice(0)) send(state.launcher);
 			return state.launcher;
 		})

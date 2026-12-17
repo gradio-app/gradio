@@ -1,7 +1,9 @@
 import inspect
+import re
 import time
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
+from urllib.parse import urljoin
 
 import httpx2
 import pytest
@@ -234,6 +236,16 @@ def test_static_files_mounted_at_root_leave_gradio_routes(tmp_path, executor):
     try:
         assert httpx2.get(url).text == "<h1>home</h1>"
         assert httpx2.get(url + "assets/app.js").text == "// app"
+        # The Runs page must load Gradio's own bundle even when the app
+        # serves its frontend (including an assets directory) at the root.
+        for suffix in ("runs", "runs/"):
+            history = urljoin(url, f"{API_PREFIX}/{suffix}")
+            html = httpx2.get(history).text
+            base = re.search(r'<base href="([^"]+)"', html)
+            script = re.search(r'src="(\./assets/[^"]+\.js)"', html)
+            assert base and script
+            asset = urljoin(urljoin(history, base[1]), script[1])
+            assert httpx2.get(asset).status_code == 200
         assert httpx2.get(url + "missing").status_code == 404
         assert "components" in httpx2.get(url + "config").json()
         assert Client(url, verbose=False).predict("hi", api_name="/echo") == "hi"
@@ -271,10 +283,9 @@ def test_server_pages_are_served_unchanged(tmp_path, executor):
     try:
         assert httpx2.get(url).text == page
         assert httpx2.get(url + "gradio_api/launcher.js").status_code == 404
-        # The links the client's launcher shows: no settings panel on a gr.Server
         config = httpx2.get(url + "config").json()
         assert config["mode"] == "server"
-        assert config["footer_links"] == ["api", "gradio", "runs"]
+        assert config["footer_links"] == ["api", "gradio", "settings", "runs"]
     finally:
         app.get_blocks().close()
 

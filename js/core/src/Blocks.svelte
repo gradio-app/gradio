@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { tick, onMount, setContext, settled, untrack } from "svelte";
 	import type { Component } from "svelte";
-	import { _ } from "svelte-i18n";
+	import { _, locale } from "svelte-i18n";
+	import { changeLocale } from "./i18n";
 	import {
 		Client,
 		on_run_history_change,
@@ -299,8 +300,8 @@
 
 	// The Gradio launcher, which @gradio/client shows when it connects from
 	// the app's own page, takes the place of the footer: the footer then only
-	// appears to stop a screen recording. The launcher opens the API docs and
-	// settings with a "gradio:launcher" event. When rendering on the server,
+	// appears to stop a screen recording. The launcher can open the full API docs
+	// with a "gradio:launcher" event. When rendering on the server,
 	// the page will show it if the app has links for it.
 	let launcher = $state(
 		typeof window === "undefined"
@@ -314,13 +315,12 @@
 		const ready = app?.launcher;
 		if (!ready) return;
 		const labels = {
-			settings: $reactive_formatter("common.settings"),
+			locale: $locale ?? "en",
 			api: $reactive_formatter(
 				app.config?.mcp_server
 					? "errors.use_via_api_or_mcp"
 					: "errors.use_via_api"
 			),
-			runs: $reactive_formatter("common.runs"),
 			gradio: $reactive_formatter("common.built_with_gradio"),
 			code: $reactive_formatter("code.code")
 		};
@@ -329,7 +329,7 @@
 		ready.then((ui) => {
 			if (disposed) return;
 			launcher = !!ui;
-			ui?.set_labels(labels);
+			ui?.set_labels(labels, changeLocale);
 			unsubscribe = ui?.on_layout((side, bottom) => {
 				dock = { side, bottom };
 			});
@@ -544,8 +544,6 @@
 			if (panel === "api" && footer_links.includes("api")) {
 				loadApiRecorder();
 				set_api_docs_visible(true);
-			} else if (panel === "settings" && footer_links.includes("settings")) {
-				if (!settings_visible) set_settings_visible(true);
 			}
 		}
 		window.addEventListener("gradio:launcher", on_launcher);

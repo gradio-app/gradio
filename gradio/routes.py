@@ -961,14 +961,21 @@ class App(FastAPI):
                     page=page,
                     route_path=(f"{API_PREFIX}/runs" if is_run_history else f"/{page}"),
                 )
+                base_url = "./"
+                if is_run_history:
+                    # A custom frontend owns /assets and /static. Load the Runs
+                    # page's files under /gradio_api on a gr.Server instead.
+                    trailing_slash = request.url.path.endswith("/")
+                    if blocks.mode == "server":
+                        base_url = "../" if trailing_slash else "./"
+                    else:
+                        base_url = "../../" if trailing_slash else "../"
                 return HTMLResponse(
                     render_page(
                         template,
                         config,
                         gradio_api_info,
-                        base_url=("../../" if request.url.path.endswith("/") else "../")
-                        if is_run_history
-                        else "./",
+                        base_url=base_url,
                     )
                 )
             except FileNotFoundError as err:
@@ -1465,6 +1472,7 @@ class App(FastAPI):
             config = route_utils.update_root_in_config(config, root)
             return ORJSONResponse(content=config)
 
+        @router.get("/static/{path:path}", include_in_schema=False)
         @app.get("/static/{path:path}")
         async def static_resource(path: str):
             return file_response(STATIC_PATH_LIB, UserProvidedPath(path))
@@ -1546,6 +1554,7 @@ class App(FastAPI):
 
             return FileResponse(path, headers=headers)
 
+        @router.get("/assets/{path:path}", include_in_schema=False)
         @app.get("/assets/{path:path}")
         async def build_resource(path: str):
             return file_response(BUILD_PATH_LIB, UserProvidedPath(path))

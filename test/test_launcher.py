@@ -8,7 +8,7 @@ def test_server_footer_links_without_runs_page():
     app = gr.Blocks(mode="server")
     app.footer_links = ["api", "gradio", "settings", "runs"]
     app.run_history = False
-    assert app.get_config_file()["footer_links"] == ["api", "gradio"]
+    assert app.get_config_file()["footer_links"] == ["api", "gradio", "settings"]
 
 
 @pytest.mark.parametrize("visibility", ["public", "private", "undocumented"])

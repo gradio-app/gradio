@@ -1,12 +1,12 @@
 import { test, expect } from "@self/tootils";
 import type { Page } from "@playwright/test";
 
-async function open_settings(page: Page, name = "Settings"): Promise<void> {
+async function open_launcher(page: Page) {
 	const launcher = page.locator("gradio-launcher");
 	await launcher
 		.getByRole("button", { name: "Gradio launcher", exact: true })
 		.click();
-	await launcher.getByRole("button", { name, exact: true }).click();
+	return launcher;
 }
 
 test("i18n labels render correctly", async ({ page }) => {
@@ -27,69 +27,44 @@ test("i18n markers translate when props update via event", async ({ page }) => {
 	await expect(nameInput).toHaveValue("John English");
 });
 
-test("changing language via settings updates UI and persists selection", async ({
+test("changing language translates the launcher and app and persists on reload", async ({
 	page
 }) => {
 	await expect(page.getByLabel("Your Name")).toBeVisible();
-
-	await open_settings(page);
-	await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
-
-	const languageInput = page.locator('input[aria-label="Language"]');
-	await expect(languageInput).toBeVisible();
-
-	await languageInput.click();
-	await languageInput.clear();
-	await languageInput.pressSequentially("Esp");
-	await page.keyboard.press("ArrowDown");
-	await page.keyboard.press("Enter");
-
-	await page.locator(".backdrop").click();
+	const launcher = await open_launcher(page);
+	await expect(launcher.getByRole("button", { name: "Settings" })).toHaveCount(
+		0
+	);
+	await launcher
+		.getByRole("combobox", { name: "Change language" })
+		.selectOption("es");
 	await expect(page.getByLabel("Tu Nombre")).toBeVisible();
-
-	await open_settings(page, "Configuración");
 	await expect(
-		page.getByRole("dialog", { name: "Configuración" })
+		launcher.getByRole("button", { name: "Borrar sesión" })
 	).toBeVisible();
-
-	const languageInputReopened = page.locator('input[aria-label="Language"]');
-	await expect(languageInputReopened).toHaveValue("Español");
-
-	await languageInputReopened.click();
-	await languageInputReopened.clear();
-	await languageInputReopened.pressSequentially("Deu");
-	await page.keyboard.press("ArrowDown");
-	await page.keyboard.press("Enter");
-
-	await page.locator(".backdrop").click();
+	await launcher
+		.getByRole("combobox", { name: "Cambiar idioma" })
+		.selectOption("de");
 	await expect(page.getByLabel("Dein Name")).toBeVisible();
-
-	await open_settings(page, "Einstellungen");
+	await page.reload();
+	await expect(page.getByLabel("Dein Name")).toBeVisible();
+	await open_launcher(page);
 	await expect(
-		page.getByRole("dialog", { name: "Einstellungen" })
-	).toBeVisible();
-
-	const languageInputGerman = page.locator('input[aria-label="Language"]');
-	await expect(languageInputGerman).toHaveValue("Deutsch");
+		launcher.getByRole("combobox", { name: "Sprache ändern" })
+	).toHaveValue("de");
 });
 
-test("settings exposes the run history storage controls", async ({ page }) => {
-	await open_settings(page);
-	const settings = page.getByRole("dialog", { name: "Settings" });
-
+test("Runs exposes the history storage controls", async ({ page }) => {
+	const launcher = await open_launcher(page);
+	const link = launcher.getByRole("link", { name: "Runs" });
+	await expect(link).toHaveAttribute("href", /\/gradio_api\/runs$/);
+	const [runs] = await Promise.all([page.waitForEvent("popup"), link.click()]);
+	await runs.getByRole("button", { name: /This browser/ }).click();
 	await expect(
-		settings.getByRole("heading", { name: /Run history/ })
-	).toBeVisible();
-	await expect(
-		settings.getByRole("link", { name: "View run history" })
-	).toHaveAttribute("href", /\/gradio_api\/runs$/);
-
-	await settings.getByRole("button", { name: /This browser/ }).click();
-	await expect(
-		settings.getByRole("menuitemradio", { name: /This browser/ })
+		runs.getByRole("menuitemradio", { name: /This browser/ })
 	).toBeChecked();
 	await expect(
-		settings.getByRole("button", { name: "Connect a bucket" })
+		runs.getByRole("button", { name: "Connect a bucket" })
 	).toBeVisible();
 });
 
@@ -99,16 +74,11 @@ test("choice display names re-translate when the language is switched at runtime
 	await expect(page.getByRole("radio", { name: "Bold" })).toBeChecked();
 	await expect(page.getByRole("radio", { name: "Italic" })).toBeVisible();
 
-	await open_settings(page);
-	await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
-
-	const languageInput = page.locator('input[aria-label="Language"]');
-	await languageInput.click();
-	await languageInput.clear();
-	await languageInput.pressSequentially("Esp");
-	await page.keyboard.press("ArrowDown");
-	await page.keyboard.press("Enter");
-	await page.locator(".backdrop").click();
+	const launcher = await open_launcher(page);
+	await launcher
+		.getByRole("combobox", { name: "Change language" })
+		.selectOption("es");
+	await page.keyboard.press("Escape");
 
 	await expect(page.getByRole("radio", { name: "Negrita" })).toBeChecked();
 	await expect(page.getByRole("radio", { name: "Cursiva" })).toBeVisible();

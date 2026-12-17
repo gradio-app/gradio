@@ -153,6 +153,8 @@ If your app imports `pytz` or `tomlkit` itself, add them to your app's requireme
 
 In Gradio 7, the bottom footer has been replaced by a corner launcher tab rendered inside a `<gradio-launcher>` custom element (with its UI in a shadow root). Users can move it between the bottom-right and bottom-left corners from its menu. The browser remembers their choice for that app. On a custom frontend, use `Client.connect(location.origin, { launcher: { position: "bottom-left" } })` to default to the left.
 
+The `"settings"` entry in `footer_links` now adds **Change language** and **Clear session** directly to the launcher. On custom frontends, the language selection applies to Gradio’s launcher. Clearing the session starts the app over in the current tab and keeps your saved runs. Choose **Runs** to manage history storage.
+
 If your app previously hid the footer with custom CSS (`footer { display: none; }`), that rule no longer hides the launcher. Turn it off with `footer_links=[]` instead, or target the new element in CSS:
 
 ```python

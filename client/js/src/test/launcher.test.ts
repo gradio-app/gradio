@@ -24,7 +24,7 @@ function app_config(overrides: Partial<Config> = {}): Config {
 }
 
 describe("launcher_options", () => {
-	test("shows the links the app's kind supports", () => {
+	test("uses the same menu on server and Blocks pages", () => {
 		const links = ["api", "gradio", "settings", "runs"];
 		expect(
 			launcher_options(app_config({ mode: "blocks", footer_links: links }))
@@ -32,17 +32,17 @@ describe("launcher_options", () => {
 		).toEqual(links);
 		expect(
 			launcher_options(app_config({ footer_links: links }))?.links
-		).toEqual(["api", "gradio", "runs"]);
+		).toEqual(links);
 		expect(
 			launcher_options(app_config({ footer_links: links, run_history: false }))
 				?.links
-		).toEqual(["api", "gradio"]);
+		).toEqual(["api", "gradio", "settings"]);
 	});
 
 	test("is null when the app has no links for it", () => {
 		expect(launcher_options(app_config({ footer_links: [] }))).toBeNull();
 		expect(
-			launcher_options(app_config({ footer_links: ["settings"] }))
+			launcher_options(app_config({ footer_links: ["unknown"] }))
 		).toBeNull();
 		expect(
 			launcher_options(
@@ -64,6 +64,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		delete w.__gradio_launcher;
 		launchers().forEach((el) => el.remove());
 		localStorage.removeItem("gradio:launcher-side:" + location.origin);
+		localStorage.removeItem("gradio:launcher-language:" + location.origin);
 		vi.restoreAllMocks();
 	});
 
@@ -87,7 +88,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		).toBeNull();
 		expect(mount_launcher(app_config({ footer_links: [] }))).toBeNull();
 		expect(
-			mount_launcher(app_config({ footer_links: ["settings"] }))
+			mount_launcher(app_config({ footer_links: ["unknown"] }))
 		).toBeNull();
 		report_launcher_message({ msg: "process_starts", event_id: "a" });
 		await new Promise((r) => setTimeout(r, 50));
@@ -357,6 +358,54 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 			expect(code).not.toContain("top-secret-pw");
 		});
 	});
+
+	test.each(["blocks", "server"] as const)(
+		"shows inline controls and compact examples in %s mode",
+		async (mode) => {
+			vi.spyOn(window, "fetch").mockResolvedValue(
+				Response.json({ named_endpoints: { "/hello": { parameters: [] } } })
+			);
+			await mount_launcher(
+				app_config({
+					mode,
+					footer_links: ["api", "settings", "gradio", "runs"]
+				})
+			);
+			const shadow = launchers()[0].shadowRoot!;
+			const click = (selector: string) =>
+				shadow.querySelector<HTMLButtonElement>(selector)!.click();
+			await vi.waitFor(() =>
+				expect(shadow.querySelector(".tab")).not.toBeNull()
+			);
+			click(".tab");
+			await vi.waitFor(() =>
+				expect(shadow.querySelector('[data-act="clear"]')?.textContent).toBe(
+					"Clear session"
+				)
+			);
+			expect(shadow.querySelector('[data-act="settings"]')).toBeNull();
+			const select = shadow.querySelector("select")!;
+			select.value = "es";
+			select.dispatchEvent(new Event("change", { bubbles: true }));
+			await vi.waitFor(() =>
+				expect(shadow.querySelector('[data-act="clear"]')?.textContent).toBe(
+					"Borrar sesión"
+				)
+			);
+			click('[data-act="api"]');
+			await vi.waitFor(() =>
+				expect(shadow.querySelector("pre")?.textContent).toContain(
+					'api_name="/hello"'
+				)
+			);
+			expect(shadow.querySelector(".pf")?.textContent).toContain(
+				"Example inputs"
+			);
+			expect(shadow.querySelector('[data-act="docs"]') !== null).toBe(
+				mode === "blocks"
+			);
+		}
+	);
 
 	test("MCP uses registered tool names and skips non-tools", async () => {
 		// The browser test server has no Gradio API or MCP routes.
