@@ -87,7 +87,8 @@
 		"runtime_error": "ajonaikainen virhe",
 		"space_not_working": "\"Space ei toimi koska\" {0}",
 		"space_paused": "Space on keskeytetty",
-		"use_via_api": "Käytä API:n kautta"
+		"use_via_api": "Käytä API:n kautta",
+		"use_via_api_or_mcp": "Käytä API:n tai MCP:n kautta"
 	},
 	"file": {
 		"uploading": "Ladataan..."

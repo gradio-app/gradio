@@ -87,7 +87,8 @@
 		"runtime_error": "هەڵەیەک هەیە لە کاتی جێبەجێکردندا",
 		"space_not_working": "\"سپەیسەکە کار ناکات چونکە\" {0}",
 		"space_paused": "سپەیسەکە وەستێنراوە",
-		"use_via_api": "بەکارهێنان لە ڕێگەی API"
+		"use_via_api": "بەکارهێنان لە ڕێگەی API",
+		"use_via_api_or_mcp": "بەکارهێنان لە ڕێگەی API یان MCP"
 	},
 	"file": {
 		"uploading": "بارکردن..."
