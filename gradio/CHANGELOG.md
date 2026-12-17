@@ -1,5 +1,11 @@
 # gradio
 
+## 6.34.0
+
+### Features
+
+- [#14156](https://github.com/gradio-app/gradio/pull/14156) [`64b8481`](https://github.com/gradio-app/gradio/commit/64b8481e7a1881d293fb8a76f3442205ba045e89) - Require safehttpx 0.1.9 and cap the workflow media download while reading.  Thanks @abidlabs!
+
 ## 6.33.1
 
 ### Fixes
