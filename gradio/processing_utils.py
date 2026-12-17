@@ -356,12 +356,19 @@ def lru_cache_async(maxsize: int = 128):
 MAX_REDIRECTS = 20
 
 
-async def async_ssrf_protected_get(url: str) -> httpx.Response:
+async def async_ssrf_protected_get(
+    url: str, max_bytes: int | None = None
+) -> httpx.Response:
     """SSRF-protected GET: routes through `safehttpx` with the public hostname
     allow-list and re-validates each redirect. Returns the `httpx.Response`
-    without raising on non-2xx status (callers decide how to handle that)."""
+    without raising on non-2xx status (callers decide how to handle that).
+    If `max_bytes` is set, a ValueError is raised when the decoded body is
+    larger, without reading or decompressing the rest of it."""
     response = await sh.get(
-        url, domain_whitelist=PUBLIC_HOSTNAME_WHITELIST, _transport=async_transport
+        url,
+        domain_whitelist=PUBLIC_HOSTNAME_WHITELIST,
+        _transport=async_transport,
+        max_bytes=max_bytes,
     )
     redirects = 0
     while response.has_redirect_location:
@@ -373,7 +380,10 @@ async def async_ssrf_protected_get(url: str) -> httpx.Response:
         # handled per RFC 3986. safehttpx re-validates the resolved host.
         url = urljoin(str(response.url), response.headers["Location"])
         response = await sh.get(
-            url, domain_whitelist=PUBLIC_HOSTNAME_WHITELIST, _transport=async_transport
+            url,
+            domain_whitelist=PUBLIC_HOSTNAME_WHITELIST,
+            _transport=async_transport,
+            max_bytes=max_bytes,
         )
     return response
 

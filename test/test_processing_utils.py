@@ -1223,6 +1223,38 @@ async def test_async_get_redirect_without_location_returns_response(monkeypatch)
     assert response is expected
 
 
+@pytest.mark.asyncio
+async def test_async_get_max_bytes_bounds_a_compressed_body(monkeypatch):
+    import gzip
+
+    body = bytes(20 * 1024 * 1024)
+
+    class _Stream(httpx.AsyncByteStream):
+        def __init__(self, data: bytes):
+            self.data = data
+
+        async def __aiter__(self):
+            yield self.data
+
+    def host(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-encoding": "gzip"},
+            stream=_Stream(gzip.compress(body)),
+        )
+
+    monkeypatch.setattr(processing_utils, "async_transport", httpx.MockTransport(host))
+
+    with pytest.raises(ValueError, match="larger than the limit"):
+        await processing_utils.async_ssrf_protected_get(
+            "https://example.com/file", max_bytes=1024
+        )
+    response = await processing_utils.async_ssrf_protected_get(
+        "https://example.com/file", max_bytes=len(body)
+    )
+    assert response.content == body
+
+
 class TestAudioFormatDetection:
     @pytest.mark.parametrize(
         "file_path,expected",
