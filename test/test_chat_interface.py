@@ -145,8 +145,27 @@ class TestInit:
             and chatbot.saved_input._id in [o._id for o in d.outputs]
         ]
         assert len(starts) == 1
-        after = [d for d in dependencies if d.trigger_after == starts[0]._id]
+        after = [
+            d
+            for d in dependencies
+            if d.trigger_after == starts[0]._id and not d.trigger_only_on_failure
+        ]
         assert after and all(d.trigger_only_on_success for d in after)
+
+    def test_failed_edit_puts_the_chat_back(self):
+        # The frontend shows an edit before the server takes it, so an edit
+        # whose first step fails must redraw the chat from the saved history
+        chatbot = gr.ChatInterface(double, editable=True)
+        dependencies = list(chatbot.fns.values())
+        edit = next(d for d in dependencies if d.fn == chatbot._edit_message)
+        on_failure = [
+            d
+            for d in dependencies
+            if d.trigger_after == edit._id and d.trigger_only_on_failure
+        ]
+        assert len(on_failure) == 1
+        assert [i._id for i in on_failure[0].inputs] == [chatbot.chatbot_state._id]
+        assert [o._id for o in on_failure[0].outputs] == [chatbot.chatbot._id]
 
     def test_retry_shows_the_stop_button_only_after_its_first_step(self):
         # The Stop button is swapped back by a step after fn, so showing it

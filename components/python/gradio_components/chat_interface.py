@@ -735,12 +735,21 @@ class ChatInterface(Blocks):
         )
 
         if self.editable:
-            self.chatbot.edit(
+            edit_event = self.chatbot.edit(
                 self._edit_message,
                 [self.chatbot],
                 [self.chatbot, self.chatbot_state, self.saved_input],
                 api_visibility="undocumented",
-            ).success(
+            )
+            # The chatbot already shows the edit, so put back what was there
+            edit_event.failure(
+                lambda history: history,
+                [self.chatbot_state],
+                [self.chatbot],
+                api_visibility="undocumented",
+                queue=False,
+            )
+            edit_event.success(
                 self._append_message_to_history,
                 [self.saved_input, self.chatbot_state],
                 [self.chatbot],
