@@ -350,6 +350,28 @@ class TestInit:
         assert streamed[-1][1] == expected
         assert original_history == []
 
+    def test_pop_last_user_message_returns_file_paths(self):
+        # The popped message is what the chat function gets on retry, so its files
+        # must be paths, as on a normal submit.
+        history: list[Any] = [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "file",
+                        "file": gr.FileData(path="/tmp/cat.png").model_dump(),
+                    },
+                    {"type": "text", "text": "hi"},
+                ],
+            },
+            {"role": "assistant", "content": [{"type": "text", "text": "ok"}]},
+        ]
+        chat = gr.ChatInterface(double, multimodal=True)
+        assert chat._pop_last_user_message(history) == (
+            [],
+            {"text": "hi", "files": ["/tmp/cat.png"]},
+        )
+
     def test_custom_chatbot_with_events(self):
         with gr.Blocks() as demo:
             chatbot = gr.Chatbot()

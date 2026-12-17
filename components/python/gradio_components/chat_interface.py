@@ -1141,7 +1141,7 @@ class ChatInterface(Blocks):
                 content = msg["content"]
                 for item in content:
                     if item["type"] == "file":
-                        files.append(item["file"])
+                        files.append(item["file"]["path"])
                     elif item["type"] == "text":
                         last_user_message += item["text"]
         return_message = (
