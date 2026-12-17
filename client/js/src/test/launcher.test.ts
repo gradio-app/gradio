@@ -406,8 +406,22 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 			expect(shadow.querySelector(".source")?.textContent).toBe("Example");
 			expect(shadow.querySelector(".meta code")?.textContent).toBe("/hello");
 			expect(
-				shadow.querySelector(".meta select, .pf, [data-act=docs]")
+				shadow.querySelector(
+					".meta select, .pf, [data-act=docs], [data-act=cli]"
+				)
 			).toBeNull();
+			expect(shadow.querySelector('[data-tab="cli"]')).toBeNull();
+			click('[aria-label="Show CLI"]');
+			await vi.waitFor(() =>
+				expect(shadow.querySelector('[data-tab="cli"]')).not.toBeNull()
+			);
+			expect(shadow.querySelector('[data-tab="mcp"]')).toBeNull();
+			click('[data-tab="cli"]');
+			await vi.waitFor(() =>
+				expect(shadow.querySelector("pre")?.textContent).toContain(
+					"hf-gradio predict"
+				)
+			);
 		}
 	);
 
@@ -541,16 +555,27 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 					"client.predict"
 				)
 			);
-			const mcp = shadow.querySelector<HTMLButtonElement>('[data-tab="mcp"]');
 			if (fn_index === 0) {
-				mcp!.click();
+				expect(shadow.querySelector('[data-tab="mcp"]')).toBeNull();
+				const expand = shadow.querySelector<HTMLButtonElement>(
+					'[aria-label="Show CLI and MCP"]'
+				)!;
+				expand.focus();
+				expand.click();
+				await vi.waitFor(() =>
+					expect(shadow.activeElement?.getAttribute("data-tab")).toBe("cli")
+				);
+				expect(shadow.querySelector(".tabs .on")?.textContent).toBe("Python");
+				expect(shadow.querySelector('[data-act="expand-tabs"]')).toBeNull();
+				shadow.querySelector<HTMLButtonElement>('[data-tab="mcp"]')!.click();
 				await vi.waitFor(() =>
 					expect(shadow.querySelector("pre")?.textContent).toContain(
 						"slow_report({})"
 					)
 				);
 			} else {
-				expect(mcp).toBeNull();
+				expect(shadow.querySelector('[data-tab="cli"]')).not.toBeNull();
+				expect(shadow.querySelector('[data-tab="mcp"]')).toBeNull();
 			}
 			shadow.querySelector<HTMLButtonElement>('[data-act="close"]')!.click();
 			await vi.waitFor(() => expect(shadow.querySelector("pre")).toBeNull());

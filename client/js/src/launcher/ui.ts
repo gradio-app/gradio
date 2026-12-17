@@ -127,6 +127,7 @@ export function create_launcher(
 		recorded: [] as Run[],
 		codeEvent: null as Run | null,
 		tab: "python",
+		tabsExpanded: false,
 		peek: false,
 		peekPending: false,
 		side: initial_side, // "right" | "left"
@@ -445,7 +446,7 @@ export function create_launcher(
 		x: `<svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`,
 		back: `<svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>`,
 		copy: `<svg class="i" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`,
-		bot: `<svg class="i" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>`,
+		expand: `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 6 6-6 6m7-12 6 6-6 6"/></svg>`,
 		arrow: `<svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>`,
 		move: `<svg class="i move" viewBox="0 0 24 24" aria-hidden="true"><rect x="1.75" y="3.75" width="20.5" height="16.5" rx="2.5"/><rect x="15.4" y="12.25" width="4.6" height="5.5" rx="1" fill="currentColor" stroke="none"/><path d="M12.5 15H5m3-3-3 3 3 3"/></svg>`
 	};
@@ -586,9 +587,12 @@ a { color: inherit; text-decoration: none; }
 .recording::before { content: ""; width: 8px; height: 8px; background: var(--err); border-radius: 50%; }
 .pad > pre { min-height: 100px; }
 .tabs { display: flex; gap: 2px; padding: 3px; background: var(--chip); border-radius: 8px; }
-.tabs button { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 4px 6px; border-radius: 6px; font-size: 13px; color: var(--subdued); }
+.tabs button { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 4px 6px; border-radius: 6px; font-size: 13px; color: var(--subdued); }
 .tabs button.on { background: var(--panel); color: var(--text-strong); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
-.tabs .i { width: 13px; height: 13px; }
+.tabs .expand { flex: 0 0 42px; position: relative; }
+.tabs .expand::before { content: ""; position: absolute; left: -1px; width: 1px; height: 14px; background: var(--chip-hover); }
+.tabs .expand .i { width: 17px; height: 17px; stroke-width: 1.8; }
+.tabs button:hover:not(.on) { background: var(--chip-hover); color: var(--text); }
 pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; background: var(--code-bg); border: 1px solid var(--hairline); border-radius: 8px; font-size: 12px; line-height: 1.6; color: var(--code-text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .copy { margin-left: auto; display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 6px; background: var(--panel); border: 1px solid var(--hairline); font-size: 12px; font-weight: 600; color: var(--subdued); }
 .copy:hover { color: var(--text-strong); }
@@ -605,7 +609,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 
 @media (max-width: 640px) {
   .scrim.show { display: block; }
-  .tabs button { font-size: 12px; padding-inline: 3px; flex: 1 1 auto; }
+  .tabs button { font-size: 12px; padding-inline: 3px; }
   .pop, .pop.wide, .root.left .pop, .root.left .pop.wide { left: 0; right: 0; bottom: 0; width: auto; border-radius: 16px 16px 0 0; border-width: 1px 0 0; max-height: 80vh; }
   .tab.open { display: none; }
   .pop::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: var(--chip-hover); align-self: center; margin-top: 7px; flex: none; }
@@ -816,9 +820,12 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			["js", "JavaScript"],
 			["curl", "cURL"]
 		];
-		if (state.tab === "cli") tabs.push(["cli", "CLI"]);
-		if (!replay && ev?.api_name && tools.has(ev.api_name))
-			tabs.push(["mcp", `${I.bot}MCP`]);
+		const has_mcp = !replay && ev?.api_name && tools.has(ev.api_name);
+		const expand_label = has_mcp ? "Show CLI and MCP" : "Show CLI";
+		if (state.tabsExpanded) {
+			tabs.push(["cli", "CLI"]);
+			if (has_mcp) tabs.push(["mcp", "MCP"]);
+		}
 		if (!tabs.some(([k]) => k === state.tab) && !loading && !loading_tools)
 			state.tab = "python";
 		const runs = code_runs();
@@ -831,11 +838,13 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			<details class="more"><summary title="More API options" aria-label="More API options"><svg class="i" viewBox="0 0 24 24"><path stroke-width="4" d="M4 12h.01M12 12h.01M20 12h.01"/></svg></summary>
 			<div class="actions">
 				<button class="mi" data-act="setup">Setup</button>
-				<button class="mi" data-act="cli">Use CLI</button>
 				<button class="mi" data-act="markdown" ${text ? "" : "disabled"}>Copy as Markdown</button>
 				${LINKS.includes("api") ? '<button class="mi" data-act="record">Record API calls</button>' : ""}
 			</div></details></div>
-			<div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${k === state.tab ? "on" : ""}" aria-pressed="${k === state.tab}">${l}</button>`).join("")}</div>
+			<div class="tabs">
+				${tabs.map(([k, l]) => `<button data-tab="${k}" class="${k === state.tab ? "on" : ""}" aria-pressed="${k === state.tab}">${l}</button>`).join("")}
+				${state.tabsExpanded ? "" : `<button class="expand" data-act="expand-tabs" title="${expand_label}" aria-label="${expand_label}">${I.expand}</button>`}
+			</div>
 			<pre>${esc(text ?? (loading ? "Loading…" : "API details unavailable"))}</pre>`);
 	}
 
@@ -926,8 +935,10 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 					focused.hasAttribute(attr)
 				);
 				const selector =
-					key &&
-					`${focused.localName}[${key}="${window.CSS.escape(focused.getAttribute(key)!)}"]`;
+					focused.getAttribute("data-act") === "expand-tabs"
+						? '[data-tab="cli"]'
+						: key &&
+							`${focused.localName}[${key}="${window.CSS.escape(focused.getAttribute(key)!)}"]`;
 				(
 					(selector && root_el.querySelector<HTMLElement>(selector)) ||
 					root_el.querySelector<HTMLElement>(".tab")
@@ -962,6 +973,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 	}
 
 	function open_code(ev: Run | null) {
+		state.tabsExpanded = state.tab === "cli" || state.tab === "mcp";
 		state.view = "code";
 		state.open = true;
 		state.peek = false;
@@ -1023,8 +1035,10 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		const act = el.dataset.act;
 		if (el.dataset.code) {
 			open_code(state.events.get(el.dataset.code) ?? null);
-		} else if (el.dataset.tab || act === "cli") {
-			state.tab = el.dataset.tab || "cli";
+		} else if (act === "expand-tabs") {
+			state.tabsExpanded = true;
+		} else if (el.dataset.tab) {
+			state.tab = el.dataset.tab;
 			state.copied = false;
 		} else if (act === "toggle") {
 			if (state.open) close_panel();
