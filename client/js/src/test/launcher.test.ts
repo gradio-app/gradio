@@ -410,12 +410,12 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 					".meta select, .pf, [data-act=docs], [data-act=cli]"
 				)
 			).toBeNull();
-			expect(shadow.querySelector('[data-tab="cli"]')).toBeNull();
-			click('[aria-label="Show CLI"]');
-			await vi.waitFor(() =>
-				expect(shadow.querySelector('[data-tab="cli"]')).not.toBeNull()
-			);
-			expect(shadow.querySelector('[data-tab="mcp"]')).toBeNull();
+			expect(
+				Array.from(
+					shadow.querySelectorAll(".tabs button"),
+					(b) => b.textContent
+				)
+			).toEqual(["Python", "JavaScript", "cURL", "CLI"]);
 			click('[data-tab="cli"]');
 			await vi.waitFor(() =>
 				expect(shadow.querySelector("pre")?.textContent).toContain(
@@ -556,17 +556,15 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 				)
 			);
 			if (fn_index === 0) {
-				expect(shadow.querySelector('[data-tab="mcp"]')).toBeNull();
-				const expand = shadow.querySelector<HTMLButtonElement>(
-					'[aria-label="Show CLI and MCP"]'
-				)!;
-				expand.focus();
-				expand.click();
 				await vi.waitFor(() =>
-					expect(shadow.activeElement?.getAttribute("data-tab")).toBe("cli")
+					expect(
+						Array.from(
+							shadow.querySelectorAll(".tabs button"),
+							(b) => b.textContent
+						)
+					).toEqual(["Python", "JavaScript", "cURL", "CLI", "MCP"])
 				);
 				expect(shadow.querySelector(".tabs .on")?.textContent).toBe("Python");
-				expect(shadow.querySelector('[data-act="expand-tabs"]')).toBeNull();
 				shadow.querySelector<HTMLButtonElement>('[data-tab="mcp"]')!.click();
 				await vi.waitFor(() =>
 					expect(shadow.querySelector("pre")?.textContent).toContain(
