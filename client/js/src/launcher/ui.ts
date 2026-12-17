@@ -11,6 +11,9 @@
  */
 
 import locales from "./locales.json";
+import { API_INFO_URL } from "../constants";
+import { api_root_url } from "../helpers/api_url";
+import { run_history_url } from "../utils/run_history";
 import type { ApiData, ApiInfo, Config, Status, LogMessage } from "../types";
 
 type Progress = NonNullable<Status["progress_data"]>[number];
@@ -111,9 +114,10 @@ export function create_launcher(
 
 	const MAX_FINISHED = 5;
 	const PEEK_MS = 7000;
-	const scope = OPTIONS.root.replace(/\/+$/, "");
-	const SIDE_KEY = "gradio:launcher-side:" + scope;
-	const LANGUAGE_KEY = "gradio:launcher-language:" + scope;
+	const base = OPTIONS.root.replace(/\/+$/, "");
+	const api_root = api_root_url(base, app_config.api_prefix);
+	const SIDE_KEY = "gradio:launcher-side:" + base;
+	const LANGUAGE_KEY = "gradio:launcher-language:" + base;
 	let saved_language: string | null = null;
 	let initial_side = OPTIONS.position === "bottom-left" ? "left" : "right";
 	try {
@@ -122,7 +126,6 @@ export function create_launcher(
 		const saved = localStorage.getItem(SIDE_KEY);
 		if (saved === "left" || saved === "right") initial_side = saved;
 	} catch (err) {}
-	const root = OPTIONS.root.replace(/\/?$/, "/");
 	// The client also runs on custom pages without the Blocks i18n runtime.
 	const translations: Record<string, typeof locales.en> = locales;
 	const languages = Object.keys(translations);
@@ -159,7 +162,9 @@ export function create_launcher(
 		peek: false,
 		peekPending: false,
 		side: initial_side, // "right" | "left"
-		runsUrl: LINKS.includes("runs") ? root + "gradio_api/runs" : "",
+		runsUrl: LINKS.includes("runs")
+			? run_history_url(base, app_config.api_prefix)
+			: "",
 		copied: false
 	};
 
@@ -314,7 +319,7 @@ export function create_launcher(
 	function load_info() {
 		if (info_promise) return info_promise;
 		loading = true;
-		info_promise = fetch(root + "gradio_api/info", { signal })
+		info_promise = fetch(`${api_root}/${API_INFO_URL}`, { signal })
 			.then((r) => (r.ok ? r.json() : null))
 			.then((info) => {
 				state.info = info;
@@ -326,7 +331,7 @@ export function create_launcher(
 			});
 		if (app_config.mcp_server) {
 			loading_tools = true;
-			fetch(root + "gradio_api/mcp/schema", { signal })
+			fetch(api_root + "/mcp/schema", { signal })
 				.then((r) => (r.ok ? r.json() : []))
 				.then((schema: Tool[]) => {
 					for (const tool of schema) {
@@ -366,8 +371,7 @@ export function create_launcher(
 			"orig_name" in v
 		);
 	}
-	const file_url = (v: FileValue) =>
-		v.url || root + "gradio_api/file=" + v.path;
+	const file_url = (v: FileValue) => v.url || api_root + "/file=" + v.path;
 	function py(v: unknown): string {
 		if (v === null || v === undefined) return "None";
 		if (v === true) return "True";
@@ -420,11 +424,10 @@ export function create_launcher(
 			value: i < vals.length ? vals[i] : (param.example_input ?? null)
 		}));
 	}
-	const base = root.replace(/\/$/, "");
 	const target = app_config.space_id || base;
 	function mcp_url() {
 		if (!selected_tools.size) return "";
-		const url = base + "/gradio_api/mcp/";
+		const url = api_root + "/mcp/";
 		if (!has_excluded_tools && selected_tools.size === tools.size) return url;
 		// The MCP server adds the sanitized Space prefix when reading ?tools=.
 		const prefix = app_config.space_id
@@ -503,7 +506,7 @@ export function create_launcher(
 			}
 			if (tab === "curl") {
 				lines.push(
-					`curl -s -N -X POST ${quote(base + "/gradio_api/call/v2/" + encodeURIComponent(name.slice(1)))} \\`,
+					`curl -s -N -X POST ${quote(api_root + "/call/v2/" + encodeURIComponent(name.slice(1)))} \\`,
 					`  -H "Content-Type: application/json" \\`,
 					`  -H "Accept: text/event-stream" -d ${quote(JSON.stringify(args))}`
 				);

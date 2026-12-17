@@ -277,6 +277,75 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		);
 	});
 
+	test.each([
+		["/custom/api/", "/custom/api"],
+		["", ""]
+	])(
+		"uses the configured API prefix %j under a mounted app",
+		async (api_prefix, expected) => {
+			const base = location.origin + "/mounted";
+			const api = base + expected;
+			const fetch = vi
+				.spyOn(window, "fetch")
+				.mockImplementation(async (url) => {
+					if (String(url) === api + "/mcp/schema") {
+						return Response.json([
+							{
+								name: "upload",
+								meta: { mcp_type: "tool", endpoint_name: "upload" }
+							}
+						]);
+					}
+					return Response.json({
+						named_endpoints: {
+							"/upload": {
+								parameters: [
+									{
+										parameter_name: "file",
+										example_input: {
+											path: "sample.txt",
+											meta: { _type: "gradio.FileData" }
+										}
+									}
+								]
+							}
+						}
+					});
+				});
+			await mount_launcher(
+				app_config({ root: base + "/", api_prefix, mcp_server: true })
+			);
+			const shadow = launchers()[0].shadowRoot!;
+			const click = async (selector: string) => {
+				await vi.waitFor(() =>
+					expect(shadow.querySelector(selector)).not.toBeNull()
+				);
+				shadow.querySelector<HTMLButtonElement>(selector)!.click();
+			};
+			const code = () => shadow.querySelector("pre")?.textContent;
+			await click(".tab");
+			await vi.waitFor(() =>
+				expect(shadow.querySelector("a.mi")?.getAttribute("href")).toBe(
+					api + "/runs"
+				)
+			);
+			await click('[data-act="api"]');
+			await vi.waitFor(() =>
+				expect(code()).toContain(api + "/file=sample.txt")
+			);
+			expect(fetch).toHaveBeenCalledWith(api + "/info", expect.anything());
+			expect(fetch).toHaveBeenCalledWith(
+				api + "/mcp/schema",
+				expect.anything()
+			);
+			expect(code()).toContain(`Client("${base}")`);
+			await click('[data-tab="curl"]');
+			await vi.waitFor(() => expect(code()).toContain(api + "/call/v2/upload"));
+			await click('[data-tab="mcp"]');
+			await vi.waitFor(() => expect(code()).toContain(api + "/mcp/"));
+		}
+	);
+
 	test("blanks password inputs and skips gr.State inputs in code snippets", async () => {
 		const orig_fetch = window.fetch;
 		vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
