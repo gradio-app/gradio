@@ -11,7 +11,7 @@
  */
 
 import locales from "./locales.json";
-import type { ApiData, ApiInfo, Config, Status } from "../types";
+import type { ApiData, ApiInfo, Config, Status, LogMessage } from "../types";
 
 type Progress = NonNullable<Status["progress_data"]>[number];
 
@@ -22,8 +22,28 @@ export interface LauncherMessage {
 	queue_size?: number;
 	progress_data?: Progress[];
 	success?: boolean;
-	output?: { error?: unknown; data?: unknown[] };
+	output?: {
+		error?: unknown;
+		data?: unknown[];
+		visible?: boolean;
+		title?: string;
+		duration?: number | null;
+	};
+	log?: string;
+	level?: LogMessage["level"];
+	title?: string;
+	visible?: boolean;
+	duration?: number | null;
 	message?: string;
+}
+
+interface Notice {
+	type: LogMessage["level"];
+	title?: string;
+	// Blocks provides sanitized content. Standalone client messages are plain text.
+	message: string | DocumentFragment;
+	duration?: number | null;
+	connectionLost?: boolean;
 }
 
 interface Run {
@@ -63,7 +83,7 @@ export interface Launcher {
 	join(id: string, name: string | null, data?: unknown[]): void;
 	message(msg: LauncherMessage): void;
 	set_labels(labels: Labels, change_locale: (locale: string) => void): void;
-	on_layout(callback: (side: string, bottom: number) => void): () => void;
+	notify(notice: Notice): void;
 	destroy(): void;
 }
 
@@ -101,6 +121,7 @@ export function create_launcher(
 	function resolve_language(code: string): string {
 		const base = code.split("-")[0];
 		if (languages.includes(code)) return code;
+		if (base === "zh") return /Hant|HK|MO|TW/i.test(code) ? "zh-TW" : "zh-CN";
 		return languages.includes(base) ? base : "en";
 	}
 	let language = resolve_language(saved_language ?? navigator.language);
@@ -137,6 +158,33 @@ export function create_launcher(
 	const completed: Run[] = [];
 	let peek_timer: ReturnType<typeof setTimeout> | undefined;
 
+	let notice_id = 0;
+	const notices = new Map<number, Notice>();
+	const timers = new Map<number, ReturnType<typeof setTimeout>>();
+
+	function dismiss(id: number) {
+		clearTimeout(timers.get(id));
+		timers.delete(id);
+		notices.delete(id);
+		render();
+	}
+	function notify(notice: Notice) {
+		if (signal.aborted) return;
+		const id = ++notice_id;
+		notices.set(id, notice);
+		announcement.lang = language;
+		announcement.textContent = [notice_title(notice), notice_text(notice)]
+			.filter(Boolean)
+			.join(". ");
+		const duration = notice.duration === undefined ? 10 : notice.duration;
+		if (duration)
+			timers.set(
+				id,
+				setTimeout(() => dismiss(id), duration * 1000)
+			);
+		render();
+	}
+
 	function on_join(id: string, api_name: string | null, data?: unknown[]) {
 		if (
 			state.events.has(id) ||
@@ -153,6 +201,17 @@ export function create_launcher(
 
 	function on_message(msg: LauncherMessage) {
 		if (!msg || !msg.event_id || !msg.msg) return;
+		// Blocks forwards visible notices with sanitized HTML, including
+		// component validation failures that have no corresponding run.
+		if (!BLOCKS && msg.msg === "log" && msg.visible && msg.level && msg.log) {
+			notify({
+				type: msg.level,
+				title: msg.title,
+				message: msg.log,
+				duration: msg.duration
+			});
+			return;
+		}
 		const ev = state.events.get(msg.event_id);
 		if (!ev || ev.status === "done" || ev.status === "failed") return;
 		switch (msg.msg) {
@@ -178,7 +237,17 @@ export function create_launcher(
 				const out = msg.output || {};
 				if (msg.success === false || out.error) {
 					ev.status = "failed";
-					ev.error = out.error ? String(out.error) : "Error";
+					ev.error =
+						out.visible !== false && out.error
+							? String(out.error).replace(/^'([^]+)'$/, "$1")
+							: undefined;
+					if (!BLOCKS && out.visible && ev.error)
+						notify({
+							type: "error",
+							message: ev.error,
+							title: out.title,
+							duration: out.duration
+						});
 					if (!state.open) state.unseen = "err";
 				} else {
 					ev.status = "done";
@@ -193,7 +262,7 @@ export function create_launcher(
 			case "broken_connection":
 			case "unexpected_error":
 				ev.status = "failed";
-				ev.error = msg.message || "Unexpected error";
+				ev.error = msg.message;
 				if (!state.open) state.unseen = "err";
 				break;
 			default:
@@ -266,7 +335,7 @@ export function create_launcher(
 		return info_promise;
 	}
 	function label(ev: Run) {
-		return ev.api_name ? "/" + ev.api_name : "Run";
+		return ev.api_name ? "/" + ev.api_name : labels.run;
 	}
 
 	// ------------------------------------------------------------------
@@ -409,7 +478,7 @@ export function create_launcher(
 			const tool = tools.get(name.slice(1));
 			if (!tool) return null;
 			lines.push(
-				"// Add this app to your agent's MCP servers",
+				`// ${labels.addMcp}`,
 				JSON.stringify(
 					{
 						mcpServers: {
@@ -422,7 +491,7 @@ export function create_launcher(
 					2
 				),
 				"",
-				"// Tool call",
+				`// ${labels.toolCall}`,
 				`${tool}(${JSON.stringify(args, null, 2)})`
 			);
 		}
@@ -495,7 +564,22 @@ a { color: inherit; text-decoration: none; }
 .tab.peek { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; border-color: var(--accent-line); }
 .tab.peek code { font-size: 12px; font-weight: 400; }
 .tab .sep { width: 1px; height: 18px; background: var(--accent-line); }
-.tab .msg { display: inline-flex; align-items: center; gap: 6px; }
+.tab .msg { white-space: normal; max-width: calc(100vw - 110px); overflow-wrap: anywhere; line-height: 1.15; }
+.tab .msg .i { vertical-align: middle; }
+.notice { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--hairline); font-size: 13px; }
+.notice .detail { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.notice strong { display: block; font-weight: 600; color: var(--subdued); }
+.notice.error strong { color: var(--err); }
+.notice.success strong { color: var(--ok); }
+.notice.warning strong { color: var(--accent-strong); }
+.notice a { text-decoration: underline; }
+.notice .dismiss { display: flex; padding: 4px; border-radius: 5px; color: var(--subdued); }
+.notice .dismiss:hover { background: var(--chip-hover); color: var(--text); }
+.tab.notice { align-items: center; padding: 0 8px 0 12px; border-bottom: 0; max-width: min(360px, calc(100vw - 8px)); }
+.tab.notice:hover { background: var(--panel); }
+.notice .summary { display: flex; align-items: center; gap: 10px; min-width: 0; text-align: start; height: 100%; }
+.notice .summary strong, .notice .summary .detail span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notice .summary strong { font-size: 12px; }
 .bar { position: absolute; top: -1px; left: 11px; right: 0; height: 3px; border-radius: 0 0 2px 2px; background: var(--accent-line); overflow: hidden; }
 .bar i { position: absolute; top: 0; bottom: 0; left: 0; background: var(--accent); transition: width .4s; }
 .bar.indet i { width: 30%; animation: slide 1.3s ease-in-out infinite; }
@@ -527,6 +611,7 @@ a { color: inherit; text-decoration: none; }
 .sec { padding: 10px 12px 6px; border-bottom: 1px solid var(--hairline); }
 .sec-h { display: flex; align-items: center; gap: 6px; font: 600 11px/1 "IBM Plex Mono", ui-monospace, monospace; letter-spacing: .08em; text-transform: uppercase; color: var(--subdued); margin-bottom: 4px; }
 .sec-h .n { font-family: "Source Sans Pro", ui-sans-serif, system-ui, sans-serif; letter-spacing: 0; min-width: 17px; height: 17px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; padding: 0 5px; }
+.sec-h { flex-wrap: wrap; }
 .sec-h .all { margin-left: auto; text-transform: none; letter-spacing: 0; font-family: "Source Sans Pro", ui-sans-serif, system-ui, sans-serif; font-size: 12px; color: var(--subdued); }
 .sec-h .all:hover { color: var(--text-strong); }
 .ev { display: flex; gap: 9px; align-items: flex-start; padding: 6px 0; }
@@ -575,11 +660,11 @@ a { color: inherit; text-decoration: none; }
 .endpoint code { padding: 0; background: none; }
 .endpoint::after { flex: none; }
 .endpoint:hover, .more summary:hover { background: var(--chip-hover); }
-.source { font-size: 11.5px; white-space: nowrap; }
+.source { font-size: 11.5px; overflow-wrap: anywhere; }
 .more { position: relative; }
 .more summary { display: flex; align-items: center; justify-content: center; list-style: none; cursor: pointer; width: 26px; height: 26px; border-radius: 6px; }
 .more summary::-webkit-details-marker { display: none; }
-.more .actions { position: absolute; right: 0; top: 100%; z-index: 1; width: max-content; background: var(--panel); padding: 4px 0; border-radius: 8px; border: 1px solid var(--hairline); box-shadow: var(--shadow); }
+.more .actions { position: absolute; right: 0; top: 100%; z-index: 1; width: max-content; max-width: min(300px, calc(100vw - 32px)); background: var(--panel); padding: 4px 0; border-radius: 8px; border: 1px solid var(--hairline); box-shadow: var(--shadow); }
 .setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; font-size: 12.5px; color: var(--subdued); }
 .setup pre { padding: 6px 8px; margin-bottom: 4px; }
 .recording::before { content: ""; width: 8px; height: 8px; background: var(--err); border-radius: 50%; }
@@ -589,7 +674,7 @@ a { color: inherit; text-decoration: none; }
 .tabs button.on { background: var(--panel); color: var(--text-strong); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
 .tabs button:hover:not(.on) { background: var(--chip-hover); color: var(--text); }
 pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; background: var(--code-bg); border: 1px solid var(--hairline); border-radius: 8px; font-size: 12px; line-height: 1.6; color: var(--code-text); white-space: pre-wrap; overflow-wrap: anywhere; }
-.copy { margin-left: auto; display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 6px; background: var(--panel); border: 1px solid var(--hairline); font-size: 12px; font-weight: 600; color: var(--subdued); }
+.copy { flex: none; margin-left: auto; display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 6px; background: var(--panel); border: 1px solid var(--hairline); font-size: 12px; font-weight: 600; color: var(--subdued); }
 .copy:hover { color: var(--text-strong); }
 .copy.done { color: var(--ok); }
 .copy .i { width: 13px; height: 13px; }
@@ -614,6 +699,11 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 	const host = document.createElement("gradio-launcher");
 	const shadow = host.attachShadow({ mode: "open" });
 	shadow.innerHTML = `<style>${CSS}</style><div class="root"></div>`;
+	// Keep the live region mounted across progress updates and panel changes.
+	const announcement = document.createElement("div");
+	announcement.className = "sr-only";
+	announcement.setAttribute("role", "status");
+	shadow.appendChild(announcement);
 	const root_el = shadow.querySelector<HTMLElement>(".root")!;
 	const mount = () => {
 		if (!host.isConnected) document.body.appendChild(host);
@@ -666,7 +756,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		if (!p) return null;
 		if (p.length != null && p.index != null) {
 			const unit = p.unit && p.unit !== "steps" ? ` ${p.unit}` : "";
-			return `${p.desc ? p.desc + " · " : ""}${p.index} of ${p.length}${unit}`;
+			return `${p.desc ? p.desc + " · " : ""}${p.index}/${p.length}${unit}`;
 		}
 		if (p.progress != null)
 			return `${p.desc ? p.desc + " · " : ""}${Math.round(p.progress * 100)}%`;
@@ -683,10 +773,44 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		[...state.events.values()].filter(
 			(e) => e.status === "queued" || e.status === "running"
 		);
+	function notice_text(notice: Notice) {
+		if (notice.connectionLost) return labels.lost;
+		const text =
+			typeof notice.message === "string"
+				? notice.message
+				: notice.message.textContent || "";
+		if (
+			text === "An error occurred" ||
+			text === "Error raised." ||
+			text === "Success." ||
+			text === "Info issued." ||
+			text === "Warning issued."
+		)
+			return "";
+		return text;
+	}
+
+	function notice_title({ title, type, connectionLost }: Notice) {
+		return !connectionLost && title && title.toLowerCase() !== type
+			? title
+			: labels[type];
+	}
+
+	function notice_view(id: number, notice: Notice, progress?: string) {
+		const { type } = notice;
+		const text = notice_text(notice);
+		const body = `<strong>${esc(notice_title(notice))}</strong><span data-testid="toast-text" dir="auto">${esc(text)}</span>`;
+		const close = `<button class="dismiss" data-testid="toast-close" data-dismiss="${id}" aria-label="${esc(labels.close)}">${I.x}</button>`;
+		if (progress !== undefined) {
+			return `<div class="tab notice ${esc(type)}" data-testid="toast-body"><button data-act="toggle" class="summary" aria-expanded="false" aria-describedby="notice-summary" aria-label="${esc(labels.launcher)}">${I.logo}<span class="detail" id="notice-summary">${body}</span>${notices.size > 1 ? `<span>+${notices.size - 1}</span>` : ""}</button>${close}${progress}</div>`;
+		}
+		return `<div class="notice ${esc(type)}" data-testid="toast-body" data-notice="${id}"><div class="detail">${body}</div>${close}</div>`;
+	}
+
 	function ev_row(e: Run) {
 		if (e.status === "running") {
 			const f = fraction(e.progress);
-			const txt = progress_text(e.progress) || "Running";
+			const txt = progress_text(e.progress) || labels.running;
 			return `<div class="ev"><span class="st"><span class="spin"></span></span><div class="body">
         <div class="l1"><code>${esc(label(e))}</code></div>
         <div class="l2">${esc(txt)}</div>
@@ -695,32 +819,38 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		if (e.status === "queued") {
 			const pos =
 				e.rank != null
-					? `In queue · ${e.rank + 1}${e.size ? ` of ${e.size}` : ""}`
-					: "Waiting in queue";
+					? `${labels.queued} · ${e.rank + 1}${e.size ? `/${e.size}` : ""}`
+					: labels.waiting;
 			return `<div class="ev"><span class="st">${I.clock}</span><div class="body">
         <div class="l1"><code>${esc(label(e))}</code></div>
-        <div class="l2">${pos}</div></div></div>`;
+        <div class="l2">${esc(pos)}</div></div></div>`;
 		}
 		if (e.status === "failed") {
+			const reason =
+				e.error && notice_text({ type: "error", message: e.error });
+			const duplicate = Array.from(notices.values()).some(
+				(n) => n.type === "error" && (!reason || notice_text(n) === reason)
+			);
 			return `<div class="ev failed"><span class="st err">${I.alert}</span><div class="body">
         <div class="l1"><code>${esc(label(e))}</code></div>
-        <div class="l2" title="${esc(e.error)}">${esc(e.error)}</div></div></div>`;
+        ${duplicate ? "" : `<div class="l2" title="${esc(reason || labels.error)}">${esc(reason || labels.error)}</div>`}</div></div>`;
 		}
 		return `<div class="ev"><span class="st ok">${I.check}</span><div class="body">
       <div class="l1"><code>${esc(label(e))}</code></div></div>
       ${e.data && e.api_name ? `<button class="go" data-code="${esc(e.id)}">${esc(labels.code)}</button>` : ""}</div>`;
 	}
 
-	function list_view() {
+	function list_view(alerts: string) {
 		const run = active();
 		let html = "";
 		if (run.length) {
-			html += `<div class="sec"><div class="sec-h">Running<span class="n">${run.length}</span></div>${run.map(ev_row).join("")}</div>`;
+			html += `<div class="sec"><div class="sec-h">${esc(labels.running)}<span class="n">${run.length}</span></div>${run.map(ev_row).join("")}</div>`;
 		}
 		if (completed.length) {
-			html += `<div class="sec"><div class="sec-h">Finished${state.runsUrl ? `<a class="all" href="${esc(state.runsUrl)}" target="${runs_target}">All runs →</a>` : ""}</div>${completed.map(ev_row).join("")}</div>`;
+			html += `<div class="sec"><div class="sec-h">${esc(labels.finished)}${state.runsUrl ? `<a class="all" href="${esc(state.runsUrl)}" target="${runs_target}">${esc(labels.allRuns)} →</a>` : ""}</div>${completed.map(ev_row).join("")}</div>`;
 		}
-		if (!html) html = `<div class="empty">${esc(labels.empty)}</div>`;
+		if (!html && !notices.size)
+			html = `<div class="empty">${esc(labels.empty)}</div>`;
 		const menu = [];
 		if (LINKS.includes("api"))
 			menu.push(
@@ -744,7 +874,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		}
 		if (clear_failed)
 			menu.push(
-				`<div class="empty" role="alert">Could not clear the session. Please try again.</div>`
+				`<div class="empty" role="alert">${esc(labels.clearFailed)}</div>`
 			);
 		menu.push(
 			`<button class="mi" data-act="move">${I.move}${esc(state.side === "left" ? labels.right : labels.left)}</button>`
@@ -752,7 +882,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		html += `<div class="menu">${menu.join("")}</div>`;
 		if (LINKS.includes("gradio"))
 			html += `<a class="foot" href="https://gradio.app" target="_blank" rel="noreferrer">${I.logo}${esc(labels.gradio)}<span class="r">gradio.app ↗</span></a>`;
-		return `<div class="pop">${html}</div>`;
+		return `<div class="pop">${alerts}${html}</div>`;
 	}
 
 	function endpoints() {
@@ -767,9 +897,9 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		const code = `<code title="${esc(name)}">${esc(name)}</code>`;
 		const picker =
 			names.length > 1
-				? `<label class="endpoint">${code}<select data-act="endpoint" aria-label="API endpoint">${names.map((n) => `<option${n === name ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`
+				? `<label class="endpoint">${code}<select data-act="endpoint" aria-label="${esc(labels.endpoint)}">${names.map((n) => `<option${n === name ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`
 				: code;
-		return `${picker}<span class="source">${ev.status === "example" ? "Example" : "Your run"}</span>`;
+		return `${picker}<span class="source">${esc(ev.status === "example" ? labels.example : labels.yourRun)}</span>`;
 	}
 
 	function code_runs() {
@@ -780,17 +910,17 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 				: [];
 	}
 
-	function code_view() {
+	function code_view(alerts: string) {
 		const setup = state.view === "setup";
 		const replay = state.view === "replay";
 		const title = setup
-			? "Setup"
+			? labels.setup
 			: replay
-				? "Recorded API calls"
-				: "Run this from code or an agent";
-		const header = `<div class="head"><button class="back" data-act="back" title="Back">${I.back}</button>${title}<button class="x" data-act="close" title="Close">${I.x}</button></div>`;
+				? labels.recorded
+				: labels.codeTitle;
+		const header = `<div class="head"><button class="back" data-act="back" title="${esc(labels.back)}">${I.back}</button>${esc(title)}<button class="x" data-act="close" title="${esc(labels.close)}">${I.x}</button></div>`;
 		const panel = (body: string) =>
-			`<div class="pop wide">${header}<div class="pad">${body}</div></div>`;
+			`<div class="pop wide">${alerts}${header}<div class="pad">${body}</div></div>`;
 		if (setup) {
 			const commands = [
 				["Python", "pip install gradio_client"],
@@ -799,16 +929,16 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			];
 			if (app_config.space_id)
 				commands.push([
-					"Agent skill (Codex)",
+					`${labels.skill} (Codex)`,
 					`gradio skills add ${app_config.space_id} --codex`
 				]);
 			return panel(`<div class="setup">${commands.map(([name, cmd]) => `<span>${name}</span><pre>${esc(cmd)}</pre>`).join("")}
-			${app_config.space_id ? "<span>For private Spaces, pass your Hugging Face token as <code>token</code> when creating the client.</span>" : ""}</div>`);
+			${app_config.space_id ? `<span>${esc(labels.token).replace("{token}", "<code>token</code>")}</span>` : ""}</div>`);
 		}
 		const ev = state.codeEvent;
 		if (!replay && !ev)
 			return panel(
-				`<div role="status">${loading ? "Loading…" : state.info ? "No public endpoints available." : "API details unavailable."}</div>`
+				`<div role="status">${esc(loading ? labels.loading : state.info ? labels.noEndpoints : labels.unavailable)}</div>`
 			);
 		const tabs = [
 			["python", "Python"],
@@ -823,25 +953,25 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		const runs = code_runs();
 		const text = snippet(runs, state.tab);
 		const meta = replay
-			? `<span>${runs.length} ${runs.length === 1 ? "call" : "calls"}</span>`
+			? `<span>${esc(labels.calls)} · ${runs.length}</span>`
 			: endpoint_view(ev!);
 		return panel(`<div class="meta">${meta}
-			<button ${text ? "" : "disabled"} class="copy${state.copied ? " done" : ""}" data-act="copy">${state.copied ? I.check + "Copied" : I.copy + "Copy"}</button>
-			<details class="more"><summary title="More API options" aria-label="More API options"><svg class="i" viewBox="0 0 24 24"><path stroke-width="4" d="M4 12h.01M12 12h.01M20 12h.01"/></svg></summary>
+			<button ${text ? "" : "disabled"} class="copy${state.copied ? " done" : ""}" data-act="copy">${state.copied ? I.check + esc(labels.copied) : I.copy + esc(labels.copy)}</button>
+			<details class="more"><summary title="${esc(labels.more)}" aria-label="${esc(labels.more)}"><svg class="i" viewBox="0 0 24 24"><path stroke-width="4" d="M4 12h.01M12 12h.01M20 12h.01"/></svg></summary>
 			<div class="actions">
-				<button class="mi" data-act="setup">Setup</button>
-				<button class="mi" data-act="markdown" ${text ? "" : "disabled"}>Copy as Markdown</button>
-				${LINKS.includes("api") ? '<button class="mi" data-act="record">Record API calls</button>' : ""}
+				<button class="mi" data-act="setup">${esc(labels.setup)}</button>
+				<button class="mi" data-act="markdown" ${text ? "" : "disabled"}>${esc(labels.markdown)}</button>
+				${LINKS.includes("api") ? `<button class="mi" data-act="record">${esc(labels.record)}</button>` : ""}
 			</div></details></div>
 			<div class="tabs">
 				${tabs.map(([k, l]) => `<button data-tab="${k}" class="${k === state.tab ? "on" : ""}" aria-pressed="${k === state.tab}">${l}</button>`).join("")}
 			</div>
-			<pre>${esc(text ?? (loading ? "Loading…" : "API details unavailable"))}</pre>`);
+			<pre>${esc(text ?? (loading ? labels.loading : labels.unavailable))}</pre>`);
 	}
 
 	function tab_html() {
 		if (state.recording)
-			return `<button class="tab recording" data-act="stop">Stop recording · ${state.recorded.length}</button>`;
+			return `<button class="tab recording" data-act="stop">${esc(labels.stop)} · ${state.recorded.length}</button>`;
 		const run = active();
 		const running = run.filter((e) => e.status === "running");
 		const cls = ["tab"];
@@ -851,16 +981,21 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		const peek =
 			!state.open &&
 			!run.length &&
+			!notices.size &&
 			state.unseen !== "err" &&
 			state.peek &&
 			state.lastRun;
 		let inner = state.open ? I.x : I.logo;
 		if (peek) {
 			cls.push("peek");
+			const hint = esc(labels.peek).replace(
+				"{endpoint}",
+				() => `<code dir="ltr">${esc(label(peek))}</code>`
+			);
+			const message = `<span class="msg" id="peek" aria-hidden="true">${hint} ${I.arrow}</span>`;
+			const sep = '<span class="sep"></span>';
 			inner =
-				state.side === "left"
-					? `${I.logo}<span class="sep"></span><span class="msg" id="peek" aria-hidden="true">Run <code>${esc(label(peek))}</code> from code ${I.arrow}</span>`
-					: `<span class="msg" id="peek" aria-hidden="true">Run <code>${esc(label(peek))}</code> from code ${I.arrow}</span><span class="sep"></span>${I.logo}`;
+				state.side === "left" ? I.logo + sep + message : message + sep + I.logo;
 		}
 		let extra = "";
 		if (state.offline) extra += `<span class="bar off"></span>`;
@@ -872,6 +1007,10 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 				? `<span class="bar"><i style="width:${Math.round(Math.min(...fs) * 100)}%"></i></span>`
 				: `<span class="bar indet"><i></i></span>`;
 		}
+		if (!state.open && notices.size) {
+			const [id, notice] = Array.from(notices).pop()!;
+			return notice_view(id, notice, extra);
+		}
 		if (state.unseen === "err" && !state.open)
 			extra += `<span class="badge err">${I.bang}</span>`;
 		else if (run.length)
@@ -879,22 +1018,11 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		else if (state.unseen === "done" && !state.open && !peek)
 			extra += `<span class="badge done">${I.check}</span>`;
 		const title = run.length
-			? `${run.length} event${run.length > 1 ? "s" : ""} in progress`
-			: "Gradio launcher";
-		return `<button class="${cls.join(" ")}" data-act="${peek ? "peek" : "toggle"}" title="${title}" ${peek ? 'aria-describedby="peek"' : ""} aria-expanded="${state.open}"><span class="sr-only">${title}</span>${inner}${extra}</button>`;
+			? `${labels.running} · ${run.length}`
+			: labels.launcher;
+		return `<button class="${cls.join(" ")}" data-act="${peek ? "peek" : "toggle"}" title="${esc(title)}" ${peek ? 'aria-describedby="peek"' : ""} aria-expanded="${state.open}"><span class="sr-only">${esc(title)}</span>${inner}${extra}</button>`;
 	}
 
-	// Keep Blocks notifications immediately above the tab or open panel.
-	const listeners = new Set<(side: string, bottom: number) => void>();
-	function notify_layout() {
-		if (!listeners.size) return;
-		const panel = root_el.querySelector<HTMLElement>(".pop");
-		const bottom = panel
-			? panel.offsetHeight + parseFloat(getComputedStyle(panel).bottom) + 8
-			: 60;
-		for (const listener of listeners) listener(state.side, bottom);
-	}
-	const resize = new ResizeObserver(notify_layout);
 	let scheduled = false;
 	let last_html = "";
 	function render() {
@@ -903,11 +1031,17 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		requestAnimationFrame(() => {
 			scheduled = false;
 			if (signal.aborted) return;
+			const alerts = state.open
+				? Array.from(notices, ([id, n]) => notice_view(id, n))
+						.reverse()
+						.join("")
+				: "";
 			const pop = state.open
 				? state.view === "list"
-					? list_view()
-					: code_view()
+					? list_view(alerts)
+					: code_view(alerts)
 				: "";
+			root_el.lang = language;
 			const html = `<div class="scrim${state.open ? " show" : ""}" data-act="close"></div>${pop}${tab_html()}`;
 			if (html === last_html) return;
 			last_html = html;
@@ -915,11 +1049,24 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			const opening = state.open && !root_el.querySelector(".pop");
 			const focused = shadow.activeElement;
 			root_el.innerHTML = html;
-			resize.disconnect();
+			// Clone sanitized nodes instead of interpolating app HTML into the controls.
+			for (const el of root_el.querySelectorAll<HTMLElement>(
+				".pop > [data-notice]"
+			)) {
+				const notice = notices.get(Number(el.dataset.notice));
+				if (
+					notice &&
+					!notice.connectionLost &&
+					typeof notice.message !== "string" &&
+					notice_text(notice)
+				) {
+					el.querySelector('[data-testid="toast-text"]')?.replaceChildren(
+						notice.message.cloneNode(true)
+					);
+				}
+			}
 			const panel = root_el.querySelector(".pop");
 			if (opening) panel?.classList.add("enter");
-			if (panel) resize.observe(panel);
-			notify_layout();
 			// Status updates replace the markup, including the focused control.
 			if (focused) {
 				const key = ["data-tab", "data-code", "data-act", "href"].find((attr) =>
@@ -930,7 +1077,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 					`${focused.localName}[${key}="${window.CSS.escape(focused.getAttribute(key)!)}"]`;
 				(
 					(selector && root_el.querySelector<HTMLElement>(selector)) ||
-					root_el.querySelector<HTMLElement>(".tab")
+					root_el.querySelector<HTMLElement>("button.tab, .tab .summary")
 				)?.focus({ preventScroll: true });
 			}
 		});
@@ -996,6 +1143,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 	root_el.addEventListener("change", (e) => {
 		const select = e.target;
 		if (!(select instanceof HTMLSelectElement)) return;
+		if (select.closest("[data-notice]")) return;
 		if (select.dataset.act === "endpoint") {
 			state.codeEvent = endpoint_event(select.value);
 			state.copied = false;
@@ -1013,15 +1161,18 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 	});
 	root_el.addEventListener("click", async (e) => {
 		if (!(e.target instanceof Element)) return;
+		if (e.target.closest("[data-notice] .detail")) return;
 		const el = e.target.closest<HTMLElement>(
-			"[data-act], [data-tab], [data-code]"
+			"[data-act], [data-tab], [data-code], [data-dismiss]"
 		);
 		const more = root_el.querySelector<HTMLDetailsElement>(".more[open]");
 		if (more && !e.target.closest("summary")) more.open = false;
 		// Native pickers only need a render on change.
 		if (!el || el instanceof HTMLSelectElement) return;
 		const act = el.dataset.act;
-		if (el.dataset.code) {
+		if (el.dataset.dismiss) {
+			dismiss(Number(el.dataset.dismiss));
+		} else if (el.dataset.code) {
 			open_code(state.events.get(el.dataset.code) ?? null);
 		} else if (el.dataset.tab) {
 			state.tab = el.dataset.tab;
@@ -1135,11 +1286,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 
 	return {
 		join: on_join,
-		on_layout(callback) {
-			listeners.add(callback);
-			notify_layout();
-			return () => listeners.delete(callback);
-		},
+		notify,
 		message: on_message,
 		set_labels(next, on_change) {
 			// Restore the saved choice once, then follow the app’s locale.
@@ -1159,8 +1306,9 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		},
 		destroy() {
 			lifetime.abort();
-			resize.disconnect();
-			listeners.clear();
+			for (const timer of timers.values()) clearTimeout(timer);
+			timers.clear();
+			notices.clear();
 			theme_observer.disconnect();
 			clearTimeout(peek_timer);
 			host.remove();

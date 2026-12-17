@@ -1,11 +1,9 @@
 import { test, expect } from "@self/tootils";
 import type { Page } from "@playwright/test";
 
-async function open_launcher(page: Page) {
+async function open_launcher(page: Page, name = "Gradio launcher") {
 	const launcher = page.locator("gradio-launcher");
-	await launcher
-		.getByRole("button", { name: "Gradio launcher", exact: true })
-		.click();
+	await launcher.getByRole("button", { name, exact: true }).click();
 	return launcher;
 }
 
@@ -48,10 +46,31 @@ test("changing language translates the launcher and app and persists on reload",
 	await expect(page.getByLabel("Dein Name")).toBeVisible();
 	await page.reload();
 	await expect(page.getByLabel("Dein Name")).toBeVisible();
-	await open_launcher(page);
+	await open_launcher(page, "Gradio-Startmenü");
 	await expect(
 		launcher.getByRole("combobox", { name: "Sprache ändern" })
 	).toHaveValue("de");
+});
+
+test("Spanish covers the run prompt, history and API controls", async ({
+	page
+}) => {
+	const launcher = await open_launcher(page);
+	await launcher
+		.getByRole("combobox", { name: "Change language" })
+		.selectOption("es");
+	await page.keyboard.press("Escape");
+	await page.getByRole("button", { name: "Saludar" }).click();
+	await launcher.getByText(/Ejecutar .* desde código/).click();
+	await expect(launcher.locator(".source")).toHaveText("Tu ejecución");
+	await expect(launcher.locator(".copy")).toHaveText("Copiar");
+	await launcher.getByTitle("Más opciones de la API").click();
+	await expect(launcher.getByText("Grabar llamadas a la API")).toBeVisible();
+	await launcher.getByTitle("Volver").click();
+	await expect(launcher.locator(".sec-h")).toContainText("Finalizadas");
+	await expect(
+		launcher.getByText("Todas las ejecuciones", { exact: false })
+	).toBeVisible();
 });
 
 test("Runs exposes the history storage controls", async ({ page }) => {

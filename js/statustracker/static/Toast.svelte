@@ -6,18 +6,17 @@
 
 	interface Props {
 		messages?: ToastMessage[];
-		dock?: { side: string; bottom: number };
 		on_close: (id: number) => void;
 	}
 
-	let { messages = [], dock, on_close }: Props = $props();
+	let { messages = [], on_close }: Props = $props();
 	const top = spring(0, { stiffness: 0.4, damping: 0.5 });
 
 	let grouped_messages: GroupedToastMessage[] = $state([]);
 
 	// Keep the toasts in view of an embedding page while there are any.
 	$effect(() => {
-		if (dock || !messages.length) return;
+		if (!messages.length) return;
 		return on_page_info((page_info) =>
 			top.set(Math.max(0, page_info.scrollTop - page_info.offsetTop))
 		);
@@ -55,12 +54,7 @@
 	}
 </script>
 
-<div
-	class="toast-wrap"
-	class:docked={!!dock}
-	class:left={dock?.side === "left"}
-	style="--toast-top: {$top}px; --dock-bottom: {dock?.bottom ?? 0}px;"
->
+<div class="toast-wrap" style="--toast-top: {$top}px;">
 	{#each grouped_messages as group (group.type)}
 		<div class="toast-item">
 			<ToastContent
@@ -98,25 +92,5 @@
 			left: auto;
 			width: calc(var(--size-96) + var(--size-10));
 		}
-	}
-	.toast-wrap.docked {
-		z-index: var(--layer-5, 50);
-		top: auto;
-		bottom: min(var(--dock-bottom), 70vh);
-		right: 10px;
-		left: auto;
-		width: min(316px, calc(100vw - 20px));
-		max-height: calc(100dvh - min(var(--dock-bottom), 70vh) - 10px);
-		overflow-y: auto;
-		overscroll-behavior: contain;
-	}
-
-	.toast-wrap.docked.left {
-		left: 10px;
-		right: auto;
-	}
-
-	.docked .toast-item {
-		flex: none;
 	}
 </style>

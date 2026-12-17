@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 
+import locales from "../launcher/locales.json";
 import type { Config } from "../types";
 import {
 	launcher_options,
@@ -22,6 +23,15 @@ function app_config(overrides: Partial<Config> = {}): Config {
 		...overrides
 	} as unknown as Config;
 }
+
+test("each launcher locale has the full set of strings and placeholders", () => {
+	for (const strings of Object.values(locales)) {
+		expect(Object.keys(strings).sort()).toEqual(Object.keys(locales.en).sort());
+		expect(Object.values(strings).every((s) => s.trim())).toBe(true);
+		expect(strings.peek.split("{endpoint}")).toHaveLength(2);
+		expect(strings.token.split("{token}")).toHaveLength(2);
+	}
+});
 
 describe("launcher_options", () => {
 	test("uses the same menu on server and Blocks pages", () => {
@@ -113,7 +123,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		await shown();
 		const tab = (): string | undefined =>
 			launchers()[0].shadowRoot?.querySelector<HTMLElement>(".tab")?.title;
-		await vi.waitFor(() => expect(tab()).toBe("1 event in progress"));
+		await vi.waitFor(() => expect(tab()).toBe("Running · 1"));
 		report_launcher_message({
 			msg: "process_completed",
 			event_id: "a",
@@ -220,9 +230,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		] as const) {
 			report_launcher_join(window.location.origin, { fn_index, data: [] }, id);
 			await vi.waitFor(() =>
-				expect(shadow().querySelector("button")?.title).toBe(
-					"1 event in progress"
-				)
+				expect(shadow().querySelector("button")?.title).toBe("Running · 1")
 			);
 			report_launcher_message({
 				msg: "process_completed",
@@ -403,7 +411,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 					'api_name="/hello"'
 				)
 			);
-			expect(shadow.querySelector(".source")?.textContent).toBe("Example");
+			expect(shadow.querySelector(".source")?.textContent).toBe("Ejemplo");
 			expect(shadow.querySelector(".meta code")?.textContent).toBe("/hello");
 			expect(
 				shadow.querySelector(
@@ -424,6 +432,43 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 			);
 		}
 	);
+
+	test("shows server notifications in the tab and keeps the full message in the launcher", async () => {
+		const ui = await mount_launcher(app_config());
+		const shadow = launchers()[0].shadowRoot!;
+		const log = {
+			event_id: "demo",
+			msg: "log",
+			level: "success" as const,
+			log: "<b>Saved</b>",
+			duration: null
+		};
+		ui!.message({ ...log, visible: false });
+		await new Promise(requestAnimationFrame);
+		expect(shadow.querySelector(".notice")).toBeNull();
+		ui!.message({ ...log, visible: true });
+		await vi.waitFor(() =>
+			expect(shadow.querySelector(".tab.notice")?.textContent).toContain(
+				"<b>Saved</b>"
+			)
+		);
+		expect(shadow.querySelector(".notice b")).toBeNull();
+		shadow.querySelector<HTMLButtonElement>(".notice .summary")!.click();
+		await vi.waitFor(() =>
+			expect(shadow.querySelector(".pop .notice")?.textContent).toContain(
+				"Success"
+			)
+		);
+		ui!.notify({ type: "warning", message: "Temporary", duration: 0.3 });
+		await vi.waitFor(() =>
+			expect(shadow.querySelectorAll(".notice")).toHaveLength(2)
+		);
+		await vi.waitFor(() =>
+			expect(shadow.querySelectorAll(".notice")).toHaveLength(1)
+		);
+		shadow.querySelector<HTMLButtonElement>(".dismiss")!.click();
+		await vi.waitFor(() => expect(shadow.querySelector(".notice")).toBeNull());
+	});
 
 	test("switches endpoints and replays public calls with one client", async () => {
 		vi.spyOn(window, "fetch").mockResolvedValue(

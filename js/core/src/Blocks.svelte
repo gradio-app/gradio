@@ -17,6 +17,7 @@
 		LayoutNode
 	} from "./types";
 	import type { ThemeMode, Payload } from "./types";
+	import { sanitize_fragment } from "@gradio/sanitize";
 	import { LiveStatus, Toast } from "@gradio/statustracker";
 	import type { LoadingStatusArgs, ToastMessage } from "@gradio/statustracker";
 	import { type ShareData, GRADIO_ROOT, on_page_info } from "@gradio/utils";
@@ -229,16 +230,14 @@
 	function handle_connection_lost(): void {
 		messages = messages.filter((m) => m.type !== "error");
 
-		++_error_id;
-		messages.push({
-			title: "Connection Lost",
-			message: LOST_CONNECTION_MESSAGE,
-			fn_index: -1,
-			type: "error",
-			id: _error_id,
-			duration: null,
-			visible: true
-		});
+		new_message(
+			"Connection Lost",
+			LOST_CONNECTION_MESSAGE,
+			-1,
+			"error",
+			null,
+			true
+		);
 
 		reconnect_interval = setInterval(async () => {
 			try {
@@ -307,7 +306,6 @@
 				)
 			: (app?.has_launcher ?? false)
 	);
-	let dock = $state<{ side: string; bottom: number }>();
 	$effect(() => {
 		const ready = app?.launcher;
 		if (!ready) return;
@@ -322,18 +320,13 @@
 			code: $reactive_formatter("code.code")
 		};
 		let disposed = false;
-		let unsubscribe: (() => void) | undefined;
 		ready.then((ui) => {
 			if (disposed) return;
 			launcher = !!ui;
 			ui?.set_labels(labels, changeLocale);
-			unsubscribe = ui?.on_layout((side, bottom) => {
-				dock = { side, bottom };
-			});
 		});
 		return () => {
 			disposed = true;
-			unsubscribe?.();
 		};
 	});
 	let footer_items = $derived(launcher ? [] : footer_links);
@@ -412,14 +405,28 @@
 		visible = false
 	): void {
 		if (!visible) return;
-		messages.push({
-			title,
-			message,
-			fn_index,
-			type,
-			id: ++_error_id,
-			duration,
-			visible
+		const fallback = (): void => {
+			messages.push({
+				title,
+				message,
+				fn_index,
+				type,
+				id: ++_error_id,
+				duration,
+				visible
+			});
+		};
+		// Wait for the launcher chunk even for messages emitted during page load.
+		if (!app.launcher) return fallback();
+		app.launcher.then((ui) => {
+			if (!ui) return fallback();
+			ui.notify({
+				type,
+				title,
+				duration,
+				message: sanitize_fragment(message),
+				connectionLost: message === LOST_CONNECTION_MESSAGE
+			});
 		});
 	}
 
@@ -802,8 +809,8 @@
 	{/if}
 </div>
 
-{#if messages}
-	<Toast {messages} {dock} on_close={handle_close} />
+{#if messages.length}
+	<Toast {messages} on_close={handle_close} />
 {/if}
 
 <style>
