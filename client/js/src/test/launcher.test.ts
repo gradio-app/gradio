@@ -385,6 +385,10 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 			);
 			expect(shadow.querySelector('[data-act="settings"]')).toBeNull();
 			const select = shadow.querySelector("select")!;
+			// Replacing the select after the first click dismisses the native picker.
+			select.click();
+			await new Promise(requestAnimationFrame);
+			expect(select.isConnected).toBe(true);
 			select.value = "es";
 			select.dispatchEvent(new Event("change", { bubbles: true }));
 			await vi.waitFor(() =>

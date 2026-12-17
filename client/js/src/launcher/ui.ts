@@ -79,6 +79,9 @@ export function create_launcher(
 	const lifetime = new AbortController();
 	const signal = lifetime.signal;
 	const BLOCKS = OPTIONS.mode === "blocks";
+	// Browsers partition IndexedDB by top-level site. A new tab would lose
+	// access to the runs saved inside an embedded app (e.g. a Space).
+	const runs_target = window.self === window.top ? "_blank" : "_self";
 
 	const MAX_FINISHED = 5;
 	const PEEK_MS = 7000;
@@ -128,8 +131,7 @@ export function create_launcher(
 		peekPending: false,
 		side: initial_side, // "right" | "left"
 		runsUrl: LINKS.includes("runs") ? root + "gradio_api/runs" : "",
-		copied: false,
-		enter: false // play the panel's opening animation on the next render
+		copied: false
 	};
 
 	const completed: Run[] = [];
@@ -671,7 +673,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			html += `<div class="sec"><div class="sec-h">Running<span class="n">${run.length}</span></div>${run.map(ev_row).join("")}</div>`;
 		}
 		if (completed.length) {
-			html += `<div class="sec"><div class="sec-h">Finished${state.runsUrl ? `<a class="all" href="${esc(state.runsUrl)}" target="_blank">All runs →</a>` : ""}</div>${completed.map(ev_row).join("")}</div>`;
+			html += `<div class="sec"><div class="sec-h">Finished${state.runsUrl ? `<a class="all" href="${esc(state.runsUrl)}" target="${runs_target}">All runs →</a>` : ""}</div>${completed.map(ev_row).join("")}</div>`;
 		}
 		if (!html) html = `<div class="empty">${esc(labels.empty)}</div>`;
 		const menu = [];
@@ -681,7 +683,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			);
 		if (state.runsUrl)
 			menu.push(
-				`<a class="mi" href="${esc(state.runsUrl)}" target="_blank">${I.history}${esc(labels.runs)}</a>`
+				`<a class="mi" href="${esc(state.runsUrl)}" target="${runs_target}">${I.history}${esc(labels.runs)}</a>`
 			);
 		if (LINKS.includes("settings")) {
 			const choices = Object.entries(translations)
@@ -796,21 +798,21 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		requestAnimationFrame(() => {
 			scheduled = false;
 			if (signal.aborted) return;
-			let pop = state.open
+			const pop = state.open
 				? state.view === "code"
 					? code_view(state.codeEvent)
 					: list_view()
 				: "";
-			if (state.enter)
-				pop = pop.replace('<div class="pop', '<div class="pop enter');
-			state.enter = false;
 			const html = `<div class="scrim${state.open ? " show" : ""}" data-act="close"></div>${pop}${tab_html()}`;
 			if (html === last_html) return;
 			last_html = html;
+			// Keep the one-time animation out of the markup comparison.
+			const opening = state.open && !root_el.querySelector(".pop");
 			const focused = shadow.activeElement;
 			root_el.innerHTML = html;
 			resize.disconnect();
 			const panel = root_el.querySelector(".pop");
+			if (opening) panel?.classList.add("enter");
 			if (panel) resize.observe(panel);
 			notify_layout();
 			// Status updates replace the markup, including the focused control.
@@ -863,7 +865,8 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		const el = e.target.closest<HTMLElement>(
 			"[data-act], [data-tab], [data-code]"
 		);
-		if (!el) return;
+		// The native language picker only needs a render on change.
+		if (!el || el instanceof HTMLSelectElement) return;
 		const act = el.dataset.act;
 		if (el.dataset.code) {
 			state.codeEvent = state.events.get(el.dataset.code) ?? null;
@@ -874,7 +877,6 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			state.copied = false;
 		} else if (act === "toggle") {
 			state.open = !state.open;
-			state.enter = state.open;
 			state.view = "list";
 			if (state.open) {
 				state.peek = false;
@@ -883,7 +885,6 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			}
 		} else if (act === "peek") {
 			state.open = true;
-			state.enter = true;
 			state.unseen = null;
 			state.peek = false;
 			state.codeEvent = state.lastRun;
