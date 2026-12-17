@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import gc
+import hashlib
+import os
 import pathlib
+import stat
 import tempfile
 import threading
 import time
@@ -1213,6 +1216,79 @@ class TestEndpoints:
 
         with patch("pathlib.Path.resolve", return_value="/tmp/regular_file.txt"):
             client.endpoints[0]._download_file(regular_file_data)  # type: ignore
+
+
+@pytest.fixture
+def download_endpoint(monkeypatch, tmp_path):
+    response = MagicMock()
+    response.__enter__.return_value = response
+    response.iter_bytes.return_value = [b"data"]
+    monkeypatch.setattr(httpx, "stream", lambda *args, **kwargs: response)
+    endpoint = MagicMock()
+    endpoint.root_url = "https://example.com/gradio_api/"
+    endpoint.client.output_dir = str(tmp_path / "cache")
+    endpoint.client.httpx_kwargs = {}
+    monkeypatch.setattr(
+        "gradio_client.client._DEFAULT_CACHE_DIR", Path(endpoint.client.output_dir)
+    )
+    return endpoint
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+def test_default_download_cache_is_private(download_endpoint):
+    result = Path(Endpoint._download_file(download_endpoint, {"path": "sample.txt"}))
+    assert result.read_bytes() == b"data"
+    for directory in (result.parent, result.parent.parent):
+        assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+        assert directory.stat().st_uid == os.geteuid()
+    assert list(result.parent.parent.iterdir()) == [result.parent]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX ownership and symlinks")
+@pytest.mark.parametrize(
+    "unsafe", ["symlink", "permissions", "owner", "digest_symlink"]
+)
+def test_default_download_cache_rejects_unsafe_directories(
+    download_endpoint, tmp_path, monkeypatch, unsafe
+):
+    cache = Path(download_endpoint.client.output_dir)
+    target = tmp_path / "target"
+    target.mkdir()
+    if unsafe == "symlink":
+        cache.symlink_to(target, target_is_directory=True)
+    else:
+        cache.mkdir(mode=0o700)
+        if unsafe == "permissions":
+            cache.chmod(0o777)
+        elif unsafe == "owner":
+            uid = os.geteuid()
+            monkeypatch.setattr(os, "geteuid", lambda: uid + 1)
+        else:
+            (cache / hashlib.sha256(b"data").hexdigest()).symlink_to(
+                target, target_is_directory=True
+            )
+    if unsafe != "digest_symlink":
+        with pytest.raises(PermissionError):
+            Client("https://example.com", download_files=cache, token="test-token")
+    with pytest.raises(PermissionError):
+        Endpoint._download_file(download_endpoint, {"path": "sample.txt"})
+    assert not list(target.iterdir())
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX symlinks")
+def test_download_replaces_file_symlink_without_following_it(
+    download_endpoint, tmp_path
+):
+    cache = Path(download_endpoint.client.output_dir)
+    cache.mkdir(mode=0o700)
+    directory = cache / hashlib.sha256(b"data").hexdigest()
+    directory.mkdir(mode=0o700)
+    target = tmp_path / "target"
+    target.write_bytes(b"unchanged")
+    (directory / "sample.txt").symlink_to(target)
+    result = Path(Endpoint._download_file(download_endpoint, {"path": "sample.txt"}))
+    assert result.read_bytes() == b"data"
+    assert target.read_bytes() == b"unchanged"
 
 
 @pytest.mark.parametrize(

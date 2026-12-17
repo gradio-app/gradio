@@ -9,8 +9,7 @@ import json
 import math
 import os
 import re
-import secrets
-import shutil
+import stat
 import tempfile
 import threading
 import time
@@ -54,9 +53,37 @@ from gradio_client.utils import (
     Update,
 )
 
-DEFAULT_TEMP_DIR = os.environ.get("GRADIO_TEMP_DIR") or str(
-    Path(tempfile.gettempdir()) / "gradio"
+# Keep client downloads separate from the server's shared upload directory.
+_DEFAULT_CACHE_DIR = Path(tempfile.gettempdir()) / (
+    f"gradio-client-{os.geteuid()}" if os.name == "posix" else "gradio-client"
 )
+DEFAULT_TEMP_DIR = os.environ.get("GRADIO_TEMP_DIR") or str(_DEFAULT_CACHE_DIR)
+
+
+def _prepare_download_dir(directory: Path, *, private: bool) -> None:
+    if not private:
+        directory.mkdir(parents=True, exist_ok=True)
+        return
+
+    try:
+        directory.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+    info = directory.lstat()
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or (
+            os.name == "posix" and (info.st_uid != os.geteuid() or info.st_mode & 0o077)
+        )
+        or (
+            os.name == "nt"
+            and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        )
+    ):
+        raise PermissionError(
+            f"Unsafe Gradio download cache: {directory}. Set download_files to a trusted directory."
+        )
+
 
 HEARTBEAT_RETRY_DELAY_MIN = 1
 HEARTBEAT_RETRY_DELAY_MAX = 60
@@ -133,10 +160,15 @@ class Client:
             (self.httpx_kwargs.pop("cookies", {})) or {}
         )
         if isinstance(self.download_files, (str, Path)):
-            if not os.path.exists(self.download_files):
-                os.makedirs(self.download_files, exist_ok=True)
-            if not os.path.isdir(self.download_files):
-                raise ValueError(f"Path: {self.download_files} is not a directory.")
+            output_dir = Path(self.download_files)
+            try:
+                _prepare_download_dir(
+                    output_dir, private=output_dir == _DEFAULT_CACHE_DIR
+                )
+            except FileExistsError as exc:
+                raise ValueError(
+                    f"Path: {self.download_files} is not a directory."
+                ) from exc
             self.output_dir = str(self.download_files)
         else:
             self.output_dir = DEFAULT_TEMP_DIR
@@ -1554,32 +1586,34 @@ class Endpoint:
             # otherwise land on disk as "my%20report.png".
             file_name = Path(x["path"]).name or "file"
 
-        if self.client.output_dir is not None:
-            os.makedirs(self.client.output_dir, exist_ok=True)
+        output_dir = Path(self.client.output_dir)
+        private = output_dir == _DEFAULT_CACHE_DIR
+        _prepare_download_dir(output_dir, private=private)
 
         sha = hashlib.sha256()
-        temp_dir = Path(tempfile.gettempdir()) / secrets.token_hex(20)
-        temp_dir.mkdir(exist_ok=True, parents=True)
+        # Stage on the destination filesystem so replacement is atomic and
+        # never writes through a pre-existing symlink at the final filename.
+        with tempfile.TemporaryDirectory(dir=output_dir) as temp_dir:
+            temp_path = Path(temp_dir) / "download"
+            with httpx.stream(
+                "GET",
+                url_path,
+                headers=self.client.headers,
+                cookies=self.client.cookies,
+                verify=self.client.ssl_verify,
+                follow_redirects=True,
+                **self.client.httpx_kwargs,
+            ) as response:
+                response.raise_for_status()
+                with temp_path.open("wb") as f:
+                    for chunk in response.iter_bytes(chunk_size=128 * sha.block_size):
+                        sha.update(chunk)
+                        f.write(chunk)
 
-        with httpx.stream(
-            "GET",
-            url_path,
-            headers=self.client.headers,
-            cookies=self.client.cookies,
-            verify=self.client.ssl_verify,
-            follow_redirects=True,
-            **self.client.httpx_kwargs,
-        ) as response:
-            response.raise_for_status()
-            with open(temp_dir / file_name, "wb") as f:
-                for chunk in response.iter_bytes(chunk_size=128 * sha.block_size):
-                    sha.update(chunk)
-                    f.write(chunk)
-
-        directory = Path(self.client.output_dir) / sha.hexdigest()
-        directory.mkdir(exist_ok=True, parents=True)
-        dest = directory / file_name
-        shutil.move(temp_dir / file_name, dest)
+            directory = output_dir / sha.hexdigest()
+            _prepare_download_dir(directory, private=private)
+            dest = directory / file_name
+            temp_path.replace(dest)
         return str(dest.resolve())
 
     def _sse_fn_v0(self, data: dict, hash_data: dict, helper: Communicator):

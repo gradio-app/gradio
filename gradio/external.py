@@ -176,13 +176,6 @@ def load_blocks_from_huggingface(
     **kwargs,
 ) -> Blocks:
     """Creates and returns a Blocks instance from a Hugging Face model or Space repo."""
-    if token is not None:
-        if Context.token is not None and Context.token != token:
-            warnings.warn(
-                """You are loading a model/Space with a different access token than the one you used to load a previous model/Space. This is not recommended, as it may cause unexpected behavior."""
-            )
-        Context.token = token
-
     if src == "spaces":
         blocks = from_spaces(
             name, token=token, alias=alias, provider=provider, **kwargs
@@ -625,6 +618,19 @@ def from_spaces_blocks(space: str, token: str | None) -> Blocks:
         else:
             predict_fns.append(None)
     blocks = gr.Blocks.from_config(client.config, predict_fns, client.src)  # type: ignore
+    # Only the Space selected by the caller gets its token. Component proxy
+    # URLs in the remote config may point to entirely different Spaces.
+    origin = httpx.URL(client.src)
+    if (
+        token
+        and origin.scheme == "https"
+        and origin.port is None
+        and origin.host.endswith(".hf.space")
+    ):
+        blocks._proxy_tokens[origin.host] = token
+    if Context.root_block is not None:
+        Context.root_block.proxy_urls.update(blocks.proxy_urls)
+        Context.root_block._proxy_tokens.update(blocks._proxy_tokens)
     with blocks:
         # Reset the session_hash when page loads
         blocks.load(lambda: client.reset_session(), None, None)

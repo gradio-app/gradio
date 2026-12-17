@@ -1250,6 +1250,9 @@ class CrossOriginCredentialsMiddleware:
             # already turned the cookies into a session or a user. Those are
             # the visitor's login too, so this request does not get them. The
             # parent keeps its own scope, so its session cookie is unaffected.
+            # Parent middleware can also store a cookie-derived identity on
+            # request.state. Replace the mapping only on our copy of the scope.
+            scope["state"] = {}
             if "session" in scope:
                 scope["session"] = {}
             if "user" in scope or "auth" in scope:
@@ -1797,10 +1800,14 @@ async def secure_url_stream_response(url: str, request: StarletteRequest):
             current_url = str(httpx.URL(current_url).join(location))
             continue
 
-        upstream_mime = upstream.headers.get("content-type", "").split(";")[0].strip()
-        guessed_mime, _ = mimetypes.guess_type(current_url)
-        if upstream_mime in XSS_SAFE_MIMETYPES or guessed_mime in XSS_SAFE_MIMETYPES:
-            content_type = upstream_mime or guessed_mime or "application/octet-stream"
+        # An extension can fill in a missing type, but must never authorize
+        # serving a different, unsafe upstream type inline.
+        upstream_mime = (
+            upstream.headers.get("content-type", "").split(";")[0].strip().lower()
+        )
+        mime_type = upstream_mime or mimetypes.guess_type(current_url)[0]
+        if mime_type and mime_type in XSS_SAFE_MIMETYPES:
+            content_type = mime_type
             content_disposition = "inline"
         else:
             content_type = "application/octet-stream"
