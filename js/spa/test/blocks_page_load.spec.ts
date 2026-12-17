@@ -25,12 +25,18 @@ test("renders the launcher without flashing the legacy footer", async ({
 	).toBeVisible();
 });
 
-test("keeps footer links available if the launcher fails to load", async ({
+test("keeps footer links available if the launcher fails to mount", async ({
 	page
 }) => {
-	await page.route(/\/(?:ui-[\w-]+\.js|launcher\/ui\.ts)(?:\?.*)?$/, (route) =>
-		route.abort()
-	);
+	// Fail launcher creation without relying on the SPA or SSR chunk names.
+	await page.addInitScript(() => {
+		customElements.define(
+			"gradio-launcher",
+			class extends HTMLElement {
+				static disabledFeatures = ["shadow"];
+			}
+		);
+	});
 	await page.reload();
 	await expect(
 		page.locator("footer").getByRole("button", { name: /Settings/ })
