@@ -595,17 +595,15 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		});
 		await shown();
 		const shadow = (): ShadowRoot => launchers()[0].shadowRoot!;
-		const root = (): Element => shadow().querySelector(".root")!;
+		const tab = () => shadow().querySelector<HTMLButtonElement>(".tab")!;
+		const move = () =>
+			shadow().querySelector<HTMLButtonElement>('[data-act="move"]');
 
-		expect(root().classList.contains("left")).toBe(true);
-		shadow().querySelector<HTMLButtonElement>(".tab")!.click();
-		await vi.waitFor(() =>
-			expect(shadow().querySelector('[data-act="move"]')).not.toBeNull()
-		);
-		shadow().querySelector<HTMLButtonElement>('[data-act="move"]')!.click();
-		await vi.waitFor(() =>
-			expect(root().classList.contains("left")).toBe(false)
-		);
+		await vi.waitFor(() => expect(tab().getBoundingClientRect().left).toBe(0));
+		tab().click();
+		await vi.waitFor(() => expect(move()?.textContent).toBe("Move to right"));
+		move()!.click();
+		await vi.waitFor(() => expect(move()?.textContent).toBe("Move to left"));
 		expect(
 			localStorage.getItem("gradio:launcher-side:" + location.origin)
 		).toBe("right");
@@ -616,8 +614,12 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		});
 		await shown();
 		await vi.waitFor(() =>
-			expect(root().classList.contains("left")).toBe(false)
+			expect(tab().getBoundingClientRect().right).toBe(window.innerWidth)
 		);
+		tab().click();
+		await vi.waitFor(() => expect(move()?.textContent).toBe("Move to left"));
+		move()!.click();
+		await vi.waitFor(() => expect(move()?.textContent).toBe("Move to right"));
 	});
 });
 

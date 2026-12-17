@@ -396,7 +396,7 @@ export function create_launcher(
 		copy: `<svg class="i" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`,
 		bot: `<svg class="i" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>`,
 		arrow: `<svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>`,
-		moveLeft: `<svg class="i" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>`
+		move: `<svg class="i move" viewBox="0 0 24 24" aria-hidden="true"><rect x="1.75" y="3.75" width="20.5" height="16.5" rx="2.5"/><rect x="15.4" y="12.25" width="4.6" height="5.5" rx="1" fill="currentColor" stroke="none"/><path d="M12.5 15H5m3-3-3 3 3 3"/></svg>`
 	};
 
 	const CSS = `
@@ -498,6 +498,7 @@ a { color: inherit; text-decoration: none; }
 .mi { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 14px; text-align: left; color: var(--text); }
 .mi:hover { background: var(--chip); }
 .mi .i { color: var(--subdued); }
+.mi .move { width: 19px; height: 19px; margin-inline: -2px; stroke-width: 1.75; }
 .mi .r { margin-left: auto; font-size: 12px; color: var(--faint); }
 .foot { display: flex; align-items: center; gap: 7px; padding: 9px 14px; font-size: 12.5px; color: var(--subdued); background: var(--chip); }
 .root.dark .foot { background: #141416; }
@@ -532,6 +533,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 .root.left .bar { left: 0; right: 11px; }
 .root.left .badge { left: auto; right: -8px; }
 .root.left .pop { left: 10px; right: auto; }
+.root.left .move { transform: scaleX(-1); }
 
 @media (max-width: 640px) {
   .scrim.show { display: block; }
@@ -666,7 +668,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 				`<button class="mi" data-act="settings">${I.gear}${esc(labels.settings)}</button>`
 			);
 		menu.push(
-			`<button class="mi" data-act="move">${state.side === "left" ? I.arrow : I.moveLeft}Move to ${state.side === "left" ? "bottom-right" : "bottom-left"}</button>`
+			`<button class="mi" data-act="move">${I.move}Move to ${state.side === "left" ? "right" : "left"}</button>`
 		);
 		if (menu.length) html += `<div class="menu">${menu.join("")}</div>`;
 		if (LINKS.includes("gradio"))
