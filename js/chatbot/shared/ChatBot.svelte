@@ -355,6 +355,13 @@
 					role === "bot" && feedback_value && feedback_value[feedback_index]
 						? feedback_value[feedback_index]
 						: null}
+				<!-- A turn that got no reply ends with the user's message -->
+				{@const show_retry_undo =
+					is_last_bot_message(messages, value) ||
+					(role === "user" &&
+						i === groupedMessages.length - 1 &&
+						!pending_message &&
+						!generating)}
 				<Message
 					{messages}
 					{display_consecutive_in_same_bubble}
@@ -383,8 +390,8 @@
 					{allow_tags}
 					{watermark}
 					show_like={role === "user" ? likeable && like_user_message : likeable}
-					show_retry={_retryable && is_last_bot_message(messages, value)}
-					show_undo={_undoable && is_last_bot_message(messages, value)}
+					show_retry={_retryable && show_retry_undo}
+					show_undo={_undoable && show_retry_undo}
 					show_edit={editable === "all" ||
 						(editable == "user" &&
 							role === "user" &&

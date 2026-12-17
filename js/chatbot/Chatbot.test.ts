@@ -293,6 +293,48 @@ describe("Props: buttons", () => {
 		expect(getAllByLabelText("chatbot.undo").length).toBe(1);
 	});
 
+	test("retry/undo buttons show on a last user message that got no reply", async () => {
+		const { getAllByLabelText } = await render(Chatbot, {
+			...default_props,
+			_retryable: true,
+			_undoable: true,
+			value: [
+				text_msg("user", "Hi", 0),
+				text_msg("assistant", "Hello", 1),
+				text_msg("user", "Thanks", 2)
+			]
+		});
+
+		expect(getAllByLabelText("chatbot.retry").length).toBe(1);
+		expect(getAllByLabelText("chatbot.undo").length).toBe(1);
+	});
+
+	test("retry/undo buttons not shown on a last user message while a reply is pending", async () => {
+		const { queryAllByLabelText } = await render(Chatbot, {
+			...default_props,
+			_retryable: true,
+			_undoable: true,
+			value: [
+				text_msg("user", "Hi", 0),
+				text_msg("assistant", "Hello", 1),
+				text_msg("user", "Thanks", 2)
+			],
+			loading_status: {
+				status: "pending",
+				queue_position: null,
+				queue_size: null,
+				eta: null,
+				show_progress: "full",
+				scroll_to_output: false,
+				visible: true,
+				fn_index: 0
+			}
+		});
+
+		expect(queryAllByLabelText("chatbot.retry").length).toBe(0);
+		expect(queryAllByLabelText("chatbot.undo").length).toBe(0);
+	});
+
 	test("custom button dispatches custom_button_click", async () => {
 		const { listen, getByLabelText } = await render(Chatbot, {
 			...default_props,
