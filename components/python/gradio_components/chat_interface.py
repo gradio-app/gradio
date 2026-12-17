@@ -623,6 +623,7 @@ class ChatInterface(Blocks):
             postprocess=False,
         )
 
+        textbox_component = MultimodalTextbox if self.multimodal else Textbox
         example_select_event = None
         example_select_runs = False
         if (
@@ -639,10 +640,7 @@ class ChatInterface(Blocks):
                     api_visibility="undocumented",
                 )
                 if not self.cache_examples:
-                    textbox_component = (
-                        MultimodalTextbox if self.multimodal else Textbox
-                    )
-                    example_select_event = example_select_event.then(
+                    example_select_event = example_select_event.success(
                         utils.async_lambda(
                             lambda: textbox_component(
                                 submit_btn=False,
@@ -672,7 +670,7 @@ class ChatInterface(Blocks):
                 api_visibility="undocumented",
                 queue=False,
             )
-            .then(
+            .success(
                 self._append_message_to_history,
                 [self.saved_input, self.chatbot_state],
                 [self.chatbot],
@@ -680,9 +678,19 @@ class ChatInterface(Blocks):
                 queue=False,
             )
             .then(
-                lambda: update(interactive=False, placeholder=""),
+                # Shows the Stop button here, not on the retry trigger, so that
+                # a retry whose first step fails does not leave it up
+                utils.async_lambda(
+                    lambda: textbox_component(
+                        interactive=False,
+                        placeholder="",
+                        submit_btn=False,
+                        stop_btn=self.original_stop_btn,
+                    )
+                ),
                 outputs=[self.textbox],
                 api_visibility="undocumented",
+                queue=False,
             )
             .then(**submit_fn_kwargs)
         )
@@ -697,9 +705,6 @@ class ChatInterface(Blocks):
             events_to_cancel.append(example_select_event)
 
         self._setup_stop_events(
-            event_triggers=[
-                self.chatbot.retry,
-            ],
             events_to_cancel=events_to_cancel,
             after_success=user_submit,
         )
@@ -717,7 +722,7 @@ class ChatInterface(Blocks):
             [self.chatbot],
             [self.chatbot, self.saved_input],
             api_visibility="undocumented",
-        ).then(**submit_fn_kwargs).then(**synchronize_chat_state_kwargs).then(
+        ).success(**submit_fn_kwargs).then(**synchronize_chat_state_kwargs).then(
             **save_fn_kwargs
         )
 
@@ -735,7 +740,7 @@ class ChatInterface(Blocks):
                 [self.chatbot],
                 [self.chatbot, self.chatbot_state, self.saved_input],
                 api_visibility="undocumented",
-            ).then(
+            ).success(
                 self._append_message_to_history,
                 [self.saved_input, self.chatbot_state],
                 [self.chatbot],
@@ -806,7 +811,6 @@ class ChatInterface(Blocks):
 
     def _setup_stop_events(
         self,
-        event_triggers: list[Callable],
         events_to_cancel: list[Dependency],
         after_success: Dependency,
     ) -> None:
@@ -824,19 +828,6 @@ class ChatInterface(Blocks):
             api_visibility="undocumented",
             queue=False,
         )
-        for event_trigger in event_triggers:
-            event_trigger(
-                utils.async_lambda(
-                    lambda: textbox_component(
-                        submit_btn=False,
-                        stop_btn=self.original_stop_btn,
-                    )
-                ),
-                None,
-                [self.textbox],
-                api_visibility="undocumented",
-                queue=False,
-            )
         for event_to_cancel in events_to_cancel:
             event_to_cancel.then(
                 utils.async_lambda(

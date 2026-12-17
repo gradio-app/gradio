@@ -117,6 +117,48 @@ class TestInit:
         after = [d for d in dependencies if d.trigger_after == submit._id]
         assert after and all(d.trigger_only_on_success for d in after)
 
+    @pytest.mark.parametrize(
+        "first_step, kwargs",
+        [
+            ("option_clicked", {}),
+            (
+                "example_clicked",
+                {
+                    "examples": ["hello"],
+                    "cache_examples": False,
+                    "run_examples_on_click": True,
+                },
+            ),
+            ("_edit_message", {"editable": True}),
+            ("_pop_last_user_message", {}),
+        ],
+    )
+    def test_steps_after_a_failed_first_step_do_not_resend(self, first_step, kwargs):
+        # A first step that fails leaves the previous message in saved_input,
+        # so the steps after it must not send that message again
+        chatbot = gr.ChatInterface(double, **kwargs)
+        dependencies = list(chatbot.fns.values())
+        starts = [
+            d
+            for d in dependencies
+            if d.fn == getattr(chatbot, first_step)
+            and chatbot.saved_input._id in [o._id for o in d.outputs]
+        ]
+        assert len(starts) == 1
+        after = [d for d in dependencies if d.trigger_after == starts[0]._id]
+        assert after and all(d.trigger_only_on_success for d in after)
+
+    def test_retry_shows_the_stop_button_only_after_its_first_step(self):
+        # The Stop button is swapped back by a step after fn, so showing it
+        # straight from the retry trigger leaves it up if the first step fails
+        chatbot = gr.ChatInterface(double)
+        on_retry = [
+            d
+            for d in chatbot.fns.values()
+            if (chatbot.chatbot._id, "retry") in d.targets
+        ]
+        assert [d.fn for d in on_retry] == [chatbot._pop_last_user_message]
+
     def test_chat_state_syncs_even_if_the_step_before_fails(self):
         # Re-enabling the textbox is chained after the sync, so a sync that
         # only follows success leaves it disabled when fn raises

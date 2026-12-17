@@ -524,7 +524,7 @@ class Interface(Blocks):
 
             self.attach_flagging_events(flag_btns, _clear_btn, _submit_event)
             if _submit_event and self.deep_link:
-                _submit_event.then(
+                _submit_event.success(
                     lambda: DeepLinkButton(interactive=True),
                     inputs=None,
                     outputs=[self.deep_link],
@@ -942,7 +942,7 @@ class Interface(Blocks):
                 preload=self.preload_example,
             )
             if self.deep_link and self.examples_handler.cache_event:
-                self.examples_handler.cache_event.then(
+                self.examples_handler.cache_event.success(
                     lambda: DeepLinkButton(interactive=True),
                     inputs=None,
                     outputs=[self.deep_link],
