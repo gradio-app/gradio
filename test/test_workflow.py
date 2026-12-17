@@ -1292,3 +1292,33 @@ def test_another_site_cannot_read_the_token_with_the_visitors_cookies(
         assert get_token({"Sec-Fetch-Site": "same-origin"}) == "hf_secret"
         assert get_token({"Sec-Fetch-Site": "cross-site"}) == ""
     wf.close()
+
+
+def test_fetch_media_bytes_enforces_cap_on_decoded_body(monkeypatch):
+    import gzip
+
+    from gradio import processing_utils, workflow_provider_shims
+
+    body = bytes(1024 * 1024)
+
+    class _Stream(httpx.AsyncByteStream):
+        def __init__(self, data: bytes):
+            self.data = data
+
+        async def __aiter__(self):
+            yield self.data
+
+    def host(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "video/mp4", "content-encoding": "gzip"},
+            stream=_Stream(gzip.compress(body)),
+        )
+
+    monkeypatch.setattr(processing_utils, "async_transport", httpx.MockTransport(host))
+
+    url = "https://example.com/out.mp4"
+    assert workflow_provider_shims._fetch_media_bytes(url) == body
+    monkeypatch.setattr(workflow_provider_shims, "_MAX_MEDIA_BYTES", len(body) - 1)
+    with pytest.raises(ValueError, match="larger than the limit"):
+        workflow_provider_shims._fetch_media_bytes(url)
