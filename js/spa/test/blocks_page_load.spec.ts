@@ -43,3 +43,18 @@ test("keeps footer links available if the launcher fails to mount", async ({
 	).toBeVisible();
 	await expect(page.locator("gradio-launcher")).toHaveCount(0);
 });
+
+test("API links open the compact launcher with the requested language", async ({
+	page
+}) => {
+	const url = new URL(page.url());
+	url.searchParams.set("view", "api");
+	url.searchParams.set("lang", "javascript");
+	await page.goto(url.href);
+	const launcher = page.locator("gradio-launcher");
+	await expect(launcher.locator("pre")).toContainText("Client.connect");
+	await expect(launcher.locator(".source")).toHaveText("Example");
+	await expect(page.locator(".api-docs")).toHaveCount(0);
+	await launcher.getByTitle("Close").click();
+	await expect(page).not.toHaveURL(/view=api/);
+});

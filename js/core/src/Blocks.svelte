@@ -298,11 +298,8 @@
 	);
 	let settings_visible = $derived(search_params.get("view") === "settings");
 
-	// The Gradio launcher, which @gradio/client shows when it connects from
-	// the app's own page, takes the place of the footer: the footer then only
-	// appears to stop a screen recording. The launcher can open the full API docs
-	// with a "gradio:launcher" event. When rendering on the server,
-	// the page will show it if the app has links for it.
+	// Keep the original footer and its dialogs as a fallback for embedded
+	// apps without a launcher or when the launcher chunk fails to load.
 	let launcher = $state(
 		typeof window === "undefined"
 			? footer_links.some((link) =>
@@ -539,15 +536,6 @@
 		refresh_run_count();
 		const unsubscribe_run_history = on_run_history_change(refresh_run_count);
 
-		function on_launcher(event: Event): void {
-			const panel = (event as CustomEvent<string>).detail;
-			if (panel === "api" && footer_links.includes("api")) {
-				loadApiRecorder();
-				set_api_docs_visible(true);
-			}
-		}
-		window.addEventListener("gradio:launcher", on_launcher);
-
 		mutation_observer = new MutationObserver(handle_resize);
 		const res = new ResizeObserver(handle_resize);
 
@@ -603,7 +591,6 @@
 			mutation_observer = null;
 			res.disconnect();
 			unsubscribe_run_history();
-			window.removeEventListener("gradio:launcher", on_launcher);
 			if (reconnect_interval) clearInterval(reconnect_interval);
 		};
 	});
@@ -717,7 +704,7 @@
 			{/if}
 		</footer>
 	{/if}
-	{#if api_recorder_visible && ApiRecorder}
+	{#if !launcher && api_recorder_visible && ApiRecorder}
 		<!-- TODO: fix -->
 		<!-- svelte-ignore a11y-click-events-have-key-events-->
 		<!-- svelte-ignore a11y-no-static-element-interactions-->
@@ -732,7 +719,7 @@
 		</div>
 	{/if}
 
-	{#if api_docs_visible && app_tree.root && ApiDocs}
+	{#if !launcher && api_docs_visible && app_tree.root && ApiDocs}
 		<div
 			class="api-docs"
 			role="dialog"

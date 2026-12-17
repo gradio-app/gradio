@@ -8,8 +8,6 @@
  * page (see ../utils/launcher.ts), and reports each event's join and queue
  * messages to it. Nothing is added to the page's HTML, and the page's
  * requests are not watched.
- *
- * Blocks can also open its full API documentation from the code view.
  */
 
 import locales from "./locales.json";
@@ -124,7 +122,9 @@ export function create_launcher(
 		unseen: null as "done" | "err" | null,
 		offline: !navigator.onLine,
 		open: false,
-		view: "list", // "list" | "code"
+		view: "list" as "list" | "code" | "setup" | "replay",
+		recording: false,
+		recorded: [] as Run[],
 		codeEvent: null as Run | null,
 		tab: "python",
 		peek: false,
@@ -144,7 +144,10 @@ export function create_launcher(
 		)
 			return;
 		state.peek = false;
-		state.events.set(id, { id, api_name, data, status: "queued" });
+		const run: Run = { id, api_name, data, status: "queued" };
+		state.events.set(id, run);
+		// Use only the public, redacted inputs supplied by the client.
+		if (state.recording && api_name && data) state.recorded.push(run);
 		render();
 	}
 
@@ -226,6 +229,7 @@ export function create_launcher(
 	// ------------------------------------------------------------------
 	let info_promise: Promise<void> | undefined;
 	const tools = new Map<string, string>();
+	let loading_tools = false;
 	let loading = false;
 	function load_info() {
 		if (info_promise) return info_promise;
@@ -241,6 +245,7 @@ export function create_launcher(
 				render();
 			});
 		if (app_config.mcp_server) {
+			loading_tools = true;
 			fetch(root + "gradio_api/mcp/schema", { signal })
 				.then((r) => (r.ok ? r.json() : []))
 				.then((schema: Tool[]) => {
@@ -248,9 +253,15 @@ export function create_launcher(
 						if (tool.meta.mcp_type === "tool")
 							tools.set(tool.meta.endpoint_name, tool.name);
 					}
-					render();
 				})
-				.catch(() => {});
+				.catch(() => {})
+				.finally(() => {
+					loading_tools = false;
+					if (state.tab === "mcp" && state.codeEvent?.status === "example") {
+						state.codeEvent = first_endpoint();
+					}
+					render();
+				});
 		}
 		return info_promise;
 	}
@@ -326,73 +337,96 @@ export function create_launcher(
 	}
 	const base = root.replace(/\/$/, "");
 	const target = app_config.space_id || base;
-	function snippet(ev: Run, tab: string) {
-		const name = ev.api_name;
-		if (!name || loading || !state.info?.named_endpoints[label(ev)])
+	function snippet(runs: Run[], tab: string) {
+		if (
+			!runs.length ||
+			loading ||
+			runs.some((ev) => !state.info?.named_endpoints[label(ev)])
+		)
 			return null;
-		const ps = params(ev);
-		const uses_file = ps.some(
-			(p) =>
-				JSON.stringify(p.value || "").includes("gradio.FileData") ||
-				is_file(p.value)
+		const calls = runs.map((ev) => ({ name: label(ev), ps: params(ev) }));
+		const uses_file = calls.some(({ ps }) =>
+			ps.some(
+				(p) =>
+					JSON.stringify(p.value || "").includes("gradio.FileData") ||
+					is_file(p.value)
+			)
 		);
-		const named = ps.every((p) => p.name);
-		if (tab === "python") {
-			const args = ps.map(
-				(p) => `    ${named ? p.name + "=" : ""}${py(p.value)},`
-			);
-			return [
+		const lines: string[] = [];
+		if (tab === "python")
+			lines.push(
 				`from gradio_client import Client${uses_file ? ", handle_file" : ""}`,
 				"",
-				`client = Client(${JSON.stringify(target)})`,
-				`result = client.predict(`,
-				...args,
-				`    api_name=${JSON.stringify("/" + name)},`,
-				`)`,
-				`print(result)`
-			].join("\n");
-		}
-		if (tab === "js") {
-			const body = named
-				? `{\n${ps.map((p) => `  ${p.name}: ${js(p.value)},`).join("\n")}\n}`
-				: `[${ps.map((p) => js(p.value)).join(", ")}]`;
-			return [
+				`client = Client(${JSON.stringify(target)})`
+			);
+		if (tab === "js")
+			lines.push(
 				`import { Client${uses_file ? ", handle_file" : ""} } from "@gradio/client";`,
 				"",
-				`const client = await Client.connect(${JSON.stringify(target)});`,
-				`const result = await client.predict(${JSON.stringify("/" + name)}, ${body});`,
-				`console.log(result.data);`
-			].join("\n");
-		}
-		if (!named) return null;
-		const args = Object.fromEntries(ps.map((p) => [p.name, plain(p.value)]));
-		if (tab === "curl") {
+				`const client = await Client.connect(${JSON.stringify(target)});`
+			);
+		for (const [i, { name, ps }] of calls.entries()) {
+			if (i) lines.push("");
+			const named = ps.every((p) => p.name);
+			const result = calls.length > 1 ? `result${i + 1}` : "result";
+			if (tab === "python") {
+				lines.push(
+					`${result} = client.predict(`,
+					...ps.map((p) => `    ${named ? p.name + "=" : ""}${py(p.value)},`),
+					`    api_name=${JSON.stringify(name)},`,
+					")",
+					`print(${result})`
+				);
+				continue;
+			}
+			if (tab === "js") {
+				const body = named
+					? `{\n${ps.map((p) => `  ${p.name}: ${js(p.value)},`).join("\n")}\n}`
+					: `[${ps.map((p) => js(p.value)).join(", ")}]`;
+				lines.push(
+					`const ${result} = await client.predict(${JSON.stringify(name)}, ${body});`,
+					`console.log(${result}.data);`
+				);
+				continue;
+			}
+			if (!named) return null;
+			const args = Object.fromEntries(ps.map((p) => [p.name, plain(p.value)]));
 			const quote = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'";
-			return [
-				`curl -s -N -X POST ${quote(base + "/gradio_api/call/v2/" + encodeURIComponent(name))} \\`,
-				`  -H "Content-Type: application/json" \\`,
-				`  -H "Accept: text/event-stream" -d ${quote(JSON.stringify(args))}`
-			].join("\n");
-		}
-		const tool = tools.get(name);
-		if (!tool) return null;
-		return [
-			`// 1. Add this app to your agent's MCP servers`,
-			JSON.stringify(
-				{
-					mcpServers: {
-						[target.split("/").pop() || "gradio"]: {
-							url: `${base}/gradio_api/mcp/`
+			if (tab === "cli") {
+				lines.push(
+					`hf-gradio predict ${quote(target)} ${quote(name)} ${quote(JSON.stringify(args))}`
+				);
+				continue;
+			}
+			if (tab === "curl") {
+				lines.push(
+					`curl -s -N -X POST ${quote(base + "/gradio_api/call/v2/" + encodeURIComponent(name.slice(1)))} \\`,
+					`  -H "Content-Type: application/json" \\`,
+					`  -H "Accept: text/event-stream" -d ${quote(JSON.stringify(args))}`
+				);
+				continue;
+			}
+			const tool = tools.get(name.slice(1));
+			if (!tool) return null;
+			lines.push(
+				"// Add this app to your agent's MCP servers",
+				JSON.stringify(
+					{
+						mcpServers: {
+							[target.split("/").pop() || "gradio"]: {
+								url: `${base}/gradio_api/mcp/`
+							}
 						}
-					}
-				},
-				null,
-				2
-			),
-			"",
-			`// 2. The tool call for this run`,
-			`${tool}(${JSON.stringify(args, null, 2)})`
-		].join("\n");
+					},
+					null,
+					2
+				),
+				"",
+				"// Tool call",
+				`${tool}(${JSON.stringify(args, null, 2)})`
+			);
+		}
+		return lines.join("\n");
 	}
 
 	// ------------------------------------------------------------------
@@ -516,11 +550,11 @@ a { color: inherit; text-decoration: none; }
 .mi:hover { background: var(--chip); }
 .mi .i { color: var(--subdued); }
 .mi .move { width: 19px; height: 19px; margin-inline: -2px; stroke-width: 1.75; }
-.language { position: relative; cursor: pointer; }
-.language:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+.language, .endpoint { position: relative; cursor: pointer; }
+.language:focus-within, .endpoint:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
 .language .current { margin-left: auto; font-size: 12px; color: var(--subdued); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.language .current::after { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 2px 3px 8px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
-.language select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.language .current::after, .endpoint::after { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 2px 3px 8px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.language select, .endpoint select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .root.dark select { color-scheme: dark; }
 .mi:disabled { opacity: .6; cursor: wait; }
 .foot { display: flex; align-items: center; gap: 7px; padding: 9px 14px; font-size: 12.5px; color: var(--subdued); background: var(--chip); }
@@ -537,19 +571,30 @@ a { color: inherit; text-decoration: none; }
 .head .x:hover, .head .back:hover { color: var(--text-strong); background: var(--chip); }
 .pad { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 10px; }
 .meta { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--subdued); }
-.meta code { font-size: 12px; color: var(--text-strong); background: var(--chip); padding: 1px 6px; border-radius: 5px; }
+.meta code, .endpoint { display: flex; align-items: center; min-width: 0; color: var(--text-strong); background: var(--chip); padding: 2px 6px; border-radius: 5px; }
+.meta code { display: block; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.endpoint code { padding: 0; background: none; }
+.endpoint::after { flex: none; }
+.endpoint:hover, .more summary:hover { background: var(--chip-hover); }
+.source { font-size: 11.5px; white-space: nowrap; }
+.more { position: relative; }
+.more summary { display: flex; align-items: center; justify-content: center; list-style: none; cursor: pointer; width: 26px; height: 26px; border-radius: 6px; }
+.more summary::-webkit-details-marker { display: none; }
+.more .actions { position: absolute; right: 0; top: 100%; z-index: 1; width: max-content; background: var(--panel); padding: 4px 0; border-radius: 8px; border: 1px solid var(--hairline); box-shadow: var(--shadow); }
+.setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; font-size: 12.5px; color: var(--subdued); }
+.setup pre { padding: 6px 8px; margin-bottom: 4px; }
+.recording::before { content: ""; width: 8px; height: 8px; background: var(--err); border-radius: 50%; }
+.pad > pre { min-height: 100px; }
 .tabs { display: flex; gap: 2px; padding: 3px; background: var(--chip); border-radius: 8px; }
-.tabs button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 4px 6px; border-radius: 6px; font-size: 13px; color: var(--subdued); }
+.tabs button { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 4px 6px; border-radius: 6px; font-size: 13px; color: var(--subdued); }
 .tabs button.on { background: var(--panel); color: var(--text-strong); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
 .tabs .i { width: 13px; height: 13px; }
-.codebox { position: relative; }
-pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; background: var(--code-bg); border: 1px solid var(--hairline); border-radius: 8px; font-size: 12px; line-height: 1.6; color: var(--code-text); white-space: pre; }
-.copy { position: absolute; top: 8px; right: 8px; display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 6px; background: var(--panel); border: 1px solid var(--hairline); font-size: 12px; font-weight: 600; color: var(--subdued); }
+pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; background: var(--code-bg); border: 1px solid var(--hairline); border-radius: 8px; font-size: 12px; line-height: 1.6; color: var(--code-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.copy { margin-left: auto; display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 6px; background: var(--panel); border: 1px solid var(--hairline); font-size: 12px; font-weight: 600; color: var(--subdued); }
 .copy:hover { color: var(--text-strong); }
 .copy.done { color: var(--ok); }
 .copy .i { width: 13px; height: 13px; }
-.pf { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; color: var(--subdued); }
-.pf button { color: var(--accent-strong); font-weight: 600; }
+
 
 /* bottom-left dock */
 .root.left .tab { left: 0; right: auto; border-width: 1px 1px 0 0; border-radius: 0 12px 0 0; box-shadow: 6px -6px 18px -10px rgba(24,24,27,.28); }
@@ -560,6 +605,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 
 @media (max-width: 640px) {
   .scrim.show { display: block; }
+  .tabs button { font-size: 12px; padding-inline: 3px; flex: 1 1 auto; }
   .pop, .pop.wide, .root.left .pop, .root.left .pop.wide { left: 0; right: 0; bottom: 0; width: auto; border-radius: 16px 16px 0 0; border-width: 1px 0 0; max-height: 80vh; }
   .tab.open { display: none; }
   .pop::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: var(--chip-hover); align-self: center; margin-top: 7px; flex: none; }
@@ -710,33 +756,92 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		return `<div class="pop">${html}</div>`;
 	}
 
-	function code_view(ev: Run | null) {
-		const header = `<div class="head"><button class="back" data-act="back" title="Back">${I.back}</button>Run this from code or an agent<button class="x" data-act="close" title="Close">${I.x}</button></div>`;
-		const docs =
-			BLOCKS && LINKS.includes("api")
-				? `<button data-act="docs">Full API docs →</button>`
-				: "";
-		if (!ev)
-			return `<div class="pop wide">${header}<div class="pad"><div class="pf" role="status"><span>${loading ? "Loading…" : state.info ? "No public endpoints available." : "API details unavailable."}</span>${docs}</div></div></div>`;
-		load_info();
+	function endpoints() {
+		return Object.keys(state.info?.named_endpoints ?? {}).filter(
+			(name) => !OPTIONS.exclude?.includes(name)
+		);
+	}
+
+	function endpoint_view(ev: Run) {
+		const names = endpoints();
+		const name = label(ev);
+		const code = `<code title="${esc(name)}">${esc(name)}</code>`;
+		const picker =
+			names.length > 1
+				? `<label class="endpoint">${code}<select data-act="endpoint" aria-label="API endpoint">${names.map((n) => `<option${n === name ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`
+				: code;
+		return `${picker}<span class="source">${ev.status === "example" ? "Example" : "Your run"}</span>`;
+	}
+
+	function code_runs() {
+		return state.view === "replay"
+			? state.recorded
+			: state.codeEvent
+				? [state.codeEvent]
+				: [];
+	}
+
+	function code_view() {
+		const setup = state.view === "setup";
+		const replay = state.view === "replay";
+		const title = setup
+			? "Setup"
+			: replay
+				? "Recorded API calls"
+				: "Run this from code or an agent";
+		const header = `<div class="head"><button class="back" data-act="back" title="Back">${I.back}</button>${title}<button class="x" data-act="close" title="Close">${I.x}</button></div>`;
+		const panel = (body: string) =>
+			`<div class="pop wide">${header}<div class="pad">${body}</div></div>`;
+		if (setup) {
+			const commands = [
+				["Python", "pip install gradio_client"],
+				["JavaScript", "npm install @gradio/client"],
+				["CLI", "pip install hf-gradio"]
+			];
+			if (app_config.space_id)
+				commands.push([
+					"Agent skill (Codex)",
+					`gradio skills add ${app_config.space_id} --codex`
+				]);
+			return panel(`<div class="setup">${commands.map(([name, cmd]) => `<span>${name}</span><pre>${esc(cmd)}</pre>`).join("")}
+			${app_config.space_id ? "<span>For private Spaces, pass your Hugging Face token as <code>token</code> when creating the client.</span>" : ""}</div>`);
+		}
+		const ev = state.codeEvent;
+		if (!replay && !ev)
+			return panel(
+				`<div role="status">${loading ? "Loading…" : state.info ? "No public endpoints available." : "API details unavailable."}</div>`
+			);
 		const tabs = [
 			["python", "Python"],
 			["js", "JavaScript"],
 			["curl", "cURL"]
 		];
-		if (ev.api_name && tools.has(ev.api_name))
+		if (state.tab === "cli") tabs.push(["cli", "CLI"]);
+		if (!replay && ev?.api_name && tools.has(ev.api_name))
 			tabs.push(["mcp", `${I.bot}MCP`]);
-		if (!tabs.some(([k]) => k === state.tab)) state.tab = "python";
-		const text = snippet(ev, state.tab);
-
-		return `<div class="pop wide">${header}
-      <div class="pad"><div class="meta"><code>${esc(label(ev))}</code></div>
-      <div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${k === state.tab ? "on" : ""}">${l}</button>`).join("")}</div>
-      <div class="codebox"><pre>${esc(text ?? (loading ? "Loading…" : "API details unavailable"))}</pre><button ${text ? "" : "disabled"} class="copy${state.copied ? " done" : ""}" data-act="copy">${state.copied ? I.check + "Copied" : I.copy + "Copy"}</button></div>
-      <div class="pf"><span>${ev.status === "example" ? "Example inputs" : "Uses your inputs from this run"}</span>${docs}</div></div></div>`;
+		if (!tabs.some(([k]) => k === state.tab) && !loading && !loading_tools)
+			state.tab = "python";
+		const runs = code_runs();
+		const text = snippet(runs, state.tab);
+		const meta = replay
+			? `<span>${runs.length} ${runs.length === 1 ? "call" : "calls"}</span>`
+			: endpoint_view(ev!);
+		return panel(`<div class="meta">${meta}
+			<button ${text ? "" : "disabled"} class="copy${state.copied ? " done" : ""}" data-act="copy">${state.copied ? I.check + "Copied" : I.copy + "Copy"}</button>
+			<details class="more"><summary title="More API options" aria-label="More API options"><svg class="i" viewBox="0 0 24 24"><path stroke-width="4" d="M4 12h.01M12 12h.01M20 12h.01"/></svg></summary>
+			<div class="actions">
+				<button class="mi" data-act="setup">Setup</button>
+				<button class="mi" data-act="cli">Use CLI</button>
+				<button class="mi" data-act="markdown" ${text ? "" : "disabled"}>Copy as Markdown</button>
+				${LINKS.includes("api") ? '<button class="mi" data-act="record">Record API calls</button>' : ""}
+			</div></details></div>
+			<div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${k === state.tab ? "on" : ""}" aria-pressed="${k === state.tab}">${l}</button>`).join("")}</div>
+			<pre>${esc(text ?? (loading ? "Loading…" : "API details unavailable"))}</pre>`);
 	}
 
 	function tab_html() {
+		if (state.recording)
+			return `<button class="tab recording" data-act="stop">Stop recording · ${state.recorded.length}</button>`;
 		const run = active();
 		const running = run.filter((e) => e.status === "running");
 		const cls = ["tab"];
@@ -799,9 +904,9 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			scheduled = false;
 			if (signal.aborted) return;
 			const pop = state.open
-				? state.view === "code"
-					? code_view(state.codeEvent)
-					: list_view()
+				? state.view === "list"
+					? list_view()
+					: code_view()
 				: "";
 			const html = `<div class="scrim${state.open ? " show" : ""}" data-act="close"></div>${pop}${tab_html()}`;
 			if (html === last_html) return;
@@ -831,27 +936,73 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		});
 	}
 
-	function first_endpoint_event(): Run | null {
-		const first = Object.entries(state.info?.named_endpoints ?? {}).find(
-			([name]) => !OPTIONS.exclude?.includes(name)
+	function endpoint_event(name: string): Run | null {
+		const endpoint = state.info?.named_endpoints[name];
+		if (!endpoint) return null;
+		const recent = completed.find(
+			(run) => run.status === "done" && run.data && label(run) === name
 		);
-		if (!first) return null;
-		const [name, endpoint] = first;
-		return {
-			id: "example",
-			api_name: name.replace(/^\//, ""),
-			data: endpoint.parameters.map((p) => p.example_input ?? null),
-			status: "example"
-		};
+		return (
+			recent ?? {
+				id: "example",
+				api_name: name.slice(1),
+				data: endpoint.parameters.map((p) => p.example_input ?? null),
+				status: "example"
+			}
+		);
+	}
+
+	function first_endpoint() {
+		const names = endpoints();
+		const name =
+			state.tab === "mcp"
+				? (names.find((name) => tools.has(name.slice(1))) ?? names[0])
+				: names[0];
+		return name ? endpoint_event(name) : null;
+	}
+
+	function open_code(ev: Run | null) {
+		state.view = "code";
+		state.open = true;
+		state.peek = false;
+		state.unseen = null;
+		state.copied = false;
+		state.codeEvent = ev;
+		load_info().then(() => {
+			if (
+				state.open &&
+				state.info &&
+				(!state.codeEvent ||
+					!state.info.named_endpoints[label(state.codeEvent)])
+			) {
+				state.codeEvent = first_endpoint();
+				render();
+			}
+		});
+		render();
+	}
+
+	function close_panel() {
+		state.open = false;
+		state.recorded = [];
+		const url = new URL(location.href);
+		if (LINKS.includes("api") && url.searchParams.get("view") === "api") {
+			url.searchParams.delete("view");
+			url.searchParams.delete("lang");
+			history.replaceState(history.state, "", url);
+		}
 	}
 
 	root_el.addEventListener("change", (e) => {
 		const select = e.target;
-		if (
-			!(select instanceof HTMLSelectElement) ||
-			select.dataset.act !== "language"
-		)
+		if (!(select instanceof HTMLSelectElement)) return;
+		if (select.dataset.act === "endpoint") {
+			state.codeEvent = endpoint_event(select.value);
+			state.copied = false;
+			render();
 			return;
+		}
+		if (select.dataset.act !== "language") return;
 		language = resolve_language(select.value);
 		labels = menu_labels(language);
 		try {
@@ -865,59 +1016,64 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		const el = e.target.closest<HTMLElement>(
 			"[data-act], [data-tab], [data-code]"
 		);
-		// The native language picker only needs a render on change.
+		const more = root_el.querySelector<HTMLDetailsElement>(".more[open]");
+		if (more && !e.target.closest("summary")) more.open = false;
+		// Native pickers only need a render on change.
 		if (!el || el instanceof HTMLSelectElement) return;
 		const act = el.dataset.act;
 		if (el.dataset.code) {
-			state.codeEvent = state.events.get(el.dataset.code) ?? null;
-			state.view = "code";
-			state.copied = false;
-		} else if (el.dataset.tab) {
-			state.tab = el.dataset.tab;
+			open_code(state.events.get(el.dataset.code) ?? null);
+		} else if (el.dataset.tab || act === "cli") {
+			state.tab = el.dataset.tab || "cli";
 			state.copied = false;
 		} else if (act === "toggle") {
-			state.open = !state.open;
-			state.view = "list";
-			if (state.open) {
+			if (state.open) close_panel();
+			else {
+				state.open = true;
+				state.view = "list";
 				state.peek = false;
 				state.unseen = null;
 				state.peekPending = false;
 			}
-		} else if (act === "peek") {
-			state.open = true;
-			state.unseen = null;
-			state.peek = false;
-			state.codeEvent = state.lastRun;
-			state.view = "code";
-			state.copied = false;
+		} else if (act === "peek" || act === "api") {
+			open_code(state.lastRun);
 		} else if (act === "close") {
-			state.open = false;
+			close_panel();
 		} else if (act === "back") {
-			state.view = "list";
-		} else if (act === "copy") {
-			if (!state.codeEvent) return;
-			const text = snippet(state.codeEvent, state.tab);
+			state.view =
+				state.view === "setup"
+					? state.recorded.length
+						? "replay"
+						: "code"
+					: "list";
+			if (state.view === "list") state.recorded = [];
+		} else if (act === "setup") {
+			state.view = "setup";
+		} else if (act === "record") {
+			close_panel();
+			state.recording = true;
+		} else if (act === "stop") {
+			state.recording = false;
+			open_code(state.lastRun);
+			if (state.recorded.length) state.view = "replay";
+		} else if (act === "copy" || act === "markdown") {
+			const text = snippet(code_runs(), state.tab);
 			if (!text) return;
+			const lang =
+				state.tab === "curl" || state.tab === "cli"
+					? "bash"
+					: state.tab === "mcp"
+						? ""
+						: state.tab;
 			try {
-				await navigator.clipboard.writeText(text);
+				await navigator.clipboard.writeText(
+					act === "markdown" ? `\`\`\`${lang}\n${text}\n\`\`\`` : text
+				);
 			} catch (err) {
 				return;
 			}
 			state.copied = true;
 			setTimeout(() => ((state.copied = false), render()), 1600);
-		} else if (act === "api") {
-			state.view = "code";
-			state.codeEvent = state.lastRun;
-			const ready = load_info();
-			render();
-			await ready;
-			if (state.view !== "code" || !state.open) return;
-			state.codeEvent ??= first_endpoint_event();
-		} else if (act === "docs" && BLOCKS) {
-			state.open = false;
-			window.dispatchEvent(
-				new CustomEvent("gradio:launcher", { detail: "api" })
-			);
 		} else if (act === "clear" && !clearing) {
 			clearing = true;
 			clear_failed = false;
@@ -943,7 +1099,13 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		"keydown",
 		(e) => {
 			if (e.key === "Escape" && state.open) {
-				state.open = false;
+				const more = root_el.querySelector<HTMLDetailsElement>(".more[open]");
+				if (more) {
+					more.open = false;
+					more.querySelector("summary")?.focus();
+					return;
+				}
+				close_panel();
 				render();
 			}
 		},
@@ -953,13 +1115,22 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		"click",
 		(e) => {
 			if (state.open && !e.composedPath().includes(host)) {
-				state.open = false;
+				close_panel();
 				render();
 			}
 		},
 		{ signal }
 	);
 
+	const query = new URLSearchParams(location.search);
+	if (LINKS.includes("api") && query.get("view") === "api") {
+		const lang = query.get("lang");
+		if (lang === "javascript") state.tab = "js";
+		if (lang === "bash") state.tab = "curl";
+		if (lang === "mcp" || lang === "cli") state.tab = lang;
+		open_code(null);
+		if (lang === "skill") state.view = "setup";
+	}
 	render();
 
 	return {

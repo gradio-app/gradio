@@ -88,17 +88,24 @@ for (const test_case of cases) {
 		await launcher
 			.getByRole("button", { name: /^Use via API(?: or MCP)?$/, exact: true })
 			.click();
-		await launcher.getByRole("button", { name: /Full API docs/ }).click();
-		await page.locator("#start-api-recorder").click();
+		await launcher.getByTitle("More API options").click();
+		await launcher.getByRole("button", { name: "Record API calls" }).click();
 		await submit_button.click();
 		await expect(textbox).toHaveValue("");
 		await expect(page.locator(".bot p").first()).toContainText(
 			/\- You typed: hi/
 		);
-		const api_recorder = await page.locator("#api-recorder");
-		await api_recorder.click();
-		await expect(page.locator("#num-recorded-api-calls")).toContainText(
-			`🪄 Recorded API Calls`
+		await launcher.getByRole("button", { name: /Stop recording/ }).click();
+		await expect(launcher.locator(".head")).toContainText("Recorded API calls");
+		await expect(launcher.locator("pre")).toContainText(
+			test_case === "messages"
+				? 'message="hi"'
+				: 'message={"text": "hi", "files": []}'
+		);
+		const endpoint =
+			test_case === "multimodal_group_messages" ? "/slow_echo" : "/chat";
+		await expect(launcher.locator("pre")).toContainText(
+			`api_name="${endpoint}"`
 		);
 	});
 }

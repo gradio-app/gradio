@@ -334,6 +334,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 
 		await vi.waitFor(() => {
 			const code = shadow().querySelector("pre")?.textContent || "";
+			expect(shadow().querySelector(".source")?.textContent).toBe("Your run");
 			expect(code).toContain('name="Alice"');
 			expect(code).toContain("pw=None");
 			expect(code).not.toContain("top-secret-pw");
@@ -402,14 +403,89 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 					'api_name="/hello"'
 				)
 			);
-			expect(shadow.querySelector(".pf")?.textContent).toContain(
-				"Example inputs"
-			);
-			expect(shadow.querySelector('[data-act="docs"]') !== null).toBe(
-				mode === "blocks"
-			);
+			expect(shadow.querySelector(".source")?.textContent).toBe("Example");
+			expect(shadow.querySelector(".meta code")?.textContent).toBe("/hello");
+			expect(
+				shadow.querySelector(".meta select, .pf, [data-act=docs]")
+			).toBeNull();
 		}
 	);
+
+	test("switches endpoints and replays public calls with one client", async () => {
+		vi.spyOn(window, "fetch").mockResolvedValue(
+			Response.json({
+				named_endpoints: Object.fromEntries(
+					["hello", "shout", "excluded"].map((name) => [
+						"/" + name,
+						{
+							parameters: [
+								{ parameter_name: "name", example_input: name },
+								{ parameter_name: "pw" }
+							]
+						}
+					])
+				)
+			})
+		);
+		await mount_launcher(
+			app_config({
+				components: [
+					{ id: 1, type: "textbox", props: {} },
+					{ id: 2, type: "textbox", props: { type: "password" } }
+				] as any,
+				dependencies: ["hello", "shout", "excluded"].map((api_name, id) => ({
+					id,
+					api_name,
+					api_visibility: "public",
+					inputs: [1, 2],
+					targets: []
+				})) as any
+			}),
+			{ exclude: ["excluded"] }
+		);
+		const shadow = launchers()[0].shadowRoot!;
+		const click = async (selector: string) => {
+			await vi.waitFor(() =>
+				expect(shadow.querySelector(selector)).not.toBeNull()
+			);
+			shadow.querySelector<HTMLElement>(selector)!.click();
+		};
+		const code = () => shadow.querySelector("pre")?.textContent;
+		await click(".tab");
+		await click('[data-act="api"]');
+		await vi.waitFor(() => expect(code()).toContain('name="hello"'));
+		const select = shadow.querySelector("select")!;
+		expect(Array.from(select.options, (o) => o.value)).toEqual([
+			"/hello",
+			"/shout"
+		]);
+		select.value = "/shout";
+		select.dispatchEvent(new Event("change", { bubbles: true }));
+		await vi.waitFor(() => expect(code()).toContain('name="shout"'));
+		await click("summary");
+		await click('[data-act="record"]');
+		for (const [fn_index, name] of ["Ada", "Bea", "Excluded"].entries()) {
+			report_launcher_join(
+				location.origin,
+				{ fn_index, data: [name, "secret"] },
+				name
+			);
+			report_launcher_message({
+				event_id: name,
+				msg: "process_completed",
+				success: true
+			});
+		}
+		await click('[data-act="stop"]');
+		await vi.waitFor(() => expect(code()).toContain('name="Bea"'));
+		expect(code()).toContain('name="Ada"');
+		expect(code()).not.toMatch(/secret|Excluded/);
+		expect(code()?.match(/client = Client/g)).toHaveLength(1);
+		await click('[data-tab="js"]');
+		await vi.waitFor(() => expect(code()).toContain("const result2"));
+		expect(code()?.match(/Client.connect/g)).toHaveLength(1);
+		expect(code()).not.toMatch(/secret|Excluded/);
+	});
 
 	test("MCP uses registered tool names and skips non-tools", async () => {
 		// The browser test server has no Gradio API or MCP routes.
