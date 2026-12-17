@@ -59,6 +59,14 @@ interface Run {
 
 interface Tool {
 	name: string;
+	description?: string;
+	inputSchema?: {
+		properties?: Record<
+			string,
+			{ type?: string; description?: string; default?: unknown }
+		>;
+		required?: string[];
+	};
 	meta: { mcp_type: string; endpoint_name: string };
 }
 
@@ -143,7 +151,7 @@ export function create_launcher(
 		unseen: null as "done" | "err" | null,
 		offline: !navigator.onLine,
 		open: false,
-		view: "list" as "list" | "code" | "setup" | "replay",
+		view: "list" as "list" | "code" | "setup" | "replay" | "details",
 		recording: false,
 		recorded: [] as Run[],
 		codeEvent: null as Run | null,
@@ -297,7 +305,10 @@ export function create_launcher(
 	// App config and API info
 	// ------------------------------------------------------------------
 	let info_promise: Promise<void> | undefined;
-	const tools = new Map<string, string>();
+	const tools = new Map<string, Tool>();
+	let has_excluded_tools = false;
+	const selected_tools = new Set<string>();
+	const expanded_tools = new Set<string>();
 	let loading_tools = false;
 	let loading = false;
 	function load_info() {
@@ -319,8 +330,13 @@ export function create_launcher(
 				.then((r) => (r.ok ? r.json() : []))
 				.then((schema: Tool[]) => {
 					for (const tool of schema) {
-						if (tool.meta.mcp_type === "tool")
-							tools.set(tool.meta.endpoint_name, tool.name);
+						if (tool.meta.mcp_type !== "tool") continue;
+						if (OPTIONS.exclude?.includes("/" + tool.meta.endpoint_name)) {
+							has_excluded_tools = true;
+							continue;
+						}
+						tools.set(tool.meta.endpoint_name, tool);
+						selected_tools.add(tool.name);
 					}
 				})
 				.catch(() => {})
@@ -406,6 +422,24 @@ export function create_launcher(
 	}
 	const base = root.replace(/\/$/, "");
 	const target = app_config.space_id || base;
+	function mcp_url() {
+		if (!selected_tools.size) return "";
+		const url = base + "/gradio_api/mcp/";
+		if (!has_excluded_tools && selected_tools.size === tools.size) return url;
+		// The MCP server adds the sanitized Space prefix when reading ?tools=.
+		const prefix = app_config.space_id
+			? app_config.space_id
+					.split("/")
+					.pop()!
+					.replace(/[^a-zA-Z0-9]/g, "_") + "_"
+			: "";
+		const names = Array.from(selected_tools, (name) =>
+			encodeURIComponent(
+				name.startsWith(prefix) ? name.slice(prefix.length) : name
+			)
+		);
+		return url + "?tools=" + names.join(",");
+	}
 	function snippet(runs: Run[], tab: string) {
 		if (
 			!runs.length ||
@@ -476,24 +510,28 @@ export function create_launcher(
 				continue;
 			}
 			const tool = tools.get(name.slice(1));
-			if (!tool) return null;
+			const url = mcp_url();
+			if (!tool || !url) return null;
 			lines.push(
 				`// ${labels.addMcp}`,
 				JSON.stringify(
 					{
 						mcpServers: {
 							[target.split("/").pop() || "gradio"]: {
-								url: `${base}/gradio_api/mcp/`
+								url
 							}
 						}
 					},
 					null,
 					2
-				),
-				"",
-				`// ${labels.toolCall}`,
-				`${tool}(${JSON.stringify(args, null, 2)})`
+				)
 			);
+			if (selected_tools.has(tool.name))
+				lines.push(
+					"",
+					`// ${labels.toolCall}`,
+					`${tool.name}(${JSON.stringify(args, null, 2)})`
+				);
 		}
 		return lines.join("\n");
 	}
@@ -664,7 +702,35 @@ a { color: inherit; text-decoration: none; }
 .more { position: relative; }
 .more summary { display: flex; align-items: center; justify-content: center; list-style: none; cursor: pointer; width: 26px; height: 26px; border-radius: 6px; }
 .more summary::-webkit-details-marker { display: none; }
-.more .actions { position: absolute; right: 0; top: 100%; z-index: 1; width: max-content; max-width: min(300px, calc(100vw - 32px)); background: var(--panel); padding: 4px 0; border-radius: 8px; border: 1px solid var(--hairline); box-shadow: var(--shadow); }
+.more .actions { position: absolute; right: 0; top: 100%; z-index: 1; width: max-content; max-width: min(300px, calc(100vw - 32px)); background: var(--panel); margin-top: 3px; padding: 4px; border-radius: 10px; border: 1px solid var(--hairline); box-shadow: var(--shadow); }
+.more .mi .i { margin-left: auto; transform: rotate(180deg); }
+.more .mi { font-size: 13px; border-radius: 6px; gap: 15px; padding: 8px 10px; }
+.more[open] summary { background: var(--chip); color: var(--text-strong); }
+.info { gap: 0; padding: 14px 15px 15px; overflow-wrap: anywhere; }
+.info .meta { margin-bottom: 8px; }
+.info .meta code { font-size: 13px; padding: 3px 7px; white-space: normal; }
+.info .intro { margin: 0; color: var(--code-text); font-size: 13px; line-height: 1.5; }
+.info .sec-h { margin: 0 0 3px; letter-spacing: .07em; }
+.info .section, .tool + .tool { margin-top: 14px; border-top: 1px solid var(--hairline); padding-top: 15px; }
+.field { display: flex; align-items: baseline; gap: 4px 9px; flex-wrap: wrap; padding: 9px 0 1px; font-size: 12px; color: var(--subdued); }
+.field code, .toolsummary code { color: var(--text-strong); font-size: 12.5px; }
+.field .val { margin-left: auto; }
+.field .val code { margin-left: 4px; }
+.field .typ { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+.info .description { font-size: 12.5px; color: var(--subdued); margin-top: 2px; }
+.toolsummary { display: flex; align-items: center; gap: 9px; margin-bottom: 7px; }
+.toolsummary button { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; text-align: start; }
+.toolsummary code { font-weight: 550; }
+.toolsummary input { width: 15px; height: 15px; flex: none; margin: 0; cursor: pointer; accent-color: var(--accent); }
+.toolsummary .i { margin-left: auto; color: var(--subdued); transform: rotate(-90deg); }
+.toolsummary [aria-expanded=false] .i { transform: rotate(180deg); }
+.tools .intro { padding-left: 24px; }
+.params { margin: 12px 0 0 24px; border-top: 1px solid var(--hairline); padding-top: 12px; }
+.url { display: flex; gap: 5px; background: var(--code-bg); align-items: center; border: 1px solid var(--hairline); border-radius: 7px; padding: 7px 7px 7px 9px; font-size: 11.5px; margin-top: 7px; }
+.url .copy { padding: 4px 5px; }
+.copy:disabled { opacity: .5; cursor: default; }
+.tools > .sec-h { justify-content: space-between; margin-bottom: 11px; }
+.tools .count { font: 12px system-ui; color: var(--subdued); text-transform: none; letter-spacing: 0; }
 .setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; font-size: 12.5px; color: var(--subdued); }
 .setup pre { padding: 6px 8px; margin-bottom: 4px; }
 .recording::before { content: ""; width: 8px; height: 8px; background: var(--err); border-radius: 50%; }
@@ -909,17 +975,112 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 				: [];
 	}
 
+	function field(
+		name: string,
+		type: string,
+		value: unknown,
+		required: boolean,
+		description?: string
+	) {
+		const hint =
+			value !== undefined
+				? `${esc(labels.defaultValue)} <code>${esc(JSON.stringify(value))}</code>`
+				: required
+					? esc(labels.required)
+					: "";
+		return `<div class="field"><code>${esc(name)}</code><span class="typ">${esc(type)}</span><span class="val">${hint}</span></div>
+			${description ? `<div class="description">${esc(description)}</div>` : ""}`;
+	}
+
+	function endpoint_details(ev: Run) {
+		const name = label(ev);
+		const ep = state.info?.named_endpoints[name];
+		if (!ep) return esc(labels.unavailable);
+		const component = (p: ApiData) =>
+			[p.label, p.component].filter(Boolean).join(" · ");
+		const type = (p: ApiData) => p.python_type?.type || p.type?.type || "";
+		const inputs = ep.parameters.map((p) =>
+			field(
+				p.parameter_name,
+				type(p),
+				p.parameter_has_default ? p.parameter_default : undefined,
+				!p.parameter_has_default,
+				component(p)
+			)
+		);
+		const outputs = ep.returns?.map(
+			(p) =>
+				`<div class="field"><code>${esc(type(p))}</code><span>${esc(component(p))}</span></div>`
+		);
+		return `<div class="meta"><code>${esc(name)}</code></div>
+			${ep.description ? `<p class="intro">${esc(ep.description)}</p>` : ""}
+			<div class="section"><div class="sec-h">${esc(labels.inputs)}</div>${inputs.join("") || "—"}</div>
+			<div class="section"><div class="sec-h">${esc(labels.returns)}</div>${outputs?.join("") || "—"}</div>`;
+	}
+
+	function tool_details(tool: Tool) {
+		const { name, description, inputSchema } = tool;
+		const expanded = expanded_tools.has(name);
+		const inputs = expanded
+			? Object.entries(inputSchema?.properties ?? {})
+					.map(([key, param]) =>
+						field(
+							key,
+							param.type ?? "",
+							param.default,
+							inputSchema?.required?.includes(key) ?? false,
+							param.description
+						)
+					)
+					.join("")
+			: "";
+		return `<div class="tool">
+			<div class="toolsummary">
+				<input type="checkbox" data-tool="${esc(name)}" aria-label="${esc(name)}" ${selected_tools.has(name) ? "checked" : ""}/>
+				<button data-expand="${esc(name)}" aria-expanded="${expanded}"><code>${esc(name)}</code>${I.back}</button>
+			</div>
+			${description ? `<p class="intro">${esc(description)}</p>` : ""}
+			${expanded ? `<div class="params"><div class="sec-h">${esc(labels.inputs)}</div>${inputs || "—"}</div>` : ""}
+		</div>`;
+	}
+
+	function mcp_details() {
+		const count = labels.selected
+			.replace("{selected}", String(selected_tools.size))
+			.replace("{total}", String(tools.size));
+		const url = mcp_url();
+		const copy = state.copied ? labels.copied : labels.copy;
+		return `<div class="tools">
+			<div class="sec-h">${esc(labels.availableTools)}<span class="count">${esc(count)}</span></div>
+			${Array.from(tools.values(), tool_details).join("")}
+		</div>
+		<div class="section"><div class="sec-h">${esc(labels.serverUrl)}</div>
+			<div class="url"><code>${esc(url || labels.selectTool)}</code>
+			<button class="copy" data-act="url" aria-label="${esc(copy)}" title="${esc(copy)}" ${url ? "" : "disabled"}>${state.copied ? I.check : I.copy}</button></div>
+		</div>`;
+	}
+
 	function code_view(alerts: string) {
 		const setup = state.view === "setup";
 		const replay = state.view === "replay";
-		const title = setup
-			? labels.setup
-			: replay
-				? labels.recorded
-				: labels.codeTitle;
+		const details = state.view === "details";
+		const ev = state.codeEvent;
+		const has_tool = !replay && ev?.api_name && tools.has(ev.api_name);
+		if (state.tab === "mcp" && !has_tool && !loading && !loading_tools)
+			state.tab = "python";
+		const mcp = state.tab === "mcp";
+		const title = details
+			? mcp
+				? labels.mcpTools
+				: labels.endpointDetails
+			: setup
+				? labels.setup
+				: replay
+					? labels.recorded
+					: labels.codeTitle;
 		const header = `<div class="head"><button class="back" data-act="back" title="${esc(labels.back)}">${I.back}</button>${esc(title)}<button class="x" data-act="close" title="${esc(labels.close)}">${I.x}</button></div>`;
 		const panel = (body: string) =>
-			`<div class="pop wide">${alerts}${header}<div class="pad">${body}</div></div>`;
+			`<div class="pop wide">${alerts}${header}<div class="pad${details ? " info" : ""}">${body}</div></div>`;
 		if (setup) {
 			const commands = [
 				["Python", "pip install gradio_client"],
@@ -934,21 +1095,18 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			return panel(`<div class="setup">${commands.map(([name, cmd]) => `<span>${name}</span><pre>${esc(cmd)}</pre>`).join("")}
 			${app_config.space_id ? `<span>${esc(labels.token).replace("{token}", "<code>token</code>")}</span>` : ""}</div>`);
 		}
-		const ev = state.codeEvent;
 		if (!replay && !ev)
 			return panel(
 				`<div role="status">${esc(loading ? labels.loading : state.info ? labels.noEndpoints : labels.unavailable)}</div>`
 			);
+		if (details && ev) return panel(mcp ? mcp_details() : endpoint_details(ev));
 		const tabs = [
 			["python", "Python"],
 			["js", "JavaScript"],
 			["curl", "cURL"],
 			["cli", "CLI"]
 		];
-		if (!replay && ev?.api_name && tools.has(ev.api_name))
-			tabs.push(["mcp", "MCP"]);
-		if (!tabs.some(([k]) => k === state.tab) && !loading && !loading_tools)
-			state.tab = "python";
+		if (has_tool) tabs.push(["mcp", "MCP"]);
 		const runs = code_runs();
 		const text = snippet(runs, state.tab);
 		const meta = replay
@@ -958,6 +1116,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			<button ${text ? "" : "disabled"} class="copy${state.copied ? " done" : ""}" data-act="copy">${state.copied ? I.check + esc(labels.copied) : I.copy + esc(labels.copy)}</button>
 			<details class="more"><summary title="${esc(labels.more)}" aria-label="${esc(labels.more)}"><svg class="i" viewBox="0 0 24 24"><path stroke-width="4" d="M4 12h.01M12 12h.01M20 12h.01"/></svg></summary>
 			<div class="actions">
+				${!replay && ev && (!mcp || has_tool) && state.info?.named_endpoints[label(ev)] ? `<button class="mi" data-act="details">${esc(mcp ? labels.viewTools : labels.viewEndpoint)}${I.back}</button>` : ""}
 				<button class="mi" data-act="setup">${esc(labels.setup)}</button>
 				<button class="mi" data-act="markdown" ${text ? "" : "disabled"}>${esc(labels.markdown)}</button>
 				${LINKS.includes("api") ? `<button class="mi" data-act="record">${esc(labels.record)}</button>` : ""}
@@ -965,7 +1124,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			<div class="tabs">
 				${tabs.map(([k, l]) => `<button data-tab="${k}" class="${k === state.tab ? "on" : ""}" aria-pressed="${k === state.tab}">${l}</button>`).join("")}
 			</div>
-			<pre>${esc(text ?? (loading ? labels.loading : labels.unavailable))}</pre>`);
+			<pre>${esc(text ?? (loading || (state.tab === "mcp" && loading_tools) ? labels.loading : mcp && !selected_tools.size ? labels.selectTool : labels.unavailable))}</pre>`);
 	}
 
 	function tab_html() {
@@ -1047,6 +1206,10 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			// Keep the one-time animation out of the markup comparison.
 			const opening = state.open && !root_el.querySelector(".pop");
 			const focused = shadow.activeElement;
+			const scroll =
+				state.view === "details"
+					? root_el.querySelector(".info")?.parentElement?.scrollTop
+					: 0;
 			root_el.innerHTML = html;
 			// Clone sanitized nodes instead of interpolating app HTML into the controls.
 			for (const el of root_el.querySelectorAll<HTMLElement>(
@@ -1066,11 +1229,17 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			}
 			const panel = root_el.querySelector(".pop");
 			if (opening) panel?.classList.add("enter");
+			if (panel && scroll) panel.scrollTop = scroll;
 			// Status updates replace the markup, including the focused control.
 			if (focused) {
-				const key = ["data-tab", "data-code", "data-act", "href"].find((attr) =>
-					focused.hasAttribute(attr)
-				);
+				const key = [
+					"data-tab",
+					"data-code",
+					"data-act",
+					"data-tool",
+					"data-expand",
+					"href"
+				].find((attr) => focused.hasAttribute(attr));
 				const selector =
 					key &&
 					`${focused.localName}[${key}="${window.CSS.escape(focused.getAttribute(key)!)}"]`;
@@ -1141,8 +1310,16 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 
 	root_el.addEventListener("change", (e) => {
 		const select = e.target;
+		if (!(select instanceof HTMLElement) || select.closest("[data-notice]"))
+			return;
+		if (select instanceof HTMLInputElement && select.dataset.tool) {
+			if (select.checked) selected_tools.add(select.dataset.tool);
+			else selected_tools.delete(select.dataset.tool);
+			state.copied = false;
+			render();
+			return;
+		}
 		if (!(select instanceof HTMLSelectElement)) return;
-		if (select.closest("[data-notice]")) return;
 		if (select.dataset.act === "endpoint") {
 			state.codeEvent = endpoint_event(select.value);
 			state.copied = false;
@@ -1162,7 +1339,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		if (!(e.target instanceof Element)) return;
 		if (e.target.closest("[data-notice] .detail")) return;
 		const el = e.target.closest<HTMLElement>(
-			"[data-act], [data-tab], [data-code], [data-dismiss]"
+			"[data-act], [data-tab], [data-code], [data-dismiss], [data-expand]"
 		);
 		const more = root_el.querySelector<HTMLDetailsElement>(".more[open]");
 		if (more && !e.target.closest("summary")) more.open = false;
@@ -1171,6 +1348,9 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 		const act = el.dataset.act;
 		if (el.dataset.dismiss) {
 			dismiss(Number(el.dataset.dismiss));
+		} else if (el.dataset.expand) {
+			const name = el.dataset.expand;
+			if (!expanded_tools.delete(name)) expanded_tools.add(name);
 		} else if (el.dataset.code) {
 			open_code(state.events.get(el.dataset.code) ?? null);
 		} else if (el.dataset.tab) {
@@ -1191,12 +1371,20 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			close_panel();
 		} else if (act === "back") {
 			state.view =
-				state.view === "setup"
+				state.view === "setup" || state.view === "details"
 					? state.recorded.length
 						? "replay"
 						: "code"
 					: "list";
+			state.copied = false;
 			if (state.view === "list") state.recorded = [];
+		} else if (act === "details") {
+			state.copied = false;
+			state.view = "details";
+			expanded_tools.clear();
+			const current = state.codeEvent?.api_name;
+			const tool = current && tools.get(current);
+			if (tool) expanded_tools.add(tool.name);
 		} else if (act === "setup") {
 			state.view = "setup";
 		} else if (act === "record") {
@@ -1206,8 +1394,8 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 			state.recording = false;
 			open_code(state.lastRun);
 			if (state.recorded.length) state.view = "replay";
-		} else if (act === "copy" || act === "markdown") {
-			const text = snippet(code_runs(), state.tab);
+		} else if (act === "copy" || act === "markdown" || act === "url") {
+			const text = act === "url" ? mcp_url() : snippet(code_runs(), state.tab);
 			if (!text) return;
 			const lang =
 				state.tab === "curl" || state.tab === "cli"

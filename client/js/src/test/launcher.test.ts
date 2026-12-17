@@ -29,6 +29,8 @@ test("each launcher locale has the full set of strings and placeholders", () => 
 		expect(Object.keys(strings).sort()).toEqual(Object.keys(locales.en).sort());
 		expect(Object.values(strings).every((s) => s.trim())).toBe(true);
 		expect(strings.peek.split("{endpoint}")).toHaveLength(2);
+		expect(strings.selected.split("{selected}")).toHaveLength(2);
+		expect(strings.selected.split("{total}")).toHaveLength(2);
 		expect(strings.token.split("{token}")).toHaveLength(2);
 	}
 });
@@ -537,6 +539,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		}
 		await click('[data-act="stop"]');
 		await vi.waitFor(() => expect(code()).toContain('name="Bea"'));
+		expect(shadow.querySelector("[data-act=details]")).toBeNull();
 		expect(code()).toContain('name="Ada"');
 		expect(code()).not.toMatch(/secret|Excluded/);
 		expect(code()?.match(/client = Client/g)).toHaveLength(1);
@@ -545,6 +548,112 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		expect(code()?.match(/Client.connect/g)).toHaveLength(1);
 		expect(code()).not.toMatch(/secret|Excluded/);
 	});
+
+	test.each(["blocks", "server"] as const)(
+		"shows contextual endpoint and MCP details in %s mode",
+		async (mode) => {
+			const tools = ["greet", "shout"].map((name) => ({
+				name: "my_demo_" + name,
+				description: "A <b>greeting</b>",
+				meta: { mcp_type: "tool", endpoint_name: name },
+				inputSchema: {
+					properties: {
+						name: { type: "string", default: "Ada" },
+						level: { type: "number" }
+					},
+					required: ["level"]
+				}
+			}));
+			vi.spyOn(window, "fetch").mockImplementation(async (url) =>
+				Response.json(
+					String(url).endsWith("/mcp/schema")
+						? [
+								...tools,
+								{
+									name: "manual",
+									meta: { mcp_type: "resource", endpoint_name: "manual" }
+								}
+							]
+						: {
+								named_endpoints: {
+									"/greet": {
+										description: "Say <b>hello</b>",
+										parameters: [
+											{
+												parameter_name: "name",
+												parameter_has_default: true,
+												parameter_default: "Ada",
+												example_input: "Bob",
+												python_type: { type: "str" },
+												label: "Name",
+												component: "Textbox"
+											},
+											{ parameter_name: "level", parameter_has_default: false }
+										],
+										returns: [
+											{
+												label: "Greeting",
+												component: "Textbox",
+												python_type: { type: "str" }
+											}
+										]
+									}
+								}
+							}
+				)
+			);
+			await mount_launcher(
+				app_config({ mode, mcp_server: true, space_id: "demo/my-demo" })
+			);
+			const shadow = launchers()[0].shadowRoot!;
+			const click = async (selector: string) => {
+				await vi.waitFor(() =>
+					expect(shadow.querySelector(selector)).not.toBeNull()
+				);
+				shadow.querySelector<HTMLElement>(selector)!.click();
+				await new Promise(requestAnimationFrame);
+			};
+			await click(".tab");
+			await click("[data-act=api]");
+			await vi.waitFor(() =>
+				expect(shadow.querySelector("pre")?.textContent).toContain("Bob")
+			);
+			await click("summary");
+			expect(shadow.querySelector(".actions button")?.textContent).toBe(
+				"View endpoint details"
+			);
+			await click("[data-act=details]");
+			const info = () => shadow.querySelector(".info")?.textContent;
+			expect(info()).toContain("Say <b>hello</b>");
+			expect(shadow.querySelector(".info b")).toBeNull();
+			expect(info()).toContain('Default "Ada"');
+			expect(info()).toContain("Required");
+			expect(info()).toContain("Greeting · Textbox");
+			await click(".back");
+			expect(shadow.querySelector("pre")?.textContent).toContain("Bob");
+			await click("[data-tab=mcp]");
+			await click("summary");
+			expect(shadow.querySelector(".actions button")?.textContent).toBe(
+				"View MCP tools"
+			);
+			await click("[data-act=details]");
+			expect(info()).toContain("2 of 2 selected");
+			expect(info()).not.toContain("manual");
+			expect(shadow.querySelectorAll(".params")).toHaveLength(1);
+			await click("[data-expand=my_demo_shout]");
+			expect(shadow.querySelectorAll(".params")).toHaveLength(2);
+			await click("[data-tool=my_demo_shout]");
+			expect(info()).toContain("/gradio_api/mcp/?tools=greet");
+			await click("[data-tool=my_demo_greet]");
+			expect(shadow.querySelector("[data-act=url]:disabled")).not.toBeNull();
+			await click("[data-tool=my_demo_greet]");
+			await click(".back");
+			expect(shadow.querySelector(".tabs .on")?.textContent).toBe("MCP");
+			expect(shadow.querySelector("pre")?.textContent).toContain(
+				"/gradio_api/mcp/?tools=greet"
+			);
+		}
+	);
 
 	test("MCP uses registered tool names and skips non-tools", async () => {
 		// The browser test server has no Gradio API or MCP routes.

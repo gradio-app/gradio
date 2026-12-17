@@ -33,6 +33,7 @@ export interface JsApiData {
 }
 
 export interface EndpointInfo<T extends ApiData | JsApiData> {
+	description?: string | null;
 	parameters: T[];
 	returns: T[];
 	type?: DependencyTypes;
