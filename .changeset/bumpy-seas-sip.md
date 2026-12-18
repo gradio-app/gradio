@@ -1,5 +1,5 @@
 ---
-"gradio_components": minor
+"gradio_components": patch
 ---
 
-feat:Retry and Undo only the last user message in gr.ChatInterface
+fix:Retry and Undo only the last user message in gr.ChatInterface
