@@ -1,5 +1,42 @@
 # gradio
 
+## 7.0.0-dev.1
+
+### Features
+
+- [#13969](https://github.com/gradio-app/gradio/pull/13969) [`fd4aea5`](https://github.com/gradio-app/gradio/commit/fd4aea5defa510d9fbddb4a7f08a03a6b5ca1195) - ZeroGPU native support.  Thanks @cbensimon!
+- [#14115](https://github.com/gradio-app/gradio/pull/14115) [`163b1db`](https://github.com/gradio-app/gradio/commit/163b1db6cc91bc4b8169162669c0585b9099cccd) - Send live inputs to receive-only WebRTC stream generators.  Thanks @hysts!
+- [#14076](https://github.com/gradio-app/gradio/pull/14076) [`46762e2`](https://github.com/gradio-app/gradio/commit/46762e2c6c43495be3271f08b8d7ae46496e4177) - Reduce Gradio's third-party dependencies.  Thanks @abidlabs!
+- [#14000](https://github.com/gradio-app/gradio/pull/14000) [`c9a6433`](https://github.com/gradio-app/gradio/commit/c9a643357c1fc43946adc57afb4d204ded5ed60e) - redact password field in run history.  Thanks @hannahblair!
+- [#14074](https://github.com/gradio-app/gradio/pull/14074) [`e6912a8`](https://github.com/gradio-app/gradio/commit/e6912a8c79716fc80310dad5a7888e82ae64f006) - Apply file-access checks and path env vars to apps mounted with mount_gradio_app.  Thanks @dawoodkhan82!
+- [#14049](https://github.com/gradio-app/gradio/pull/14049) [`c847c38`](https://github.com/gradio-app/gradio/commit/c847c385c21720a153227a876e7c335c5c427b60) - workflow: improve responsiveness.  Thanks @hannahblair!
+- [#14114](https://github.com/gradio-app/gradio/pull/14114) [`65cf50d`](https://github.com/gradio-app/gradio/commit/65cf50d13f4264d5f7f00aa828fab4d2a4521186) - Upgrade `ty` to `1.0.0`.  Thanks @abidlabs!
+- [#13965](https://github.com/gradio-app/gradio/pull/13965) [`13250d5`](https://github.com/gradio-app/gradio/commit/13250d53bf71ef3077b9b6e318d2295de1bb8f87) - Stream audio and video over WebRTC with `transport=`, each stream waiting its turn in the queue.  Thanks @hysts!
+- [#14037](https://github.com/gradio-app/gradio/pull/14037) [`ec06278`](https://github.com/gradio-app/gradio/commit/ec06278ed72e5eb73494a9d171ca851d553dc82a) - workflow: add embedded inference token.  Thanks @hannahblair!
+- [#14048](https://github.com/gradio-app/gradio/pull/14048) [`0326cb3`](https://github.com/gradio-app/gradio/commit/0326cb3fcf752e03402d2fd3ba1a82c01f6e1158) - Pass the client's address through the Node proxy in SSR mode.  Thanks @dawoodkhan82!
+- [#14094](https://github.com/gradio-app/gradio/pull/14094) [`4857a78`](https://github.com/gradio-app/gradio/commit/4857a783326c87c5e8efe92f7ffbe5dce7626f25) - Reopen the heartbeat when its connection drops.  Thanks @hysts!
+- [#14073](https://github.com/gradio-app/gradio/pull/14073) [`88e0d3e`](https://github.com/gradio-app/gradio/commit/88e0d3e7a35b4f770d90b3d3022690004b7f3e7c) - ZeroGPU misc fixes.  Thanks @cbensimon!
+- [#14123](https://github.com/gradio-app/gradio/pull/14123) [`4b7a532`](https://github.com/gradio-app/gradio/commit/4b7a532801976019fa9045ac96fcbeddfbbccd6e) - Let WebRTC streams take one kind of media and send back another.  Thanks @hysts!
+- [#14066](https://github.com/gradio-app/gradio/pull/14066) [`2c85ef1`](https://github.com/gradio-app/gradio/commit/2c85ef186a65f5c503d1e1be8c5b0d7f0ba6ed1e) - workflow: use theme fonts and weights.  Thanks @hannahblair!
+- [#14016](https://github.com/gradio-app/gradio/pull/14016) [`37d538e`](https://github.com/gradio-app/gradio/commit/37d538efb3e6089dad184009ab47c71ce80a93a3) - Make SSR mode the default when a patched Node is installed.  Thanks @dawoodkhan82!
+- [#14079](https://github.com/gradio-app/gradio/pull/14079) [`d5d75b1`](https://github.com/gradio-app/gradio/commit/d5d75b13c8264fffeb25edc1b2f5932aeb1aa20d) - Add a fullscreen button to ImageEditor, Sketchpad and Paint.  Thanks @dawoodkhan82!
+- [#14085](https://github.com/gradio-app/gradio/pull/14085) [`fa6a642`](https://github.com/gradio-app/gradio/commit/fa6a642f874516a7160532f4aec56fb7afff667e) - Let a gr.Server serve static files at "/" without hiding Gradio's API.  Thanks @abidlabs!
+- [#14117](https://github.com/gradio-app/gradio/pull/14117) [`e8ba418`](https://github.com/gradio-app/gradio/commit/e8ba418a08ccc0b0a1f7c00e18bd399ce1ed1fd2) - Keep parameter defaults in WebRTC stream functions and refuse gr.EventData.  Thanks @hysts!
+- [#14082](https://github.com/gradio-app/gradio/pull/14082) [`08a0e72`](https://github.com/gradio-app/gradio/commit/08a0e720e113f2a3e804dcf3db69ede0174dc432) - Move components to a separate gradio_components package behind gradio[components].  Thanks @abidlabs!
+- [#14136](https://github.com/gradio-app/gradio/pull/14136) [`7aa9cb3`](https://github.com/gradio-app/gradio/commit/7aa9cb3e2b5114fd61d8f7ca1bea88590b80151c) - Fix hot reload for gr.App / gr.Server apps.  Thanks @dawoodkhan82!
+- [#14088](https://github.com/gradio-app/gradio/pull/14088) [`e50bf71`](https://github.com/gradio-app/gradio/commit/e50bf71b58d00917affd92822de7341ddfb5fe12) - Replace the footer with a corner launcher on Blocks and gr.Server apps.  Thanks @dawoodkhan82!
+- [#14080](https://github.com/gradio-app/gradio/pull/14080) [`8a768cb`](https://github.com/gradio-app/gradio/commit/8a768cb406a2ec9b19629f077d48062cabb007a5) - Let event listeners supply an ETA hint for queue estimates.  Thanks @dawoodkhan82!
+
+### Fixes
+
+- [#14020](https://github.com/gradio-app/gradio/pull/14020) [`ec6658f`](https://github.com/gradio-app/gradio/commit/ec6658fe10a240751cf956fad1f50e829c12ab0a) - workflow: handle max context length exceeding canvas token limit.  Thanks @hannahblair!
+- [#13993](https://github.com/gradio-app/gradio/pull/13993) [`5adee78`](https://github.com/gradio-app/gradio/commit/5adee78e80a1c3cf4b0750b066b83c17cc36dd7b) - Start all listeners of an event at once.  Thanks @hysts!
+- [#14125](https://github.com/gradio-app/gradio/pull/14125) [`9a776ba`](https://github.com/gradio-app/gradio/commit/9a776ba2471de4d7535b5c73e4bc7d778063ceec) - Keep forked processes (ZeroGPU) from hanging on the FFmpeg threads of WebRTC streams.  Thanks @hysts!
+- [#14106](https://github.com/gradio-app/gradio/pull/14106) [`2f710e5`](https://github.com/gradio-app/gradio/commit/2f710e59e7608cfbe13717f63a234a9cb4d9ea84) - Fix dropping an image onto an existing Image clearing it instead of replacing it.  Thanks @hysts!
+- [#14128](https://github.com/gradio-app/gradio/pull/14128) [`95b6a72`](https://github.com/gradio-app/gradio/commit/95b6a7257e512cbc5dfa26bb04bb577d301cf19d) - Show WebRTC streams as starting until their first output, with their progress.  Thanks @hysts!
+- [#14149](https://github.com/gradio-app/gradio/pull/14149) [`5104bfd`](https://github.com/gradio-app/gradio/commit/5104bfdfdcba36f086c56f855f4c584054e36e61) - Run `.then()` steps after the preceding event fails.  Thanks @hysts!
+- [#14116](https://github.com/gradio-app/gradio/pull/14116) [`3e02008`](https://github.com/gradio-app/gradio/commit/3e02008c564031b4629e507a5d9a6d8c5ac1ef22) - Apply time_limit to WebRTC streams called without the page.  Thanks @hysts!
+
 ## 7.0.0-dev.0
 
 ### Features
