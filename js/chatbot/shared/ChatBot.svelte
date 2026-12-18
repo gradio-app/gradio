@@ -259,9 +259,10 @@
 		if (selected === "undo" || selected === "retry") {
 			const val_ = value as NormalisedMessage[];
 			let last_index = val_.length - 1;
-			while (val_[last_index].role === "assistant") {
+			while (last_index >= 0 && val_[last_index].role !== "user") {
 				last_index--;
 			}
+			if (last_index < 0) return;
 			const handler = selected === "undo" ? onundo : onretry;
 			handler?.({
 				index: val_[last_index].index,
@@ -355,6 +356,13 @@
 					role === "bot" && feedback_value && feedback_value[feedback_index]
 						? feedback_value[feedback_index]
 						: null}
+				<!-- A turn that got no reply ends with the user's message -->
+				{@const show_retry_undo =
+					is_last_bot_message(messages, value) ||
+					(role === "user" &&
+						i === groupedMessages.length - 1 &&
+						!pending_message &&
+						!generating)}
 				<Message
 					{messages}
 					{display_consecutive_in_same_bubble}
@@ -383,8 +391,8 @@
 					{allow_tags}
 					{watermark}
 					show_like={role === "user" ? likeable && like_user_message : likeable}
-					show_retry={_retryable && is_last_bot_message(messages, value)}
-					show_undo={_undoable && is_last_bot_message(messages, value)}
+					show_retry={_retryable && show_retry_undo}
+					show_undo={_undoable && show_retry_undo}
 					show_edit={editable === "all" ||
 						(editable == "user" &&
 							role === "user" &&
