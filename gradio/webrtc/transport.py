@@ -17,6 +17,7 @@ import copy
 import inspect
 import queue
 import threading
+import time
 import warnings
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import aclosing
@@ -31,9 +32,11 @@ from gradio.streaming.handlers import (
     AsyncAudioVideoStreamHandler,
     AsyncStreamHandler,
     AsyncVideoStreamHandler,
+    AudioEmitType,
     AudioVideoStreamHandler,
     StreamHandler,
     StreamHandlerBase,
+    VideoEmitType,
     VideoStreamHandler,
 )
 from gradio.webrtc.endpoint import add_stream_event, check_turn, check_video_bitrate
@@ -73,6 +76,168 @@ def _mode(media_in: int | None, media_out: int | None) -> Mode:
 
 def _is_a(fn: Any, classes: tuple[type, ...]) -> bool:
     return (inspect.isclass(fn) and issubclass(fn, classes)) or isinstance(fn, classes)
+
+
+def _media_kinds(modality: Modality) -> list[str]:
+    return ["audio", "video"] if modality == "audio-video" else [modality]
+
+
+def _av_media(fn: Any) -> tuple[list[str], list[str]]:
+    """The media an AudioVideoStreamHandler takes from the page (those of the
+    receive methods its class implements) and the media whose emit methods it
+    implements, which send that media back when the stream has a media output
+    and update the other outputs either way."""
+    cls = fn if inspect.isclass(fn) else type(fn)
+    base = (
+        AsyncAudioVideoStreamHandler
+        if issubclass(cls, AsyncAudioVideoStreamHandler)
+        else AudioVideoStreamHandler
+    )
+
+    def implemented(*pairs: tuple[str, str]) -> list[str]:
+        return [k for k, m in pairs if getattr(cls, m) is not getattr(base, m)]
+
+    taken = implemented(("audio", "receive"), ("video", "video_receive"))
+    emitting = implemented(("audio", "emit"), ("video", "video_emit"))
+    if not taken and not emitting:
+        raise ValueError(
+            f"{cls.__name__} implements none of receive(), video_receive(), "
+            "emit() and video_emit()."
+        )
+    if "video" not in taken + emitting:
+        raise ValueError(
+            f"{cls.__name__} implements only the audio methods: an audio stream "
+            "takes a StreamHandler or AsyncStreamHandler subclass."
+        )
+    if "audio" not in taken + emitting:
+        raise ValueError(
+            f"{cls.__name__} implements only the video methods: a video stream "
+            "takes a VideoStreamHandler or AsyncVideoStreamHandler subclass."
+        )
+    if not taken:
+        raise ValueError(
+            f"{cls.__name__} takes no media from the page: implement receive() "
+            "for audio or video_receive() for video."
+        )
+    return taken, emitting
+
+
+# The type hints that mark a WebRTC endpoint's media. Optional too, as
+# special_args takes `gr.Request | None`: returning None sends the frame back
+# as it came
+_MEDIA_HINTS: dict[Any, str] = {
+    VideoFrame: "video",
+    AudioChunk: "audio",
+    VideoFrame | None: "video",
+    AudioChunk | None: "audio",
+}
+
+
+def _av_returns(cls: Any, emitting: list[str]) -> list:
+    """The output types of an AudioVideoStreamHandler endpoint, from the
+    return hint of its emit methods (emit()'s when both carry the media). Both
+    return the same outputs. A media type in emit()'s hint places the media for
+    both, as the audio methods' hints do for a handler that sends back what it
+    takes, so video_emit()'s hint is then read only if it marks the media too.
+    Otherwise, when both are hinted, both or neither mark the media. Marked
+    hints mark it at the same place, each with its own kind."""
+    hinted = [
+        (kind, _return_types(getattr(cls, method)))
+        for kind, method in (("audio", "emit"), ("video", "video_emit"))
+        if kind in emitting
+    ]
+    # The base class's own hint, as an IDE copies it into an override, says
+    # nothing about the outputs
+    base = {"audio": [AudioEmitType], "video": [VideoEmitType]}
+    hinted = [(kind, types) for kind, types in hinted if types and types != base[kind]]
+    marked = [h for h in hinted if any(t in _MEDIA_HINTS for t in h[1])]
+    if any(kind == "audio" for kind, _ in marked):
+        hinted = marked
+    if marked and len(marked) < len(hinted):
+        raise ValueError(
+            f"{cls.__name__}.emit() and video_emit() return the same outputs, "
+            "and video_emit() marks the media: mark it with gr.AudioChunk in "
+            "emit()'s return hint too, or in neither."
+        )
+    places = set()
+    for kind, types in marked:
+        place = next(i for i, t in enumerate(types) if t in _MEDIA_HINTS)
+        places.add(place)
+        if _MEDIA_HINTS[types[place]] != kind:
+            method = "emit" if kind == "audio" else "video_emit"
+            raise ValueError(
+                f"{cls.__name__}.{method}() marks its media with "
+                f"{'gr.AudioChunk' if kind == 'audio' else 'gr.VideoFrame'}."
+            )
+    if len(places) > 1:
+        raise ValueError(
+            f"{cls.__name__}.emit() and video_emit() return the same outputs: "
+            "mark the media at the same place in both return hints."
+        )
+    return (marked or hinted or [(None, [])])[0][1]
+
+
+def _no_media_output(fn: Any, kind: str, fix: str) -> ValueError:
+    method = "emit" if kind == "audio" else "video_emit"
+    return ValueError(
+        f"{getattr(fn, '__name__', type(fn).__name__)}.{method}() sends {kind} "
+        f"back, and the stream has no media output for it: {fix}."
+    )
+
+
+def _check_params(fn: Any, inputs: list) -> None:
+    """Refuses the parameters of a stream's function (or of a ReplyOnPause's)
+    that the stream cannot fill: gr.EventData, as the page starts the stream
+    with its id only, keyword-only ones without a default, and fewer input
+    parameters than inputs, whose extra values would be lost."""
+    from gradio.events import EventData
+    from gradio.streaming.reply_on_pause import ReplyOnPause
+
+    # A generator that takes none of the inputs as parameters is not passed
+    # them: a send-mode one is sent them, a receive-mode one gets none (see
+    # `call_once`). ReplyOnPause passes its generator the utterance and inputs.
+    not_passed = inspect.isgeneratorfunction(fn) or inspect.isasyncgenfunction(fn)
+    if isinstance(fn, ReplyOnPause):
+        fn = fn.fn
+    elif _is_a(fn, (StreamHandlerBase,)) or fn is None:
+        return
+    name = getattr(fn, "__name__", "The function")
+    parameters = list(inspect.signature(fn).parameters.values())
+    hints = utils.get_type_hints(fn)
+    takes_event = [
+        p.name
+        for p in parameters
+        if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+        and inspect.isclass(hints.get(p.name))
+        and issubclass(hints[p.name], EventData)
+    ]
+    if takes_event:
+        raise ValueError(
+            f"{name}() takes {', '.join(takes_event)}: gr.EventData, which a "
+            "stream with transport= cannot fill, as the page starts the stream "
+            "with its id only. Pass what the function needs as an input instead."
+        )
+    keyword_only = [p for p in parameters if p.kind is p.KEYWORD_ONLY]
+    required = [p.name for p in keyword_only if p.default is p.empty]
+    if required:
+        raise ValueError(
+            f"{name}() takes {', '.join(required)} as keyword-only without a "
+            "default, which a stream cannot fill. Make it an ordinary parameter. "
+            "A default only does for a plain value: a keyword-only gr.Request "
+            "or other special parameter always gets its default."
+        )
+    takes = len(utils.get_positional_input_parameters(fn))
+    if (
+        (takes or not not_passed)
+        and len(inputs) > takes
+        and not any(p.kind is p.VAR_POSITIONAL for p in parameters)
+    ):
+        also = ", and keyword-only parameters are not passed inputs"
+        raise ValueError(
+            f"{name}() takes {takes} of the stream's {len(inputs)} inputs as "
+            f"parameters{also if keyword_only else ''}. Give each input a "
+            "parameter."
+        )
 
 
 def _check_fn(fn: Any, mode: str, modality: Modality) -> None:
@@ -120,11 +285,6 @@ def _check_fn(fn: Any, mode: str, modality: Modality) -> None:
         raise ValueError(
             "A video stream takes a function or a VideoStreamHandler / "
             "AsyncVideoStreamHandler subclass."
-        )
-    if av and mode != "send-receive":
-        raise ValueError(
-            "An AudioVideoStreamHandler needs its component among both the "
-            "inputs and the outputs."
         )
     if _is_a(
         fn, (AsyncStreamHandler, AsyncVideoStreamHandler, AsyncAudioVideoStreamHandler)
@@ -200,15 +360,47 @@ def blocks_stream(
             "such as .change(), does not stream it), or one among its outputs."
         )
     modality = cast(Modality, kind(media))
-    # gr.Video carries audio and video together when the function takes both;
-    # its include_audio defaults to True whenever "upload" is a source, so it
-    # cannot decide this. The camera then records the microphone too.
-    if isinstance(media, Video) and _is_a(
-        fn, (AudioVideoStreamHandler, AsyncAudioVideoStreamHandler)
-    ):
-        modality = "audio-video"
-        media.include_audio = True
     media_in = inputs.index(media) if media in inputs else None
+    if (
+        media_in is None
+        and _is_a(fn, (StreamHandlerBase,))
+        and any(kind(c) is not None for c in inputs)
+    ):
+        raise ValueError(
+            f"{getattr(fn, '__name__', type(fn).__name__)} streams the media of "
+            "its input component: start the stream with .stream() of that "
+            "component."
+        )
+    # A handler class that takes nothing from the page is refused below
+    av = media_in is not None and _is_a(
+        fn, (AudioVideoStreamHandler, AsyncAudioVideoStreamHandler)
+    )
+    taken: list[str] = []
+    emitting: list[str] = []
+    name = getattr(fn, "__name__", type(fn).__name__)
+    if av:
+        taken, emitting = _av_media(fn)
+        if isinstance(media, Audio) and taken != ["audio"]:
+            raise ValueError(
+                f"A gr.Audio streams the microphone alone, so {name} takes "
+                "audio only (receive(), not video_receive())."
+            )
+        if isinstance(media, Image) and taken != ["video"]:
+            raise ValueError(
+                f"A gr.Image streams the camera alone, so {name} takes video "
+                "only (video_receive(), not receive())."
+            )
+        if isinstance(media, Video) and "video" not in taken:
+            raise ValueError(
+                f"A gr.Video streams its camera, so {name} implements "
+                "video_receive(); stream the microphone alone from a gr.Audio."
+            )
+        modality = "audio-video"
+        # gr.Video carries the microphone too when the handler takes audio;
+        # its include_audio defaults to True whenever "upload" is a source, so
+        # it cannot decide this
+        if isinstance(media, Video) and "audio" in taken:
+            media.include_audio = True
     media_type = getattr(media, "type", "numpy")
     if media_in is not None and media_type != "numpy":
         # Frames and audio chunks are decoded straight to arrays: converting
@@ -225,9 +417,82 @@ def blocks_stream(
     def shows_media(c: Any) -> bool:
         return kind(c) == family and (modality != "audio-video" or isinstance(c, Video))
 
-    if options.media_output is not None:
-        if options.media_output not in outputs:
-            raise ValueError("WebRTCOptions.media_output must be one of the outputs.")
+    if options.media_output is not None and options.media_output not in outputs:
+        raise ValueError("WebRTCOptions.media_output must be one of the outputs.")
+    sent: list[str] = []
+    if av:
+        # The handler sends back the media of its emit methods that its media
+        # output shows. Without one, they update the other outputs only. Only
+        # a handler that sends back what it takes gets a separate output
+        # inferred, as before.
+        def shown(c: Any) -> set[str]:
+            if isinstance(c, Video):
+                return {"audio", "video"}
+            return (
+                {"audio"} if isinstance(c, Audio) else {"video"} if kind(c) else set()
+            )
+
+        if options.media_output is not None:
+            if not shown(options.media_output):
+                raise ValueError(
+                    "WebRTCOptions.media_output shows the stream's media, so it "
+                    "must be a gr.Audio, gr.Image or gr.Video."
+                )
+            shown_by = options.media_output
+        elif media in outputs:
+            shown_by = media
+        else:
+            videos = [c for c in outputs if isinstance(c, Video)]
+            if emitting == taken and len(videos) > 1:
+                raise ValueError(
+                    "Several outputs could show the stream's media. Pick one "
+                    "with gr.WebRTCOptions(media_output=...)."
+                )
+            shown_by = videos[0] if emitting == taken and videos else None
+        if shown_by is not None:
+            sent = [k for k in emitting if k in shown(shown_by)]
+        if options.media_output is not None and not sent:
+            raise ValueError(
+                f"WebRTCOptions.media_output shows the media a stream sends "
+                f"back, and {name} implements no emit method for what a "
+                f"gr.{type(options.media_output).__name__} shows."
+            )
+        if (
+            shown_by is media
+            and isinstance(media, Video)
+            and sent
+            and "video" not in sent
+        ):
+            # Its camera preview would give way to a stream without video
+            raise ValueError(
+                f"The gr.Video that streams the camera shows what {name} sends "
+                "back, so it needs video_emit(). For audio alone, pick a "
+                "gr.Audio with gr.WebRTCOptions(media_output=...)."
+            )
+        # An emit method's media goes to the media output only. One with no
+        # track is refused, and so is one an output could show: without
+        # hints, a frame meant for that output cannot be told apart from an
+        # emit method that only updates the other outputs.
+        for k in emitting:
+            if k in sent:
+                continue
+            if k not in taken:
+                raise _no_media_output(
+                    fn,
+                    k,
+                    "pick the output that shows it with "
+                    "gr.WebRTCOptions(media_output=...)",
+                )
+            if options.media_output is None and any(k in shown(c) for c in outputs):
+                method = "emit" if k == "audio" else "video_emit"
+                raise ValueError(
+                    f"An output of this stream could show the {k} of "
+                    f"{name}.{method}(): pick it with "
+                    "gr.WebRTCOptions(media_output=...) to send it back, or "
+                    "update that output from another event."
+                )
+        media_out = outputs.index(shown_by) if sent and shown_by is not None else None
+    elif options.media_output is not None:
         if not shows_media(options.media_output):
             needed = {
                 "audio": "a gr.Audio",
@@ -238,7 +503,7 @@ def blocks_stream(
                 f"WebRTCOptions.media_output shows the stream's {modality}, so it "
                 f"must be {needed}."
             )
-        media_out: int | None = outputs.index(options.media_output)
+        media_out = outputs.index(options.media_output)
     elif media in outputs:
         media_out = outputs.index(media)
     else:
@@ -258,6 +523,7 @@ def blocks_stream(
         media_in=media_in,
         media_out=media_out,
         modality=modality,
+        output_media=sent if av else None,
         options=options,
         time_limit=time_limit,
         on_time_limit=on_time_limit,
@@ -327,6 +593,40 @@ def _return_types(fn: Callable) -> list:
     return [hint]
 
 
+def _input_params(fn: Callable, method: bool = False) -> list:
+    """The parameters of a gr.Server endpoint's function, or of a handler's
+    receive() (`method`), that are its inputs, as `utils.get_function_params`
+    gives them. A function's positional gr.Progress and gr.Cache, known by
+    their defaults, are filled in like gr.Request; a handler's method gets its
+    inputs by position as they are. The stream passes the inputs by position,
+    so a keyword-only one is refused, and so is a keyword-only gr.Progress or
+    gr.Cache, which special_args does not fill."""
+    from gradio.caching import Cache
+    from gradio.helpers import Progress
+
+    kinds = inspect.signature(fn).parameters
+    params = [
+        p
+        for p in utils.get_function_params(fn)
+        if (
+            p[0] != "self"
+            if method
+            else not isinstance(p[2], Progress | Cache)
+            or kinds[p[0]].kind is kinds[p[0]].KEYWORD_ONLY
+        )
+    ]
+    names = [
+        name for name, *_ in params if kinds[name].kind is kinds[name].KEYWORD_ONLY
+    ]
+    if names:
+        raise ValueError(
+            f"{getattr(fn, '__name__', 'The function')}() takes "
+            f"{', '.join(names)} as keyword-only, but a WebRTC endpoint passes "
+            "its inputs by position. Make them ordinary parameters."
+        )
+    return params
+
+
 def api_stream(
     fn: Callable,
     *,
@@ -351,11 +651,14 @@ def api_stream(
 
     audio_video = _is_a(fn, (AudioVideoStreamHandler, AsyncAudioVideoStreamHandler))
     pack_sent = None
+    taken: list[str] = []
+    emitting: list[str] = []
+    takes = ""
     # What the endpoint is named after and its hints are read from
     hinted = fn.fn if isinstance(fn, ReplyOnPause) else fn
     if isinstance(fn, ReplyOnPause):
         # Its generator function takes the audio, then the other inputs
-        params = utils.get_function_params(fn.fn)
+        params = _input_params(fn.fn)
         returns = _return_types(fn.fn)
     elif _is_a(fn, (StreamHandlerBase,)):
         # A handler class: the media is the parameter of receive() /
@@ -364,11 +667,16 @@ def api_stream(
         receive = getattr(cls, "video_receive", None) or cls.receive
         emit = getattr(cls, "emit", None) or cls.video_emit
         if audio_video:
-            # Audio and video together: the audio methods' hints place the
-            # media, which carries both
-            receive, emit = cls.receive, cls.emit
-        params = [p for p in utils.get_function_params(receive) if p[0] != "self"]
-        returns = _return_types(emit)
+            # The hints of the methods it implements place the media, those
+            # of the audio methods when it implements both
+            taken, emitting = _av_media(fn)
+            receive = cls.receive if "audio" in taken else cls.video_receive
+            emit = None
+            takes = receive.__qualname__
+        params = _input_params(receive, method=True)
+        returns = _return_types(emit) if emit is not None else []
+        if audio_video:
+            returns = _av_returns(cls, emitting)
     elif (sent := _sent_inputs(fn)) is not None:
         # A generator sent the inputs' values: they are named and typed by
         # what it is sent, `Generator[outputs, inputs, None]`
@@ -380,22 +688,36 @@ def api_stream(
         ]
         returns = _return_types(fn)
     else:
-        params = utils.get_function_params(fn)
+        params = _input_params(fn)
         returns = _return_types(fn)
-    # Optional too, as special_args takes `gr.Request | None`: returning None
-    # sends the frame back as it came
-    markers = {
-        VideoFrame: "video",
-        AudioChunk: "audio",
-        VideoFrame | None: "video",
-        AudioChunk | None: "audio",
-    }
+    markers = _MEDIA_HINTS
     media_in = next((i for i, p in enumerate(params) if p[3] in markers), None)
     media_out = next((i for i, t in enumerate(returns) if t in markers), None)
     kinds = {markers[params[media_in][3]]} if media_in is not None else set()
     if media_out is not None:
         kinds.add(markers[returns[media_out]])
-    if len(kinds) != 1:
+    sent_back: list[str] = []
+    if audio_video:
+        expected = "gr.AudioChunk" if "audio" in taken else "gr.VideoFrame"
+        if media_in is None or markers[params[media_in][3]] != (
+            "audio" if "audio" in taken else "video"
+        ):
+            raise ValueError(
+                f"{takes}() marks the media it takes with {expected} on its "
+                "frame parameter."
+            )
+        # With gr.AudioChunk or gr.VideoFrame in the return hint, its emit
+        # methods send their media back; without, they update the other
+        # outputs only
+        sent_back = emitting if media_out is not None else []
+        for kind in emitting:
+            if kind not in taken and kind not in sent_back:
+                raise _no_media_output(
+                    fn,
+                    kind,
+                    "mark it with gr.AudioChunk or gr.VideoFrame in the return hint",
+                )
+    elif len(kinds) != 1:
         raise ValueError(
             "A WebRTC endpoint marks its media with one type hint, gr.VideoFrame "
             "or gr.AudioChunk, among its parameters and/or return values."
@@ -418,6 +740,18 @@ def api_stream(
         }
     else:
         media_schema = {"type": "object", "description": live}
+    media_out_schema = media_schema
+    if audio_video:
+
+        def described(kinds: list[str]) -> dict[str, Any]:
+            return {
+                "type": "object",
+                "description": f"live {' and '.join(kinds)} over WebRTC (a "
+                "MediaStream in @gradio/client)",
+            }
+
+        media_schema = described(taken)
+        media_out_schema = described(sent_back)
     # The media has no default: the client sends it (or a file)
     params = [
         (name, False, None, hint) if i == media_in else (name, has_default, d, hint)
@@ -434,7 +768,7 @@ def api_stream(
     outputs = [
         Api(
             None,
-            media_schema if i == media_out else python_type_to_json_schema(hint),
+            media_out_schema if i == media_out else python_type_to_json_schema(hint),
             f"output {i}",
         )
         for i, hint in enumerate(returns)
@@ -458,6 +792,7 @@ def api_stream(
         postprocess=False,
         api_name=api_name or getattr(hinted, "__name__", None),
         api_description=api_description,
+        output_media=sent_back if audio_video else None,
         # Documented so that clients can call it with named arguments; the MCP
         # tools list it only if a client can call it once with a file
         api_visibility="public",
@@ -810,6 +1145,7 @@ def transport_event(
     preprocessed_inputs: list | None = None,
     pack_sent: Callable | None = None,
     once: bool = True,
+    output_media: list[str] | None = None,
     **kwargs: Any,
 ) -> tuple[BlockFunction, int]:
     """
@@ -836,6 +1172,15 @@ def transport_event(
         raise AttributeError("Cannot add a WebRTC stream outside of a Blocks.")
     mode = _mode(media_in, media_out)
     _check_fn(fn, mode, modality)
+    _check_params(fn, inputs)
+    emitting: list[str] | None = None
+    if _is_a(fn, (AudioVideoStreamHandler, AsyncAudioVideoStreamHandler)):
+        input_media, emitting = _av_media(fn)
+        if output_media is None:
+            output_media = emitting if media_out is not None else []
+    else:
+        input_media = _media_kinds(modality) if media_in is not None else []
+        output_media = _media_kinds(modality) if media_out is not None else []
     check_turn(options.rtc_configuration, "gr.WebRTCOptions")
     check_video_bitrate(options.video_bitrate)
     output_every = options.output_every
@@ -1035,8 +1380,10 @@ def transport_event(
         if is_handler_class or sends_to_generator
         else list(inspect.signature(fn).parameters.values())
     )
+    names = (
+        [p.name for p in utils.get_positional_input_parameters(fn)] if params else []
+    )
     if params and media_in and modality == "video":
-        names = [p[0] for p in utils.get_function_params(fn)]
         if media_in >= len(names):
             raise ValueError(
                 f"{getattr(fn, '__name__', 'The function')}() gets the stream's "
@@ -1046,11 +1393,18 @@ def transport_event(
         ordered = [p for p in params if p.name == names[media_in]] + [
             p for p in params if p.name != names[media_in]
         ]
+        # Moved first, where a default could make the signature invalid; the
+        # frames always come
+        media_param = ordered[0]
     else:
         ordered = params
+        media_param = None
 
     var_args = [p for p in params if p.kind is p.VAR_POSITIONAL]
-    fixed = [p for p in ordered if p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)]
+    # Keyword-only parameters keep their defaults, as in an event
+    fixed = [
+        p for p in ordered if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+    ]
 
     def in_fn_order(args: list[Any] | tuple[Any, ...]) -> list:
         by_name = dict(zip((p.name for p in fixed), args, strict=False))
@@ -1149,7 +1503,15 @@ def transport_event(
     if not is_handler_class and not sends_to_generator:
         wrapper = cast(Any, handler)
         wrapper.__signature__ = inspect.Signature(
-            [p.replace(kind=p.POSITIONAL_ONLY, default=p.empty) for p in fixed]
+            [
+                # special_args knows gr.Progress and gr.Cache by their defaults
+                # and fills in the defaults of parameters without an input
+                p.replace(
+                    kind=p.POSITIONAL_ONLY,
+                    default=p.empty if p is media_param else p.default,
+                )
+                for p in fixed
+            ]
             + var_args
         )
         wrapper.__annotations__ = utils.get_type_hints(fn)
@@ -1180,6 +1542,9 @@ def transport_event(
         handler=cast(Any, handler),
         mode=mode,
         modality=modality,
+        input_media=input_media,
+        output_media=output_media,
+        emitting=emitting,
         time_limit=time_limit,
         on_time_limit=on_time_limit,
         allow_extra_tracks=options.allow_extra_tracks,
@@ -1242,26 +1607,37 @@ def transport_event(
         event's do."""
         import anyio
 
-        from gradio.helpers import special_args
+        from gradio.streaming.utils import bind_special_args
 
+        bound = bind_special_args(fn, request, token)
         if mode == "receive":
-            args, *_ = special_args(
-                fn, await args_once(request, values, None), request, token=token
-            )
+            args = await args_once(request, values, None)
+            if not names and not var_args:
+                # It takes none of the inputs, and is not passed them, as on
+                # the page (see `_check_params`)
+                args = []
             items: Any = (
-                fn(*args)
+                bound(*args)
                 if inspect.isasyncgenfunction(fn)
-                else utils.SyncToAsyncIterator(fn(*args), limiter=launched().limiter)
+                else utils.SyncToAsyncIterator(bound(*args), limiter=launched().limiter)
             )
             # Audio comes chunk by chunk; the last output is all of it, as
             # the page would have played it
             chunks: list[tuple[int, Any]] = []
             last: list[Any] = [skip()] * len(outputs)
+            # The time limit ends the run here, as on a page, so that audio
+            # still comes back whole: at the limit with on_time_limit="stop",
+            # and with "rejoin" when the queue says so (`Queue.ending`)
+            stops_at = None
+            event_queue = launched()._queue
+            event_id = LocalContext.event_id.get(None)
             try:
                 async for item in items:
                     if isinstance(item, CloseStream):
                         # It ends the stream, as on a page
                         break
+                    if stops_at is None and time_limit and on_time_limit == "stop":
+                        stops_at = time.monotonic() + time_limit
                     out = values_once(item)
                     last = [
                         prev if is_skip(v) else v
@@ -1272,6 +1648,10 @@ def transport_event(
                         if chunk is not None and not is_skip(chunk):
                             chunks.append(chunk)
                     yield outputs_once(out)
+                    if (
+                        stops_at is not None and time.monotonic() >= stops_at
+                    ) or event_queue.ending(event_id):
+                        break
             finally:
                 await items.aclose()
             if len(chunks) > 1:
@@ -1301,9 +1681,6 @@ def transport_event(
         args = await args_once(request, values, media)
         if sends_to_generator:
             # Created, sent this one value and closed, as a stream's would be
-            from gradio.streaming.utils import bind_special_args
-
-            bound = bind_special_args(fn, request, token)
             generator = utils.StreamGenerator(
                 lambda: bound(), is_async=inspect.isasyncgenfunction(fn)
             )
@@ -1313,14 +1690,12 @@ def transport_event(
                 await generator.aclose()
             if result is utils.StreamGenerator.ENDED:
                 result = None
+        elif is_async(fn):
+            result = await bound(*args)
         else:
-            args, *_ = special_args(fn, args, request, token=token)
-            if is_async(fn):
-                result = await fn(*args)
-            else:
-                result = await anyio.to_thread.run_sync(
-                    lambda: fn(*args), limiter=launched().limiter
-                )
+            result = await anyio.to_thread.run_sync(
+                lambda: bound(*args), limiter=launched().limiter
+            )
         yield outputs_once(values_once(result))
 
     async def run_stream(evt: Any, request: Any, *_inputs: Any) -> AsyncIterator[Any]:
@@ -1422,10 +1797,11 @@ def transport_event(
     stream_fn.callable_once = callable_once
     stream_fn.transport = {
         "type": "webrtc",
-        "modality": modality,
         "mode": mode,
         "media_input": media_in,
         "media_output": media_out,
+        "input_media": input_media,
+        "output_media": output_media,
     }
     if options.rtp_params:
         # Applied by the browser to the tracks it sends
