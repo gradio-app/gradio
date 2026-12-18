@@ -1,14 +1,14 @@
 # type: ignore
 import spaces
 import gradio as gr
-import cv2  # type: ignore
+import cv2
 from PIL import Image
 import torch
 import time
 import numpy as np
 import uuid
 
-from transformers import RTDetrForObjectDetection, RTDetrImageProcessor  # type: ignore
+from transformers import RTDetrForObjectDetection, RTDetrImageProcessor
 
 from draw_boxes import draw_bounding_boxes
 
@@ -23,7 +23,7 @@ SUBSAMPLE = 2
 def stream_object_detection(video, conf_threshold):
     cap = cv2.VideoCapture(video)
 
-    video_codec = cv2.VideoWriter_fourcc(*"mp4v")  # type: ignore
+    video_codec = cv2.VideoWriter_fourcc(*"mp4v")
     fps = int(cap.get(cv2.CAP_PROP_FPS))
 
     desired_fps = fps // SUBSAMPLE
@@ -35,7 +35,7 @@ def stream_object_detection(video, conf_threshold):
     n_frames = 0
 
     name = f"output_{uuid.uuid4()}.mp4"
-    segment_file = cv2.VideoWriter(name, video_codec, desired_fps, (width, height))  # type: ignore
+    segment_file = cv2.VideoWriter(name, video_codec, desired_fps, (width, height))
     batch = []
 
     while iterating:
@@ -77,7 +77,7 @@ def stream_object_detection(video, conf_threshold):
             name = f"output_{uuid.uuid4()}.mp4"
             segment_file = cv2.VideoWriter(
                 name, video_codec, desired_fps, (width, height)
-            )  # type: ignore
+            )
 
         iterating, frame = cap.read()
         n_frames += 1

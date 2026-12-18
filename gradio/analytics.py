@@ -97,7 +97,7 @@ def version_check():
                 f"however version {latest_pkg_version} is available, please upgrade. \n"
                 f"--------"
             )
-    except json.decoder.JSONDecodeError:  # type: ignore
+    except json.decoder.JSONDecodeError:
         warnings.warn("unable to parse version details from package URL.")
     except KeyError:
         warnings.warn("package URL does not contain version info.")
@@ -147,12 +147,12 @@ def launched_analytics(blocks: gradio.Blocks, data: dict[str, Any]) -> None:
             y[1] for y in x.targets if y[0] in blocks.blocks
         ]
         inputs_telemetry = inputs_telemetry + [
-            blocks.blocks[int(y)].get_block_name()  # type: ignore
+            blocks.blocks[int(y)].get_block_name()
             for y in x.inputs
             if y in blocks.blocks
         ]
         outputs_telemetry = outputs_telemetry + [
-            blocks.blocks[int(y)].get_block_name()  # type: ignore
+            blocks.blocks[int(y)].get_block_name()
             for y in x.outputs
             if y in blocks.blocks
         ]

@@ -306,7 +306,7 @@ class DeletedFileData(EventData):
 
     def __init__(self, target: Block | None, data: FileDataDict):
         super().__init__(target, data)
-        self.file: FileData = FileData(**data)  # type: ignore
+        self.file: FileData = FileData(**data)
         """
         The file that was deleted, as a FileData object.
         """
@@ -474,7 +474,7 @@ class DownloadData(EventData):
 
     def __init__(self, target: Block | None, data: FileDataDict):
         super().__init__(target, data)
-        self.file: FileData = FileData(**data)  # type: ignore
+        self.file: FileData = FileData(**data)
         """
         The file that was downloaded, as a FileData object.
         """
@@ -614,13 +614,13 @@ class EventListener(str):
             self.event_name,
             self.has_trigger,
             self.config_data,
-            self.show_progress,  # type: ignore
+            self.show_progress,
             self.callback,
             self.trigger_after,
             self.trigger_only_on_success,
             self.trigger_only_on_failure,
             self.doc,
-            self.connection,  # type: ignore
+            self.connection,
             self.event_specific_args,
         )
 
@@ -702,7 +702,7 @@ class EventListener(str):
                 key: A unique key for this event listener to be used in @gr.render(). If set, this value identifies an event as identical across re-renders when the key is identical.
                 validator: Optional validation function to run before the main function. If provided, this function will be executed first with queue=False, and only if it completes successfully will the main function be called. The validator receives the same inputs as the main function, including the same keyword arguments when `inputs_kwargs` is used, so its signature must accept those keyword names. It should return a `gr.validate()` for each input value.
                 eta: An estimate of how long, in seconds, the function takes to run, used for the ETA shown while the event waits in the queue instead of the average of past runs. Can be a number, or a regular (non-async) function that receives the raw input values sent by the client (before preprocessing) and returns a number, e.g. `lambda prompt, steps: steps * 0.2`. Unlike `validator`, it always gets one positional argument per input in order (even when `inputs` is a set or `inputs_kwargs` is used), and `gr.State` inputs arrive as None. File inputs arrive as dicts whose `path` has been checked to be a user upload; if one is not, the function is not called. If it returns None, raises, or takes longer than 1 second, the average of past runs is used.
-                transport: how the media of a stream travels. None (default) sends it through the queue. "webrtc" (or a `gr.WebRTCOptions` with its settings) streams it over a WebRTC peer connection, for real-time audio and video: `.stream()` of a gr.Image, gr.Audio or gr.Video with the component among the inputs sends the camera or microphone to `fn` (and plays what `fn` returns when it is among the outputs too), and another event (or `gr.on`) that has one of them among its outputs, but not among its inputs, streams the media that the generator `fn` yields. The function still takes one value per input and returns one value per output (or, as a generator, is sent them and yields its outputs, see `fn`); the media comes and goes as numpy arrays (an RGB frame, or `(sample_rate, samples)` for audio), so a streamed gr.Image or gr.Audio needs `type="numpy"`. Clients without the page's media (the Python client, curl, MCP) can call the stream once with a file: an image as one frame, or a whole audio file as one chunk. A stream that only sends media runs its generator as a generator event does, and a whole audio stream comes back at the end. A stream with a handler class, or a gr.Video stream, only the page can start. Requires the `webrtc` extra: `pip install "gradio[webrtc]"`.
+                transport: how the media of a stream travels. None (default) sends it through the queue. "webrtc" (or a `gr.WebRTCOptions` with its settings) streams it over a WebRTC peer connection, for real-time audio and video: `.stream()` of a gr.Image, gr.Audio or gr.Video with the component among the inputs sends the camera or microphone to `fn` (and plays what `fn` returns when it is among the outputs too), and another event (or `gr.on`) that has one of them among its outputs, but not among its inputs, streams the media that the generator `fn` yields. Such a generator that takes none of the inputs as parameters is sent their values at each step instead (`value = yield outputs`, from a bare first `yield`), as they are then, so that it follows the inputs while the page changes them, such as the keys pressed in a game. The function still takes one value per input and returns one value per output (or, as a generator, is sent them and yields its outputs, see `fn`); the media comes and goes as numpy arrays (an RGB frame, or `(sample_rate, samples)` for audio), so a streamed gr.Image or gr.Audio needs `type="numpy"`. Clients without the page's media (the Python client, curl, MCP) can call the stream once with a file: an image as one frame, or a whole audio file as one chunk. A stream that only sends media runs its generator as a generator event does, within `time_limit` (checked between the items it yields; with "rejoin", it goes on while nobody waits), and a whole audio stream comes back at the end. A stream with a handler class, or a gr.Video stream, only the page can start. Requires the `webrtc` extra: `pip install "gradio[webrtc]"`.
             """
 
             if fn == "decorator":
@@ -803,7 +803,7 @@ class EventListener(str):
             from gradio.components.base import StreamingInput
 
             if isinstance(block, StreamingInput) and "stream" in block.events:
-                block.check_streamable()  # type: ignore
+                block.check_streamable()
             if isinstance(show_progress, bool):
                 show_progress = "full" if show_progress else "hidden"
 
@@ -1191,7 +1191,7 @@ def on(
 
     reject_dict_inputs(inputs)
     if triggers is None:
-        trigger_inputs = list(inputs or [])  # type: ignore[arg-type]
+        trigger_inputs = list(inputs or [])  # ty: ignore[invalid-argument-type]
         trigger_inputs.extend((inputs_kwargs or {}).values())
         methods = (
             [EventListenerMethod(input, "change") for input in trigger_inputs]
@@ -1339,9 +1339,9 @@ def _on_with_transport(
     # e.g. .stream() puts its component in streaming mode, except gr.Video
     # (as with an event listener's transport=)
     for trigger in triggers:
-        block = trigger.__self__ if trigger.has_trigger else None  # type: ignore[attr-defined]
-        if trigger.callback and not _is_video_stream(block, trigger.event_name):  # type: ignore[attr-defined]
-            trigger.callback(block)  # type: ignore[attr-defined]
+        block = trigger.__self__ if trigger.has_trigger else None  # ty: ignore[missing-attribute]
+        if trigger.callback and not _is_video_stream(block, trigger.event_name):
+            trigger.callback(block)
     return Dependency(None, dep.get_config(), dep_index, fn)
 
 

@@ -8,6 +8,7 @@ import json
 import math
 import re
 import warnings
+from typing import Any
 
 import httpx2
 from gradio import components
@@ -72,7 +73,7 @@ def get_tabular_examples(model_name: str) -> dict[str, list[float]]:
 
 def cols_to_rows(
     example_data: dict[str, list[float | str] | None],
-) -> tuple[list[str], list[list[float]]]:
+) -> tuple[list[str], list[list[float | str]]]:
     headers = list(example_data.keys())
     n_rows = max(len(example_data[header] or []) for header in headers)
     data = []
@@ -181,7 +182,7 @@ def encode_to_base64(r: httpx2.Response) -> str:
         return new_base64
 
 
-def format_ner_list(input_string: str, ner_groups: list[dict[str, str | int]]):
+def format_ner_list(input_string: str, ner_groups: list[dict[str, Any]]):
     if len(ner_groups) == 0:
         return [(input_string, None)]
 

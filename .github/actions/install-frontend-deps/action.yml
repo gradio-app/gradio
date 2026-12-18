@@ -23,7 +23,8 @@ runs:
         version: 10.17.0
     - uses: actions/setup-node@v4
       with:
-        node-version: 24
+        # SSR needs a patched Node, so use the repository's exact CI version.
+        node-version-file: .node-version
         cache: pnpm
         cache-dependency-path: pnpm-lock.yaml
     - name: Install deps

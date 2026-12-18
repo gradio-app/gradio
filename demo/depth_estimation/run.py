@@ -4,7 +4,7 @@ from transformers import DPTFeatureExtractor, DPTForDepthEstimation
 import torch
 import numpy as np
 from PIL import Image
-import open3d as o3d  # type: ignore
+import open3d as o3d
 from pathlib import Path
 
 feature_extractor = DPTFeatureExtractor.from_pretrained("Intel/dpt-large")
@@ -18,11 +18,11 @@ def process_image(image_path):
         Image.Resampling.LANCZOS)
 
     # prepare image for the model
-    encoding = feature_extractor(image, return_tensors="pt")  # type: ignore
+    encoding = feature_extractor(image, return_tensors="pt")
 
     # forward pass
     with torch.no_grad():
-        outputs = model(**encoding)  # type: ignore
+        outputs = model(**encoding)
         predicted_depth = outputs.predicted_depth
 
     # interpolate to original size

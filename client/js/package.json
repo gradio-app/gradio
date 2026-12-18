@@ -36,7 +36,8 @@
 		"clean": "rm -rf dist",
 		"build": "pnpm clean && pnpm bundle && pnpm bundle:browser && pnpm bundle:cdn && pnpm generate_types && pnpm verify_dist",
 		"verify_dist": "node scripts/verify_dist.mjs",
-		"test": "pnpm test:browser && pnpm test:node",
+		"sync:launcher-locales": "node scripts/sync_launcher_locales.mjs",
+		"test": "pnpm sync:launcher-locales --check && pnpm test:browser && pnpm test:node",
 		"test:browser": "vitest run -c vite.config.ts",
 		"test:node": "NODE_NO_WARNINGS=1 TEST_MODE=node vitest run -c vite.config.ts",
 		"preview:browser": "vite dev --mode=preview"

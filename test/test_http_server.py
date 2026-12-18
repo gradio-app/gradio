@@ -28,3 +28,19 @@ class TestStartServer:
             <= http_server.INITIAL_PORT_VALUE + http_server.TRY_NUM_PORTS
         )
         server.close()
+
+    def test_port_zero_returns_the_os_assigned_port(self):
+        io = gr.Interface(lambda x: x, "number", "number")
+        io.favicon_path = None
+        io.config = io.get_config_file()
+        io.show_error = True
+        io.flagging_callback.setup([gr.Number()], io.flagging_dir)
+        io.auth = None
+        app = routes.App.create_app(io)
+
+        _, port, local_path, server = http_server.start_server(app, server_port=0)
+        try:
+            assert port != 0
+            assert urllib.parse.urlparse(local_path).port == port
+        finally:
+            server.close()

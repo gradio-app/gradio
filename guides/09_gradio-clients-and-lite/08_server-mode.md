@@ -100,6 +100,16 @@ app.launch()
 
 Open `http://localhost:7860` and you get your page, which calls the `hello` endpoint through [the Gradio JavaScript client](/guides/getting-started-with-the-js-client).
 
+Because the page connects with the JavaScript client, it also gets the Gradio launcher (`<gradio-launcher>`): a small tab in the bottom-right corner that shows the page's running and queued calls, and after a call, the code to make the same call from Python, JavaScript, cURL or an MCP client. Users can move the tab to the bottom-left corner from its menu if it overlaps page controls. Pass `footer_links=[]` to `launch()` to turn it off for the app, `Client.connect(location.origin, { launcher: false })` to opt out for that client, or hide it in CSS with `gradio-launcher { display: none; }`.
+
+Choose the default corner and keep background calls out of the launcher when connecting your frontend. A visitor's choice of corner is saved for future visits to the app.
+
+```js
+const client = await Client.connect(location.origin, {
+  launcher: { position: "bottom-left", exclude: ["/whoami"] }
+});
+```
+
 ### Why static files?
 
 By default (outside of notebooks), a Gradio app runs in two processes:
@@ -320,7 +330,24 @@ def track(request: gr.Request) -> Generator[gr.VideoFrame, Inputs, None]:
         inputs = yield model(inputs.frame, inputs.prompt)
 ```
 
-A plain `tuple[...]` works too, with parameters named `input_0`, `input_1`, and so on. For full-duplex audio, decorate a handler class from `gradio.streaming` (such as `AsyncStreamHandler`) instead of a function: the hints on its `receive()` and `emit()` mark the media. An `AudioVideoStreamHandler` streams the camera and microphone together, with the same hints on its audio methods. This needs the `webrtc` extra: `pip install "gradio[webrtc]"`.
+Without a media parameter, the generator only sends media to the page, and it is sent the inputs as they are at each frame it yields, so it follows the page while the page changes them (with `job.send_chunk()`, see below). An interactive world model, for example, turns the keys the visitor holds into its next frames:
+
+```python
+class Controls(NamedTuple):
+    keys: list[str]
+
+
+@app.api(name="world", transport="webrtc")
+def world() -> Generator[gr.VideoFrame, Controls, None]:
+    session = start_world()  # once, when the stream starts
+    controls = yield
+    while True:
+        controls = yield session.next_frame(controls.keys)
+```
+
+Called once without the page (from the Python client, curl or MCP), it is sent the inputs of the call at every step and runs until it returns, so a loop like this one never ends there: give it an end if clients may call it that way.
+
+A plain `tuple[...]` works too, with parameters named `input_0`, `input_1`, and so on. For full-duplex audio, decorate a handler class from `gradio.streaming` (such as `AsyncStreamHandler`) instead of a function: the hints on its `receive()` and `emit()` mark the media. An `AudioVideoStreamHandler` streams audio and video: it takes the media of the receive methods it implements, and when the return hint of its `emit()` or `video_emit()` has a `gr.AudioChunk` or `gr.VideoFrame`, it sends back the media of the emit methods it implements (without one, they update the other outputs only). A talking head implements `receive()` for the microphone and `video_emit()` for the video it sends back, and the page sends only its microphone. The hints go on those methods (on the audio ones when it implements both). This needs the `webrtc` extra: `pip install "gradio[webrtc]"`.
 
 ```python
 import numpy as np
@@ -387,7 +414,7 @@ A few things to know:
 - `job.close_stream()` stops the stream after the outputs emitted until then have arrived, and `job.cancel()` stops it at once. The `MediaStream` stays the page's: the stream does not stop its tracks.
 - `stream_every` is the shortest interval between calls of a video function (unset: every frame, up to 30 a second). A function that takes a `gr.AudioChunk` gets `stream_every` seconds of audio per call (0.5 by default).
 - On Hugging Face Spaces, many visitors' browsers reach the app only through a TURN server, so pass `transport=gr.WebRTCOptions(rtc_configuration=...)`, as described in the [WebRTC guide](/guides/object-detection-from-webcam-with-webrtc#deploying-to-hugging-face-spaces). The recommended way there is a function that issues the credentials with each visitor's `gr.OAuthToken`; for signing in, see [Sign in with Hugging Face](#sign-in-with-hugging-face) below. With ZeroGPU, `client.submit()` sends the visitor's ZeroGPU headers with the connection, so the GPU time counts against the visitor's quota.
-- The endpoint is in the app's API info like any other. Only the JavaScript client in a browser can stream to it, with a `MediaStream`; other clients (the Python client, curl, MCP) call it once with a file: an image as one frame for a `gr.VideoFrame` parameter, or an audio file as one chunk for a `gr.AudioChunk` parameter, and get the media it returns back as a file. A generator that only sends media runs as any generator endpoint does, and its audio comes back whole at the end. An endpoint whose function is a handler class streams only from a browser, and returns an error to other callers.
+- The endpoint is in the app's API info like any other. Only the JavaScript client in a browser can stream to it, with a `MediaStream`; other clients (the Python client, curl, MCP) call it once with a file: an image as one frame for a `gr.VideoFrame` parameter, or an audio file as one chunk for a `gr.AudioChunk` parameter, and get the media it returns back as a file. A generator that only sends media runs as any generator endpoint does, within `time_limit` (checked between the items it yields; with `on_time_limit="rejoin"`, it goes on while nobody waits), and its audio comes back whole at the end. An endpoint whose function is a handler class streams only from a browser, and returns an error to other callers.
 
 `client.submit()` handles the protocol for you, so you only need the following if you write your own client. The client joins the queue like any call of the endpoint, with `null` in the media parameter's slot of the data and `{"webrtc_id": ...}` as the `event_data`, where `webrtc_id` is a random id of its own. Once its turn comes (the event's first data message), it gets the RTCPeerConnection configuration from `/gradio_api/webrtc/rtc_configuration` and sends its offer and ICE candidates to `/gradio_api/webrtc/offer`, both with the `webrtc_id` and the client's session hash. The data messages of the event carry one value per output; an output they do not update holds `{"__type__": "update"}`. The client sends the values of the other inputs (without the media) over the stream's data channel as `{"type": "input", "data": [...]}`: once the channel opens (an empty list if there are none; a stream that only sends media to the page starts only then), whenever they change, and when the server asks for them with a `send_input` message. When the event completes with `"stream_ended": false`, the stream handed its turn over at its time limit: join the queue again with a new `webrtc_id` and connect again at the new turn. The connection may close before that completion arrives, so let the completion decide.
 

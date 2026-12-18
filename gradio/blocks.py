@@ -80,7 +80,11 @@ from gradio.exceptions import (
 )
 from gradio.helpers import create_tracker, skip, special_args
 from gradio.i18n import I18n, I18nData
-from gradio.node_server import node_proxy_forwarded_allow_ips, start_node_server
+from gradio.node_server import (
+    get_ssr_unavailable_reason,
+    node_proxy_forwarded_allow_ips,
+    start_node_server,
+)
 from gradio.route_utils import API_PREFIX, MediaStream, slugify
 from gradio.routes import INTERNAL_ROUTES, VERSION, App, Request
 from gradio.state_holder import SessionState, StateHolder
@@ -287,7 +291,7 @@ class Block:
             if hasattr(self, parameter.name):
                 value = getattr(self, parameter.name)
                 if dataclasses.is_dataclass(value):
-                    value = dataclasses.asdict(value)  # type: ignore
+                    value = dataclasses.asdict(value)
                 elif isinstance(value, Block):
                     block_instance = value
                     value = block_instance.get_config()
@@ -632,7 +636,10 @@ def _find_free_port(host: str, start: int, try_count: int = 100) -> int:
     for port in range(start, start + try_count):
         try:
             s = socket.socket()
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            # On Windows SO_REUSEADDR lets bind succeed on a port that another
+            # socket is listening on, so busy ports would look free.
+            if sys.platform != "win32":
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             s.bind((host if host != "0.0.0.0" else "127.0.0.1", port))
             s.close()
             return port
@@ -1128,8 +1135,8 @@ class BlocksConfig:
 
         block_fn = BlockFunction(
             fn,
-            inputs,  # type: ignore
-            outputs,  # type: ignore
+            inputs,
+            outputs,
             preprocess,
             postprocess,
             _id=fn_id,
@@ -1238,7 +1245,7 @@ class BlocksConfig:
         for page_tuple in self.root_block.pages:
             page = page_tuple[0]
             if page not in config["page"]:
-                config["page"][page] = {  # type: ignore
+                config["page"][page] = {
                     "layout": {"id": self.root_block._id, "children": []},
                     "components": [],
                     "dependencies": [],
@@ -1266,7 +1273,7 @@ class BlocksConfig:
         for root_child in layout.get("children", []):
             if isinstance(root_child, dict) and root_child["id"] in self.blocks:
                 block = self.blocks[root_child["id"]]
-                config["page"][block.page]["layout"]["children"].append(root_child)  # type: ignore
+                config["page"][block.page]["layout"]["children"].append(root_child)
 
         blocks_items = list(
             self.blocks.items()
@@ -1275,15 +1282,23 @@ class BlocksConfig:
             block_config = self.config_for_block(_id, rendered_ids, block, renderable)
             if not block_config:
                 continue
-            config["components"].append(block_config)  # type: ignore
-            config["page"][block.page]["components"].append(block._id)  # type: ignore
+            config["components"].append(block_config)
+            config["page"][block.page]["components"].append(block._id)
 
         dependencies = []
         for fn in self.fns.values():
             if renderable is None or fn.rendered_in == renderable:
                 dependency_config = fn.get_config()
+                if fn.launcher_hidden:
+                    dependency_config["launcher_hidden"] = True
+                if fn.launcher_api is not None:
+                    dependency_config["launcher_api"] = fn.launcher_api._id
+                if fn.launcher_message_output is not None:
+                    dependency_config["launcher_message_output"] = (
+                        fn.launcher_message_output
+                    )
                 dependencies.append(dependency_config)
-                config["page"][fn.page]["dependencies"].append(dependency_config["id"])  # type: ignore
+                config["page"][fn.page]["dependencies"].append(dependency_config["id"])
 
         config["dependencies"] = dependencies
         return config
@@ -1476,7 +1491,7 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
         self.predict = None
         self.input_components = None
         self.output_components = None
-        self.__name__ = None  # type: ignore
+        self.__name__ = None
         self.api_mode = None
 
         self.progress_tracking = None
@@ -1603,7 +1618,12 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
                     with block:
                         iterate_over_children(children)
 
-        derived_fields = ["types"]
+        derived_fields = [
+            "types",
+            "launcher_api",
+            "launcher_message_output",
+            "launcher_hidden",
+        ]
 
         with Blocks(theme=config.get("theme", None)) as blocks:
             # ID 0 should be the root Blocks component
@@ -1696,13 +1716,13 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
                     targets = [
                         EventListenerMethod(
                             t.__self__ if t.has_trigger else None,
-                            t.event_name,  # type: ignore
+                            t.event_name,
                         )
                         for t in Blocks.get_event_targets(
                             original_mapping, _targets, trigger
                         )
                     ]
-                dependency = root_block.default_config.set_event_trigger(  # type: ignore
+                dependency = root_block.default_config.set_event_trigger(
                     targets=targets, fn=fn, **dependency
                 )[0]
                 if first_dependency is None:
@@ -1947,7 +1967,7 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
             blocks=self,
             event_id=event_id,
             in_event_listener=in_event_listener,
-            request=request,  # type: ignore
+            request=request,
             state=state,
         )
 
@@ -1987,8 +2007,8 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
             processed_input, progress_index, _, _ = special_args(
                 fn_to_analyze,
                 processed_input,
-                request,  # type: ignore
-                event_data,  # type: ignore
+                request,
+                event_data,
                 component_props=component_props,
                 token=oauth_token,
             )
@@ -2006,7 +2026,7 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
             if inspect.iscoroutinefunction(fn):
                 prediction = await fn(*processed_input)
             else:
-                prediction = await anyio.to_thread.run_sync(  # type: ignore
+                prediction = await anyio.to_thread.run_sync(
                     fn, *processed_input, limiter=self.limiter
                 )
         else:
@@ -2395,7 +2415,7 @@ Received inputs:
                 predictions,
             ]
 
-        self.validate_outputs(block_fn, predictions)  # type: ignore
+        self.validate_outputs(block_fn, predictions)
 
         if block_fn.is_validator_function:
             return list(predictions[: len(block_fn.outputs)])
@@ -2813,7 +2833,7 @@ Received inputs:
                 for o in zip(*preds, strict=False)
             ]
             if root_path is not None:
-                data = processing_utils.add_root_url(data, root_path, None)  # type: ignore
+                data = processing_utils.add_root_url(data, root_path, None)
             data = list(zip(*data, strict=False))
             is_generating, iterator = None, None
         else:
@@ -2957,10 +2977,17 @@ Received inputs:
             else CapacityLimiter(total_tokens=self.max_threads)
         )
 
-    def get_config(self):  # type: ignore[override]
+    def get_config(self):  # ty: ignore[incompatible-method-override]
         return {"type": "column"}
 
     def get_config_file(self) -> BlocksConfigDict:
+        footer_links = getattr(self, "footer_links", [])
+        if self.mode == "server" and (
+            not getattr(self, "run_history", True)
+            or not _components_package.is_installed()
+        ):
+            # The Runs page ships with gradio_components.
+            footer_links = [link for link in footer_links if link != "runs"]
         config: BlocksConfigDict = {
             "version": VERSION,
             "api_prefix": API_PREFIX,
@@ -2980,7 +3007,7 @@ Received inputs:
             "oauth_available": self.space_id is not None and self.expects_oauth,
             "enable_queue": True,  # launch attributes
             "show_error": getattr(self, "show_error", False),
-            "footer_links": getattr(self, "footer_links", []),
+            "footer_links": footer_links,
             "run_history": getattr(self, "run_history", True),
             "is_colab": utils.colab_check(),
             "max_file_size": getattr(self, "max_file_size", None),
@@ -3017,7 +3044,7 @@ Received inputs:
                 else None
             ),
         }
-        config.update(self.default_config.get_config())  # type: ignore
+        config.update(self.default_config.get_config())
         config["connect_heartbeat"] = utils.connect_heartbeat(
             config, self.blocks.values(), self.fns.values()
         )
@@ -3149,19 +3176,52 @@ Received inputs:
                 self.head += "\n" + head_file.read()
 
     def _resolve_ssr_mode(
-        self, ssr_mode: bool | None, disable_when_multi_page: bool = True
+        self,
+        ssr_mode: bool | None,
+        disable_when_multi_page: bool = True,
+        default: bool = True,
     ) -> bool:
+        """
+        Resolves whether to render with SSR. An explicit `ssr_mode` wins, then the
+        GRADIO_SSR_MODE environment variable, then `default`. By default, SSR is only
+        used when a Node release with the latest security fixes is found; otherwise the
+        app silently falls back to client-side rendering. If SSR was explicitly
+        requested, an older Node release is still used (with a warning), and only a
+        missing Node install or SSR build falls back.
+        """
+        if ssr_mode is None and (
+            env_ssr_mode := os.getenv("GRADIO_SSR_MODE", "").strip()
+        ):
+            ssr_mode = env_ssr_mode.lower() == "true"
+        requested = ssr_mode is True
+        if ssr_mode is False or (ssr_mode is None and not default):
+            return False
         if disable_when_multi_page and len(self.config.get("pages", [])) > 1:
+            if requested:
+                warnings.warn(
+                    "SSR mode is not supported with multi-page apps when mounting on a FastAPI app. Disabling SSR mode.",
+                    UserWarning,
+                )
+            return False
+        if os.getenv("GRADIO_LOCAL_DEV_MODE") is not None:
+            # Dev mode renders through the vite dev server, so there's no Node build
+            # to check, and SSR stays opt-in.
+            return requested
+        self.node_path = os.environ.get("GRADIO_NODE_PATH", get_node_path())
+        reason = get_ssr_unavailable_reason(self.node_path)
+        if reason is None:
+            return True
+        if not requested:
+            return False
+        if get_ssr_unavailable_reason(self.node_path, check_version=False) is None:
             warnings.warn(
-                "SSR mode is not supported with multi-page apps when mounting on a FastAPI app. Disabling SSR mode.",
+                f"{reason} Using SSR mode anyway, since it was explicitly requested. "
+                "Upgrade Node to get the latest security fixes.",
                 UserWarning,
             )
-            return False
-        return (
-            ssr_mode
-            if ssr_mode is not None
-            else os.getenv("GRADIO_SSR_MODE", "False").lower() == "true"
-        )
+            return True
+        warnings.warn(f"{reason} Disabling SSR mode.", UserWarning)
+        return False
 
     def launch(
         self,
@@ -3247,7 +3307,7 @@ Received inputs:
             ssl_keyfile_password: If a password is provided, will use this with the ssl certificate for https.
             ssl_verify: If False, skips certificate validation which allows self-signed certificates to be used.
             quiet: If True, suppresses most print statements.
-            footer_links: The links to display in the footer of the app. Accepts a list, where each element of the list must be one of "api", "gradio", "settings", or "runs" corresponding to the API docs, "built with Gradio", the settings page, and the run history page respectively. The "runs" link only appears if `run_history` is True and the browser has at least one saved run for this app. If None, all four links will be shown in the footer. An empty list means that no footer is shown.
+            footer_links: The links to display in the footer of the app. Accepts a list, where each element of the list must be one of "api", "gradio", "settings", or "runs" corresponding to API examples, "built with Gradio", language and session controls, and run history respectively. The footer is a launcher docked in the bottom-right corner of the page, which also shows the session's running events and the code for the last run. If None, all four links will be shown. An empty list means that no footer or launcher is shown.
             run_history: If True, users can review and reload calls from the run history page at /gradio_api/runs. Runs are saved privately in the browser by default; from that page, a user can instead connect a Hugging Face bucket and save future runs there. Browser history is scoped to the logged-in user if the app uses `auth`. If False, nothing is recorded, the run history page is disabled, and any runs previously saved by this app are deleted from the browser. If None, will use the GRADIO_RUN_HISTORY environment variable or default to True.
             allowed_paths: List of complete filepaths or parent directories that gradio is allowed to serve. Must be absolute paths. Warning: if you provide directories, any files in these directories or their subdirectories are accessible to all users of your app. Can be set by comma separated environment variable GRADIO_ALLOWED_PATHS. These files are generally assumed to be secure and will be displayed in the browser when possible.
             blocked_paths: List of complete filepaths or parent directories that gradio is not allowed to serve (i.e. users of your app are not allowed to access). Must be absolute paths. Warning: takes precedence over `allowed_paths` and all other directories exposed by Gradio by default. Can be set by comma separated environment variable GRADIO_BLOCKED_PATHS.
@@ -3261,7 +3321,7 @@ Received inputs:
             max_file_size: The maximum file size in bytes that can be uploaded. Can be a string of the form "<value><unit>", where value is any positive integer and unit is one of "b", "kb", "mb", "gb", "tb". If None, no limit is set.
             enable_monitoring: Enables traffic monitoring of the app through the /monitoring endpoint. By default is None, which enables this endpoint. If explicitly True, will also print the monitoring URL to the console. If False, will disable monitoring altogether.
             strict_cors: If True, prevents external domains from making requests to a Gradio server running on localhost. If False, allows requests to localhost that originate from localhost but also, crucially, from "null". This parameter should normally be True to prevent CSRF attacks but may need to be False when embedding a *locally-running Gradio app* using web components.
-            ssr_mode: If True, the Gradio app will be rendered using server-side rendering mode, which is typically more performant and provides better SEO, but this requires Node 24+ to be installed on the system. If False, the app will be rendered using client-side rendering mode. If None, will use GRADIO_SSR_MODE environment variable or default to False.
+            ssr_mode: If True, the Gradio app will be rendered using server-side rendering mode, which is typically more performant and provides better SEO, but this requires Node to be installed on the system (an older release than the supported Node versions is used with a warning). If False, the app will be rendered using client-side rendering mode. If None, will use the GRADIO_SSR_MODE environment variable if it is set, and otherwise use SSR mode whenever a supported Node release is installed, falling back to client-side rendering if it is not.
             pwa: If True, the Gradio app will be set up as an installable PWA (Progressive Web App). If set to None (default behavior), then the PWA feature will be enabled if this Gradio app is launched on Spaces, but not otherwise.
             i18n: An I18n instance containing custom translations, which are used to translate strings in our components (e.g. the labels of components or Markdown strings). This feature can only be used to translate static text in the frontend, not values in the backend.
             mcp_server: If True, the Gradio app will be set up as an MCP server and documented functions will be added as MCP tools. If None (default behavior), then the GRADIO_MCP_SERVER environment variable will be used to determine if the MCP server should be enabled.
@@ -3341,11 +3401,11 @@ Received inputs:
             self.auth = auth
 
         if self.auth and not callable(self.auth):
-            if any(not authenticable[0] for authenticable in self.auth):  # type: ignore
+            if any(not authenticable[0] for authenticable in self.auth):
                 warnings.warn(
                     "You have provided an empty username in `auth`. Please provide a valid username."
                 )
-            if any(not authenticable[1] for authenticable in self.auth):  # type: ignore
+            if any(not authenticable[1] for authenticable in self.auth):
                 warnings.warn(
                     "You have provided an empty password in `auth`. Please provide a valid password."
                 )
@@ -3475,9 +3535,15 @@ Received inputs:
             self._after_launch(
                 inline, inbrowser, debug, prevent_thread_lock, head_paths
             )
-            return TupleNoPrint((self.server_app, self.local_url, self.share_url))  # type: ignore
+            return TupleNoPrint((self.server_app, self.local_url, self.share_url))
 
-        self.ssr_mode = self._resolve_ssr_mode(ssr_mode, disable_when_multi_page=False)
+        # gr.Server apps have no UI for Node to render: the proxy would only forward
+        # requests to Python (and break WebSocket routes), so SSR stays opt-in there.
+        self.ssr_mode = self._resolve_ssr_mode(
+            ssr_mode,
+            disable_when_multi_page=False,
+            default=self.mode != "server",
+        )
 
         # Resolve num_workers early so we can pre-compute worker ports
         # and pass them to the Node proxy at startup.
@@ -3531,8 +3597,6 @@ Received inputs:
                 # port opens before the proxy's targets exist, and any
                 # traffic that arrives during the startup window receives a
                 # 502 from the proxy (observed on HF Spaces after #13366).
-                from gradio.http_server import INITIAL_PORT_VALUE, TRY_NUM_PORTS
-
                 python_host = server_name or os.getenv(
                     "GRADIO_SERVER_NAME", "127.0.0.1"
                 )
@@ -3545,21 +3609,11 @@ Received inputs:
                 if user_port is None and server_port is not None:
                     user_port = server_port
 
-                preferred_start = (
-                    user_port if user_port is not None else INITIAL_PORT_VALUE
-                )
-
-                # Reserve a free internal port for Python; Node will proxy
-                # non-static traffic here once it starts.
-                python_internal_port = _find_free_port(
-                    python_host, start=preferred_start + 1, try_count=TRY_NUM_PORTS
-                )
-
-                if static_worker_count:
-                    worker_start = python_internal_port + 1
-                    static_worker_ports = [
-                        worker_start + i for i in range(static_worker_count)
-                    ]
+                # Let the OS atomically assign Python an ephemeral port when
+                # uvicorn binds. Scanning from user_port + 1 allowed one app's
+                # hidden backend to claim a second app's explicit public port
+                # during simultaneous launches.
+                python_internal_port = 0
 
                 # Commit Python to the internal port now (so it can bind
                 # without contending with the user-facing port) and stash
@@ -3691,6 +3745,7 @@ Received inputs:
                     ports=worker_ports,
                 )
                 self._static_worker_pool.start()
+                static_worker_ports = self._static_worker_pool.ports
 
                 if not quiet:
                     print(
@@ -3703,6 +3758,8 @@ Received inputs:
             # window in which the proxy port was reachable but every
             # request resolved to a 502 from an unreachable upstream.
             if _pending_node_proxy_kwargs is not None:
+                _pending_node_proxy_kwargs["python_port"] = self.server_port
+                _pending_node_proxy_kwargs["static_worker_ports"] = static_worker_ports
                 self.node_server_name, self.node_process, self.node_port = (
                     start_node_server(
                         **_pending_node_proxy_kwargs,
@@ -3861,7 +3918,7 @@ Received inputs:
             webbrowser.open(link)
 
         self._after_launch(inline, inbrowser, debug, prevent_thread_lock, head_paths)
-        return TupleNoPrint((self.server_app, self.local_url, self.share_url))  # type: ignore
+        return TupleNoPrint((self.server_app, self.local_url, self.share_url))
 
     def _after_launch(
         self,
@@ -3878,7 +3935,7 @@ Received inputs:
             inline = utils.ipython_check()
         if inline:
             try:
-                from IPython.display import HTML, Javascript, display  # type: ignore
+                from IPython.display import HTML, Javascript, display
 
                 if self.share and self.share_url:
                     while not networking.url_ok(self.share_url):
@@ -4007,9 +4064,9 @@ Received inputs:
             )
             analytics_integration = "WandB"
             if self.share_url is not None:
-                wandb.log(  # type: ignore
+                wandb.log(
                     {
-                        "Gradio panel": wandb.Html(  # type: ignore
+                        "Gradio panel": wandb.Html(
                             '<iframe src="'
                             + self.share_url
                             + '" width="'
@@ -4030,9 +4087,9 @@ Received inputs:
             )
             analytics_integration = "MLFlow"
             if self.share_url is not None:
-                mlflow.log_param("Gradio Interface Share Link", self.share_url)  # type: ignore
+                mlflow.log_param("Gradio Interface Share Link", self.share_url)
             else:
-                mlflow.log_param("Gradio Interface Local Link", self.local_url)  # type: ignore
+                mlflow.log_param("Gradio Interface Local Link", self.local_url)
         if self.analytics_enabled and analytics_integration:
             data = {"integration": analytics_integration}
             analytics.integration_analytics(data)

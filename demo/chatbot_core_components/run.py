@@ -1,7 +1,7 @@
 # type: ignore
 import gradio as gr
 import os
-import plotly.express as px  # type: ignore
+import plotly.express as px
 import random
 
 # Chatbot demo with multimodal input (text, markdown, LaTeX, code blocks, image, audio, video, & model3d). Plus shows support for streaming text.
@@ -202,7 +202,7 @@ def bot(history, response_type):
         content = gr.Model3D(get_model3d("Duck.glb"))
     else:
         content = txt
-    msg["content"] = content # type: ignore
+    msg["content"] = content
     history.append(msg)
     return history
 

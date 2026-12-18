@@ -227,12 +227,14 @@ class TestNodeProxyStartupOrdering:
         from gradio import http_server
 
         events: list[str] = []
+        python_kwargs: dict[str, Any] = {}
         node_kwargs: dict[str, Any] = {}
         original_start_server = http_server.start_server
         original_start_node = blocks_mod.start_node_server
 
         def patched_start_server(*args, **kwargs):
             events.append("python_start")
+            python_kwargs.update(kwargs)
             result = original_start_server(*args, **kwargs)
             events.append("python_ready")
             return result
@@ -268,6 +270,8 @@ class TestNodeProxyStartupOrdering:
                 "launch() must pass on_shutdown, or the heartbeat streams stay "
                 "open and shutdown stalls until Node force-closes them."
             )
+            assert python_kwargs["server_port"] == 0
+            assert node_kwargs["python_port"] == demo.server_port
             python_ready_idx = events.index("python_ready")
             node_start_idx = events.index("node_start")
             assert python_ready_idx < node_start_idx, (

@@ -157,7 +157,7 @@ class Sketchpad(components.ImageEditor):
             every=every,
             inputs=inputs,
             show_label=show_label,
-            buttons=buttons,  # type: ignore
+            buttons=buttons,
             container=container,
             scale=scale,
             min_width=min_width,
@@ -241,7 +241,7 @@ class Paint(components.ImageEditor):
             every=every,
             inputs=inputs,
             show_label=show_label,
-            buttons=buttons,  # type: ignore
+            buttons=buttons,
             container=container,
             scale=scale,
             min_width=min_width,
@@ -331,7 +331,7 @@ class ImageMask(components.ImageEditor):
             every=every,
             inputs=inputs,
             show_label=show_label,
-            buttons=buttons,  # type: ignore
+            buttons=buttons,
             container=container,
             scale=scale,
             min_width=min_width,
@@ -407,7 +407,7 @@ class PlayableVideo(components.Video):
         super().__init__(
             value=value,  # type: ignore
             format=format,
-            sources=sources,  # type: ignore
+            sources=sources,
             height=height,
             width=width,
             label=label,
@@ -574,7 +574,7 @@ class Files(components.File):
             render=render,
             key=key,
             preserved_by_key=preserved_by_key,
-            buttons=buttons,  # type: ignore
+            buttons=buttons,
             allow_reordering=allow_reordering,
         )
 
@@ -662,7 +662,7 @@ class Numpy(components.Dataframe):
             show_row_numbers=show_row_numbers,
             show_search=show_search,
             pinned_columns=pinned_columns,
-            buttons=buttons,  # type: ignore
+            buttons=buttons,
             static_columns=static_columns,
             max_chars=max_chars,
         )
@@ -751,7 +751,7 @@ class Matrix(components.Dataframe):
             show_row_numbers=show_row_numbers,
             show_search=show_search,
             pinned_columns=pinned_columns,
-            buttons=buttons,  # type: ignore
+            buttons=buttons,
             static_columns=static_columns,
             max_chars=max_chars,
         )
@@ -815,7 +815,7 @@ class List(components.Dataframe):
             row_count=row_count,  # type: ignore
             row_limits=row_limits,
             col_count=col_count,  # type: ignore
-            column_count=column_count,  # type: ignore
+            column_count=column_count,
             column_limits=column_limits,
             datatype=datatype,
             type=type,
@@ -841,7 +841,7 @@ class List(components.Dataframe):
             show_search=show_search,
             static_columns=static_columns,
             pinned_columns=pinned_columns,
-            buttons=buttons,  # type: ignore
+            buttons=buttons,
             max_chars=max_chars,
         )
 

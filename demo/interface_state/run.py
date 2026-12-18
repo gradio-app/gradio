@@ -1,6 +1,6 @@
 import gradio as gr
 
-def store_message(message: str, history: list[str]):  # type: ignore
+def store_message(message: str, history: list[str]):
     output = {
         "Current messages": message,
         "Previous messages": history[::-1]

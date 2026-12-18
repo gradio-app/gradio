@@ -154,6 +154,9 @@ class BaseReloader(ABC):
         # Copy over the blocks to get new components and events but
         # not a new queue
         demo._queue = self.running_app.blocks._queue
+        if demo._queue is not None:
+            demo._queue.blocks = demo
+        demo.app = self.running_app
         demo.has_launched = True
         demo.max_file_size = self.running_app.blocks.max_file_size
         demo.is_running = True
@@ -173,6 +176,9 @@ class BaseReloader(ABC):
         demo.head_paths = self.get_attribute("head_paths", demo)
         demo.server = self.get_attribute("server", demo)
         demo._set_html_css_theme_variables()
+        self.running_app.api_info = None
+        self.running_app.all_app_info = None
+        self.running_app.page_api_info.clear()
         self.running_app.state_holder.set_blocks(demo)
         for session in self.running_app.state_holder.session_data.values():
             session.blocks_config = copy.copy(demo.default_config)
@@ -197,16 +203,50 @@ class ServerReloader(BaseReloader):
             log("Unexpected undefined blocks in launching app")
             return default_name
         if default_name:
-            if module.__dict__.get(default_name) is not demo:
+            target = module.__dict__.get(default_name)
+            if target is not demo and target is not self.running_app:
                 log(f"'{default_name}' in {module.__name__} is not the launched demo")
             return default_name
         for name, value in module.__dict__.copy().items():
-            if value is demo:
+            if value is demo or value is self.running_app:
                 if name != "demo":
                     log(f"Using '{name}' for demo name")
                 return name
         log(f"Launching demo not found in {module.__name__}. Using 'demo'")
         return "demo"
+
+    def resolve_blocks(self, target: Any) -> "Blocks | None":
+        from gradio.server import Server
+
+        if isinstance(target, Server):
+            if target is self.running_app:
+                return self.running_app.blocks
+            return (
+                target.blocks if target.blocks is not None else target._build_blocks()
+            )
+        return target
+
+    def swap_server_routes(self, server: Any) -> None:
+        from gradio.server import Server
+
+        if (
+            not isinstance(server, Server)
+            or server is self.running_app
+            or not isinstance(self.running_app, Server)
+        ):
+            return
+        user_route_count = getattr(self.running_app, "_user_route_count", None)
+        if user_route_count is None:
+            return
+        server._check_static_mounts()
+        new_routes = list(server.router.routes)
+        start = server._docs_start
+        new_routes[start : start + len(server._docs_routes)] = (
+            self.running_app._docs_routes
+        )
+        self.running_app.router.routes[:user_route_count] = new_routes
+        self.running_app._user_route_count = len(new_routes)
+        self.running_app.openapi_schema = None
 
 
 class SpacesReloader(ServerReloader):
@@ -241,8 +281,10 @@ class SpacesReloader(ServerReloader):
 
     def postrun(self, *_args, **_kwargs):
         NO_RELOAD.set(True)
-        demo = getattr(self.watch_module, self.demo_name)
-        if demo is not self.running_app.blocks:
+        target = getattr(self.watch_module, self.demo_name)
+        demo = self.resolve_blocks(target)
+        if demo is not None and demo is not self.running_app.blocks:
+            self.swap_server_routes(target)
             self.swap_blocks(demo)
             return True
         return False
@@ -311,7 +353,7 @@ def watchfn_spaces(reloader: SpacesReloader):
     if version.parse(spaces_version) < min_version:
         raise RuntimeError(f"Spaces hot-reloading requires `spaces>{min_version}`")
 
-    from spaces.reloading import (  # ty: ignore[unresolved-import] # noqa: I001
+    from spaces.reloading import (  # noqa: I001
         start_reload_server,
     )
 
@@ -400,7 +442,8 @@ def watchfn(reloader: SourceFileReloader) -> None:
     # (e.g., from gr.render) may receive IDs that collide with existing blocks,
     # causing DuplicateBlockError.
     # See https://github.com/gradio-app/gradio/issues/12078
-    demo = getattr(module, reloader.demo_name, None)
+    target = getattr(module, reloader.demo_name, None)
+    demo = reloader.resolve_blocks(target)
     if demo is not None and hasattr(demo, "blocks") and demo.blocks:
         Context.id = max(Context.id, max(demo.blocks.keys()) + 1)
     sys.modules[reloader.watch_module_name] = module
@@ -433,7 +476,13 @@ def watchfn(reloader: SourceFileReloader) -> None:
                 )
                 exec(no_reload_source_code, module.__dict__)
 
-                demo = getattr(module, reloader.demo_name)
+                target = getattr(module, reloader.demo_name)
+                demo = reloader.resolve_blocks(target)
+                if demo is None:
+                    raise RuntimeError(
+                        f"Reloaded '{reloader.demo_name}' has no Blocks to swap."
+                    )
+                reloader.swap_server_routes(target)
                 reloader.swap_blocks(demo)
                 mtimes = {}
             except Exception as error:
@@ -549,7 +598,7 @@ def colab_check() -> bool:
     """
     is_colab = False
     try:  # Check if running interactively using ipython.
-        from IPython.core.getipython import get_ipython  # ty: ignore[unresolved-import]
+        from IPython.core.getipython import get_ipython
 
         from_ipynb = get_ipython()
         if "google.colab" in str(from_ipynb):
@@ -599,7 +648,7 @@ def ipython_check() -> bool:
     """
     is_ipython = False
     try:  # Check if running interactively using ipython.
-        from IPython.core.getipython import get_ipython  # ty: ignore[unresolved-import]
+        from IPython.core.getipython import get_ipython
 
         if get_ipython() is not None:
             is_ipython = True
@@ -654,7 +703,7 @@ def download_if_url(article: str) -> str:
     return article
 
 
-HASH_SEED_PATH = os.path.join(os.path.dirname(gradio.__file__), "hash_seed.txt")  # type: ignore
+HASH_SEED_PATH = os.path.join(os.path.dirname(gradio.__file__), "hash_seed.txt")
 
 
 def get_hash_seed() -> str:
@@ -806,7 +855,7 @@ def get_all_components() -> "list[type[Component] | type[BlockContext]]":
 
     classes_to_check = (
         gr.components.Component.__subclasses__()
-        + gr.blocks.BlockContext.__subclasses__()  # type: ignore
+        + gr.blocks.BlockContext.__subclasses__()
     )
     subclasses = []
     seen = set()
@@ -1582,7 +1631,7 @@ def tex2svg(formula, *_args):
         fig = plt.figure(figsize=(0.01, 0.01))
         fig.text(0, 0, rf"${formula}$", fontsize=fontsize)
         output = BytesIO()
-        fig.savefig(  # type: ignore
+        fig.savefig(
             output,
             dpi=dpi,
             transparent=True,
@@ -1772,7 +1821,7 @@ def diff(old, new):
     def compare_objects(obj1, obj2, path=None):
         if path is None:
             path = []
-        edits = []
+        edits: list[list[Any]] = []
 
         if obj1 == obj2:
             return edits
@@ -2217,7 +2266,7 @@ def get_node_path():
 
     print("Unable to find node install path, falling back to SPA mode.")
     print(
-        "If you wish to use the node backend, please install node 20 and/ or set the path with the GRADIO_NODE_PATH environment variable."
+        "If you wish to use the node backend, please install a supported Node release and/or set the path with the GRADIO_NODE_PATH environment variable."
     )
     return None
 

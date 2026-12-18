@@ -38,6 +38,46 @@ test("refreshing the page while an event runs keeps it running", async ({
 	await expect(total).toHaveValue("Count: 102");
 });
 
+test("Clear session starts over with the initial output and state", async ({
+	page
+}) => {
+	const total = page.getByLabel("Total");
+	await expect(total).toHaveValue("Welcome");
+	await page.getByRole("button", { name: "Add" }).click();
+	await expect(total).toHaveValue("Count: 1");
+	await page.reload();
+	await expect(total).toHaveValue("Count: 1");
+	const launcher = page.locator("gradio-launcher");
+	await launcher.getByRole("button", { name: "Gradio launcher" }).click();
+	await launcher.getByRole("button", { name: "Clear session" }).click();
+	await expect(total).toHaveValue("Welcome");
+	await page.getByRole("button", { name: "Add" }).click();
+	await expect(total).toHaveValue("Count: 1");
+});
+
+test("an embedded app opens its saved runs in the same frame", async ({
+	page
+}) => {
+	await page.setContent(
+		`<iframe src="${page.url()}" width="900" height="640"></iframe>`
+	);
+	const app = page.frameLocator("iframe");
+	await expect(app.getByLabel("Total")).toHaveValue("Welcome");
+	await app.getByRole("button", { name: "Add" }).click();
+	await expect(app.getByLabel("Total")).toHaveValue("Count: 1");
+	const launcher = app.locator("gradio-launcher");
+	await launcher.getByText("Run /add from code").click();
+	await launcher.getByRole("button", { name: "Back", exact: true }).click();
+	await expect(
+		launcher.getByRole("link", { name: /All runs/ })
+	).toHaveAttribute("target", "_self");
+	await launcher.getByRole("link", { name: "Runs", exact: true }).click();
+	await expect(
+		app.getByRole("heading", { name: "Run history (1)" })
+	).toBeVisible();
+	await expect(app.getByText("/add", { exact: true })).toBeVisible();
+});
+
 test("a new tab starts a new session", async ({ page, context }) => {
 	await expect(page.getByLabel("Total")).toHaveValue("Welcome");
 	await page.getByRole("button", { name: "Add" }).click();

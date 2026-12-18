@@ -213,7 +213,7 @@ class Component(ComponentBase, Block):
             initial_value = initial_value.model_dump()
         self.value = move_files_to_cache(
             initial_value,
-            self,  # type: ignore
+            self,
             postprocess=True,
             keep_in_cache=True,
         )
@@ -450,9 +450,9 @@ def get_component_instance(
     if isinstance(comp, str):
         component_obj = component(comp, render=render)
     elif isinstance(comp, dict):
-        name = comp.pop("name")  # type: ignore
+        name = comp.pop("name")
         component_cls = utils.component_or_layout_class(name)
-        component_obj = component_cls(**comp, render=render)  # type: ignore
+        component_obj = component_cls(**comp, render=render)
     elif isinstance(comp, Component):
         component_obj = comp
     else:

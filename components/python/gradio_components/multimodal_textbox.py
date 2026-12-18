@@ -71,7 +71,7 @@ class MultimodalTextbox(FormComponent):
         file_count: Literal["single", "multiple", "directory"] = "single",
         lines: int = 1,
         max_lines: int = 20,
-        placeholder: str | None = None,
+        placeholder: str | I18nData | None = None,
         label: str | I18nData | None = None,
         info: str | I18nData | None = None,
         every: Timer | float | None = None,
@@ -149,7 +149,7 @@ class MultimodalTextbox(FormComponent):
         if microphone_options is None:
             self.microphone_options = MicrophoneOptions()
         elif isinstance(microphone_options, dict):
-            self.microphone_options = MicrophoneOptions(**microphone_options)  # type: ignore
+            self.microphone_options = MicrophoneOptions(**microphone_options)
         else:
             self.microphone_options = microphone_options
         self.file_types = file_types

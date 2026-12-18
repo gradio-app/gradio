@@ -24,7 +24,7 @@ from typing_extensions import TypeIs
 
 if TYPE_CHECKING:
     import pandas as pd
-    import polars as pl  # type: ignore
+    import polars as pl
     from pandas.io.formats.style import Styler
 
     from gradio_components.timer import Timer
@@ -47,7 +47,7 @@ def _is_polars_available():
 
 
 def _import_polars():
-    import polars as pl  # type: ignore
+    import polars as pl
 
     return pl
 
@@ -341,7 +341,7 @@ class Dataframe(Component):
         if isinstance(value, pd.DataFrame):
             return value.empty
         elif _is_styler(value):
-            return value.data.empty  # type: ignore
+            return value.data.empty
         elif isinstance(value, np.ndarray):
             return value.size == 0
         elif _is_polars_available() and isinstance(value, _import_polars().DataFrame):
@@ -379,13 +379,13 @@ class Dataframe(Component):
         if isinstance(value, pd.DataFrame):
             return list(value.columns)
         elif _is_styler(value):
-            return list(value.data.columns)  # type: ignore
+            return list(value.data.columns)
         elif isinstance(value, str):
             return list(pd.read_csv(value).columns)
         elif _is_polars_available() and isinstance(value, _import_polars().DataFrame):
             return list(value.columns)
         elif isinstance(value, dict):
-            return value.get("headers", [])  # type: ignore
+            return value.get("headers", [])
         elif isinstance(value, (list, np.ndarray)):
             return []
         return []
@@ -408,13 +408,13 @@ class Dataframe(Component):
         import pandas as pd
 
         if isinstance(value, dict):
-            return value.get("data", [[]])  # type: ignore
+            return value.get("data", [[]])
         if isinstance(value, (str, pd.DataFrame)):
             if isinstance(value, str):
-                value = pd.read_csv(value)  # type: ignore
+                value = pd.read_csv(value)
             return value.to_dict(orient="split")["data"]
         elif _is_styler(value):
-            df: pd.DataFrame = value.data  # type: ignore
+            df: pd.DataFrame = value.data
             hidden_columns = getattr(value, "hidden_columns", [])
             visible_cols = [
                 i for i, _ in enumerate(df.columns) if i not in hidden_columns
@@ -422,9 +422,8 @@ class Dataframe(Component):
             df = df.iloc[:, visible_cols]
             return df.to_dict(orient="split")["data"]
         elif _is_polars_available() and isinstance(value, _import_polars().DataFrame):
-            df_dict = value.to_dict()  # type: ignore
-            data = list(zip(*df_dict.values()))
-            return data
+            df_dict = value.to_dict()
+            return [list(row) for row in zip(*df_dict.values())]
         elif isinstance(value, (np.ndarray, list)):
             if isinstance(value, np.ndarray):
                 value = value.tolist()
@@ -434,7 +433,7 @@ class Dataframe(Component):
                 if isinstance(value[0], tuple):
                     return [list(v) for v in value]
                 return [[v] for v in value]
-            return value  # type: ignore
+            return value
         else:
             raise ValueError(
                 f"Cannot process value of type {type(value)} in gr.Dataframe"
@@ -461,7 +460,7 @@ class Dataframe(Component):
                 value, [int(c) for c in getattr(value, "hidden_columns", [])]
             )
         elif isinstance(value, dict):
-            return value.get("metadata", None)  # type: ignore
+            return value.get("metadata", None)
         return None
 
     def postprocess(
@@ -516,7 +515,7 @@ class Dataframe(Component):
         return DataframeData(
             headers=headers,
             data=data,
-            metadata=metadata,  # type: ignore
+            metadata=metadata,
         )
 
     def set_auto_datatype(self, value):
@@ -611,7 +610,7 @@ class Dataframe(Component):
     def __extract_metadata(
         df: Styler, hidden_cols: list[int] | None = None
     ) -> dict[str, list[list]]:
-        style_data = df._compute()._translate(None, None)  # type: ignore
+        style_data = df._compute()._translate(None, None)
         cell_styles = style_data.get("cellstyle", [])
         style_dict = {}
         for style in cell_styles:

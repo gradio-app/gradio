@@ -108,8 +108,12 @@
 					isColab || rootUrl.hostname === window.location.hostname
 						? window.location.origin
 						: rootUrl.origin;
+				const prefix =
+					window.gradio_config?.mode === "server"
+						? window.gradio_config.api_prefix
+						: "";
 				script.src = new URL(
-					`${rootPath}/static/js/iframeResizer.contentWindow.min.js`,
+					`${rootPath}${prefix}/static/js/iframeResizer.contentWindow.min.js`,
 					origin
 				).toString();
 				script.async = true;

@@ -7,7 +7,7 @@ class TestHighlightedText:
         postprocess
         """
         component = gr.HighlightedText()
-        value = [
+        value: list[tuple[str, str | float | None]] = [
             ("", None),
             ("Wolfgang", "PER"),
             (" lives in ", None),

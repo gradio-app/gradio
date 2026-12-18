@@ -183,7 +183,7 @@ def render(
     def wrapper_function(fn):
         Renderable(
             fn,
-            inputs,  # type: ignore
+            inputs,
             _triggers,
             concurrency_limit,
             concurrency_id,

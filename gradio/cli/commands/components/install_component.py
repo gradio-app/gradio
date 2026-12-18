@@ -68,19 +68,19 @@ def _get_frontend_dir(directory: Path) -> Path:
     default_frontend_dir = directory / "frontend"
     try:
         pyproject_toml = _pyproject.load(directory / "pyproject.toml")
-        package_name = pyproject_toml["project"]["name"]  # type: ignore
+        package_name = pyproject_toml["project"]["name"]
     except Exception:
         return default_frontend_dir
     try:
         try:
-            module = importlib.import_module(package_name)  # type: ignore
+            module = importlib.import_module(package_name)
         except ImportError:
             # A package that was pip-installed after this process started (as
             # happens during `gradio cc install`) is not importable until the
             # site .pth files are re-processed.
             importlib.invalidate_caches()
             site.main()
-            module = importlib.import_module(package_name)  # type: ignore
+            module = importlib.import_module(package_name)
         from gradio.blocks import BlockContext
         from gradio.components.base import Component
 

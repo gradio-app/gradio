@@ -1,6 +1,7 @@
 import json
 import os
 from inspect import signature as inspect_signature
+from typing import Any
 
 import pytest
 
@@ -363,7 +364,7 @@ class TestLiveSchemaUpdate:
         path = tmp_path / "wf.json"
         path.write_text(_graph_with_subjects(1))
         wf = gr.Workflow(graph=str(path))
-        canvas = next(
+        canvas: Any = next(
             b for b in wf.blocks.values() if b.get_block_name() == "workflowcanvas"
         )
         write_req = Request(
@@ -382,7 +383,7 @@ class TestLiveSchemaUpdate:
         path = tmp_path / "wf.json"
         path.write_text(_graph_with_subjects(1))
         wf = gr.Workflow(graph=str(path))
-        canvas = next(
+        canvas: Any = next(
             b for b in wf.blocks.values() if b.get_block_name() == "workflowcanvas"
         )
         write_req = Request(
@@ -408,7 +409,7 @@ class TestLiveSchemaUpdate:
         path = tmp_path / "wf.json"
         path.write_text(json.dumps(graph))
         wf = gr.Workflow(graph=str(path))
-        canvas = next(
+        canvas: Any = next(
             b for b in wf.blocks.values() if b.get_block_name() == "workflowcanvas"
         )
         manager = wf._api_endpoints
@@ -454,7 +455,7 @@ class TestLiveSchemaUpdate:
         original = _graph_with_subjects(1)
         path.write_text(original)
         wf = gr.Workflow(graph=str(path))
-        canvas = next(
+        canvas: Any = next(
             b for b in wf.blocks.values() if b.get_block_name() == "workflowcanvas"
         )
         write_req = Request(

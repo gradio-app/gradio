@@ -20,7 +20,7 @@ atexit.register(delete_files)
 def process_video(input_video, stream_as_mp4):
     cap = cv2.VideoCapture(input_video)
 
-    video_codec = cv2.VideoWriter_fourcc(*"mp4v") if stream_as_mp4 else cv2.VideoWriter_fourcc(*"x264")  # type: ignore
+    video_codec = cv2.VideoWriter_fourcc(*"mp4v") if stream_as_mp4 else cv2.VideoWriter_fourcc(*"x264")
     fps = int(cap.get(cv2.CAP_PROP_FPS))
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
@@ -30,7 +30,7 @@ def process_video(input_video, stream_as_mp4):
     n_frames = 0
     n_chunks = 0
     name = str(current_dir / f"output_{n_chunks}{'.mp4' if stream_as_mp4 else '.ts'}")
-    segment_file = cv2.VideoWriter(name, video_codec, fps, (width, height))  # type: ignore
+    segment_file = cv2.VideoWriter(name, video_codec, fps, (width, height))
 
     while iterating:
 
@@ -47,7 +47,7 @@ def process_video(input_video, stream_as_mp4):
             name = str(
                 current_dir / f"output_{n_chunks}{'.mp4' if stream_as_mp4 else '.ts'}"
             )
-            segment_file = cv2.VideoWriter(name, video_codec, fps, (width, height))  # type: ignore
+            segment_file = cv2.VideoWriter(name, video_codec, fps, (width, height))
 
         iterating, frame = cap.read()
 

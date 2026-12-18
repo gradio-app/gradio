@@ -58,7 +58,7 @@ def _build(
                 "Your pyproject.toml file does not have a [project] name field!"
             )
         try:
-            importlib.import_module(package_name)  # type: ignore
+            importlib.import_module(package_name)
         except ModuleNotFoundError as e:
             raise ValueError(
                 f"Your custom component package ({package_name}) is not installed! "

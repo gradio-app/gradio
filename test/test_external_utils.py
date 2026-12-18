@@ -79,7 +79,7 @@ def test_create_endpoint_fn_signature():
         "summary": "Find pet by ID and status",
     }
     fn = create_endpoint_fn("/pet/{petId}", "get", operation, "http://api.example.com")
-    sig = fn.__signature__  # type: ignore
+    sig = fn.__signature__
     assert [p.name for p in sig.parameters.values()][:2] == ["petId", "status"]
 
 

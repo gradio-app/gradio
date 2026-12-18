@@ -83,7 +83,7 @@ with gr.Blocks() as demo:
             ],
             headers=["One", "Two", "Three"],
             wrap=True,
-            datatype=["markdown", "markdown", "html"],  # type: ignore
+            datatype=["markdown", "markdown", "html"],
             interactive=True,
         )
         btn = gr.Button("Run")

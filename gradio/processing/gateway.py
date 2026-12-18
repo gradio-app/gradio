@@ -249,6 +249,7 @@ class Pool:
         self.group_limits: dict[str, int] = {}
         self.expected = 1
         self.autoscaler: Any = None
+        self.replace_server_routes: Callable[[list], None] | None = None
 
     @property
     def primary(self) -> Link:
@@ -402,7 +403,7 @@ class Pool:
             render, fn_settings, blocks_config.blocks, self.close_stream
         )
         for fn_id, fn in table.items():
-            fn.rendered_in_id = render_id  # type: ignore[attr-defined]
+            fn.rendered_in_id = render_id
             limit = fn.concurrency_limit
             limit = queue.default_concurrency_limit if limit == "default" else limit
             if limit is not None:
@@ -437,17 +438,22 @@ class Pool:
         its limit, which adds up the processes (see `scale_limits`). None
         when the stream has no process yet."""
         placement = self.placements.get(event._id)
+        # A stream called once is not placed, but its process holds its slot
+        own = (
+            placement.link
+            if placement is not None
+            else next((link for link in self.links if event._id in link.held), None)
+        )
         limit = self.process_limit(event.fn)
         group = self.blocks._queue.event_queue_per_concurrency_id.get(
             event.concurrency_id
         )
-        if placement is None or limit is None or group is None:
+        if own is None or limit is None or group is None:
             return None
 
         def full(link: Link) -> bool:
             return link.slot(event.concurrency_id, limit)._value <= 0
 
-        own = placement.link
         with self.lock:
             nowhere = all(full(link) for link in self.serving() or self.links)
             if own.draining and group.queue and not nowhere:
@@ -681,6 +687,8 @@ class Pool:
                 from gradio.utils import get_upload_folder
 
                 description = protocol.unpack_files(description, get_upload_folder())
+            if "server_routes" in description and self.replace_server_routes:
+                self.replace_server_routes(description["server_routes"])
             configure(self.blocks, description)
             reassign_pending_event_fns(self.blocks)
             self.fingerprint = description["fingerprint"]
@@ -688,25 +696,21 @@ class Pool:
             self.group_limits.clear()
             self.scale_limits()
             app = self.blocks.app
+            app.api_info = None
+            app.all_app_info = None
+            app.page_api_info.clear()
             for session in app.state_holder.session_data.values():
                 session.blocks_config = copy.copy(self.blocks.default_config)
         self.blocks.app.reload_error_message = error
-        self.blocks.app.change_type = change_type  # type: ignore[assignment]
+        self.blocks.app.change_type = change_type  # ty: ignore[invalid-assignment]
         self.blocks.app.change_count += 1
 
     def deliver(self, message: tuple) -> None:
         from gradio.server_messages import LogMessage, ProgressMessage
 
         kind, event_id, data = message
-        queue = self.blocks._queue
-        if kind == "log":
-            queue.dispatch_event_message(event_id, LogMessage(**data))
-            return
-        for job in queue.active_jobs:
-            for event in job or []:
-                if event._id == event_id:
-                    event.progress = ProgressMessage(**data)
-                    event.progress_pending = True
+        message_class = LogMessage if kind == "log" else ProgressMessage
+        self.blocks._queue.dispatch_event_message(event_id, message_class(**data))
 
     def status(self) -> dict:
         return {
@@ -830,7 +834,7 @@ async def forward_event(
         output = await link.call(
             "event",
             {
-                "fn_index": fn.fn._fn_id,  # type: ignore[union-attr]
+                "fn_index": fn.fn._fn_id,  # ty: ignore[missing-attribute]
                 "validator": fn.is_validator_function,
                 "body": sent_body,
                 "client_state": protocol.portable_client_state(client_state),
@@ -844,6 +848,7 @@ async def forward_event(
                 "root_path": root_path,
                 "probe_cache": probing,
                 "concurrency_limit": pool.process_limit(fn),
+                "ending": pool.blocks._queue.ending(queue_event_id),
             },
         )
         actions = output.pop("event_actions", None)
@@ -890,8 +895,8 @@ async def forward_event(
         pool.finished(link, counted_id, success=True)
         pool.check_drained(link)
     if body.event_id is not None and run.keeps:
-        app.iterators[body.event_id] = (  # type: ignore[assignment]
-            RemoteIterator(link, body.event_id) if has_iterator else None
+        app.iterators[body.event_id] = (
+            RemoteIterator(link, body.event_id) if has_iterator else None  # ty: ignore[invalid-assignment]
         )
     if client_state is not None and output.get("state"):
         sealer = get_sealer()
@@ -954,9 +959,9 @@ def make_stub(fn_id: int, generator: bool = False, cached: bool = False):
         def stub(*_args):
             pass
 
-    stub._fn_id = fn_id  # type: ignore[attr-defined]
+    stub._fn_id = fn_id  # ty: ignore[invalid-assignment]
     if cached:
-        stub.cache = None  # type: ignore[attr-defined]
+        stub.cache = None  # ty: ignore[invalid-assignment]
     return stub
 
 
@@ -1064,7 +1069,7 @@ def app_block(component: dict) -> Any:
         render=False,
     )
     state._id = component["id"]
-    state.app_config = component  # type: ignore[attr-defined]
+    state.app_config = component  # ty: ignore[missing-attribute]
     return state
 
 
@@ -1081,12 +1086,12 @@ def configure(blocks: Blocks, description: dict) -> None:
         description["fn_settings"],
         app_blocks,
         # Looked up when called: the pool is created after the first configure
-        lambda event_id: blocks._process_pool.close_stream(event_id),  # type: ignore[attr-defined]
+        lambda event_id: blocks._process_pool.close_stream(event_id),  # ty: ignore[missing-attribute]
     )
     blocks.default_config.fn_id = max(blocks.fns, default=-1) + 1
     blocks.app_id = config["app_id"]
-    blocks._state_fingerprint = description["fingerprint"]  # type: ignore[attr-defined]
-    blocks._custom_component_locations = description["custom_components"]  # type: ignore[attr-defined]
+    blocks._state_fingerprint = description["fingerprint"]  # ty: ignore[missing-attribute]
+    blocks._custom_component_locations = description["custom_components"]  # ty: ignore[missing-attribute]
     if config.get("mode"):
         blocks.mode = config["mode"]
     if config.get("pages"):
@@ -1106,8 +1111,8 @@ def configure(blocks: Blocks, description: dict) -> None:
             or api_info[(None, bool(all_endpoints))]
         )
 
-    blocks.get_config_file = get_config_file  # type: ignore[method-assign]
-    blocks.get_api_info = get_api_info  # type: ignore[method-assign]
+    blocks.get_config_file = get_config_file  # ty: ignore[invalid-assignment]
+    blocks.get_api_info = get_api_info
     serve_as_is(blocks, description)
 
 
@@ -1117,7 +1122,7 @@ def serve_as_is(blocks: Blocks, description: dict) -> None:
     blocks.config = blocks.get_config_file()
     blocks.theme_css = description["theme_css"]
     if blocks.config.get("i18n_translations"):
-        blocks.i18n_instance = SimpleNamespace(  # type: ignore[assignment]
+        blocks.i18n_instance = SimpleNamespace(  # ty: ignore[invalid-assignment]
             translations_dict=blocks.config["i18n_translations"]
         )
 
@@ -1140,10 +1145,10 @@ def build(bootstrap: dict) -> Blocks:
     configure(blocks, bootstrap)
     blocks.delete_cache = bootstrap["delete_cache"]
     blocks.proxy_urls = set(bootstrap["proxy_urls"])
-    blocks._expects_oauth = bootstrap["expects_oauth"]  # type: ignore[attr-defined]
+    blocks._expects_oauth = bootstrap["expects_oauth"]
     pool = Pool(blocks, bootstrap["fingerprint"], bootstrap["session_capacity"])
     pool.expected = bootstrap["replicas"]
-    blocks._process_pool = pool  # type: ignore[attr-defined]
+    blocks._process_pool = pool
     return blocks
 
 
@@ -1174,7 +1179,7 @@ def process_alive(pid: int) -> bool:
         # os.kill(pid, 0) sends Ctrl+C on Windows rather than checking
         import ctypes
 
-        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        kernel32 = ctypes.windll.kernel32
         handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
         if not handle:
             return False
@@ -1251,7 +1256,8 @@ def add_forwarded_routes(
 
     from fastapi import Depends, HTTPException
     from fastapi.routing import APIRoute
-    from starlette.routing import Mount, WebSocketRoute
+    from starlette.routing import Mount, WebSocketRoute, request_response
+    from starlette.staticfiles import StaticFiles
 
     from gradio.processing.proxy import (
         METHODS,
@@ -1329,30 +1335,63 @@ def add_forwarded_routes(
             dependencies=[Depends(login_check)],
         )
     )
-    for kind, path, data in bootstrap["server_routes"]:
-        if kind == "http":
-            routes.append(APIRoute(path, to_app, methods=data, include_in_schema=False))
-        elif kind == "static":
-            static_files, name = data
-            mount = Mount if path else RootStaticMount
-            routes.append(mount(path, app=static_files, name=name))
-        elif kind == "websocket":
-            routes.append(WebSocketRoute(path, websocket_to_app))
-        else:
-            routes.append(
-                APIRoute(
-                    path.rstrip("/") + "/{rest:path}",
-                    to_app,
-                    methods=METHODS,
-                    include_in_schema=False,
+
+    def build_server_routes(entries):
+        routes = []
+        for kind, path, data in entries:
+            if kind == "http":
+                routes.append(
+                    APIRoute(path, to_app, methods=data, include_in_schema=False)
                 )
-            )
+            elif kind in ("static", "static_config", "static_proxy"):
+                if kind == "static":
+                    static_files, name = data
+                elif kind == "static_config":
+                    name = data["name"]
+                    static_files = StaticFiles(
+                        directory=data["directory"],
+                        packages=[
+                            tuple(p) if isinstance(p, list) else p
+                            for p in data["packages"] or []
+                        ],
+                        html=data["html"],
+                        follow_symlink=data["follow_symlink"],
+                        check_dir=False,
+                    )
+                else:
+                    static_files, name = request_response(to_app), data
+                mount = Mount if path else RootStaticMount
+                routes.append(mount(path, app=static_files, name=name))
+            elif kind == "websocket":
+                routes.append(WebSocketRoute(path, websocket_to_app))
+            else:
+                routes.append(
+                    APIRoute(
+                        path.rstrip("/") + "/{rest:path}",
+                        to_app,
+                        methods=METHODS,
+                        include_in_schema=False,
+                    )
+                )
+        return routes
+
     for router in gateway_routers:
         count = len(app.router.routes)
         app.include_router(router)
         routes[:0] = app.router.routes[count:]
         del app.router.routes[count:]
-    app.router.routes[:0] = routes
+    start = len(routes)
+    user_routes = build_server_routes(bootstrap["server_routes"])
+    end = start + len(user_routes)
+    app.router.routes[:0] = routes + user_routes
+
+    def replace_server_routes(entries):
+        nonlocal end
+        updated = build_server_routes(entries)
+        app.router.routes[start:end] = updated
+        end = start + len(updated)
+
+    pool.replace_server_routes = replace_server_routes
     app.router.routes.append(
         APIRoute("/{path:path}", to_app, methods=METHODS, include_in_schema=False)
     )
@@ -1377,17 +1416,17 @@ def adopt_environment(env: dict[str, str], cwd: str) -> None:
     for name in ("route_utils", "mcp", "screen_recording_utils"):
         module = sys.modules.get(f"gradio.{name}")
         if module is not None:
-            module.DEFAULT_TEMP_DIR = temp_dir  # type: ignore[attr-defined]
+            module.DEFAULT_TEMP_DIR = temp_dir  # ty: ignore[missing-attribute]
     port = int(os.getenv("GRADIO_SERVER_PORT", "7860"))
     server_name = os.getenv("GRADIO_SERVER_NAME", "127.0.0.1")
     if (module := sys.modules.get("gradio.http_server")) is not None:
-        module.INITIAL_PORT_VALUE = port  # type: ignore[attr-defined]
-        module.TRY_NUM_PORTS = int(os.getenv("GRADIO_NUM_PORTS", "100"))  # type: ignore[attr-defined]
-        module.LOCALHOST_NAME = server_name  # type: ignore[attr-defined]
+        module.INITIAL_PORT_VALUE = port  # ty: ignore[missing-attribute]
+        module.TRY_NUM_PORTS = int(os.getenv("GRADIO_NUM_PORTS", "100"))  # ty: ignore[missing-attribute]
+        module.LOCALHOST_NAME = server_name  # ty: ignore[missing-attribute]
     if (module := sys.modules.get("gradio.node_server")) is not None:
-        module.INITIAL_PORT_VALUE = port  # type: ignore[attr-defined]
-        module.TRY_NUM_PORTS = int(os.getenv("GRADIO_NODE_NUM_PORTS", "100"))  # type: ignore[attr-defined]
-        module.LOCALHOST_NAME = os.getenv("GRADIO_NODE_SERVER_NAME", server_name)  # type: ignore[attr-defined]
+        module.INITIAL_PORT_VALUE = port  # ty: ignore[missing-attribute]
+        module.TRY_NUM_PORTS = int(os.getenv("GRADIO_NODE_NUM_PORTS", "100"))  # ty: ignore[missing-attribute]
+        module.LOCALHOST_NAME = os.getenv("GRADIO_NODE_SERVER_NAME", server_name)  # ty: ignore[missing-attribute]
 
 
 def main(path: str) -> None:
@@ -1411,11 +1450,11 @@ def main(path: str) -> None:
         daemon=True,
     ).start()
     blocks.queue(**bootstrap["queue_kwargs"])
-    blocks._queue.can_start = blocks._process_pool.can_start  # type: ignore[attr-defined]
-    blocks._queue.could_start = blocks._process_pool.could_start  # type: ignore[attr-defined]
-    blocks._queue.frees_slot_for = blocks._process_pool.frees_slot_for  # type: ignore[attr-defined]
-    blocks._queue.end_event = blocks._process_pool.end_event  # type: ignore[attr-defined]
-    pool: Pool = blocks._process_pool  # type: ignore[attr-defined]
+    blocks._queue.can_start = blocks._process_pool.can_start  # ty: ignore[missing-attribute]
+    blocks._queue.could_start = blocks._process_pool.could_start  # ty: ignore[missing-attribute]
+    blocks._queue.frees_slot_for = blocks._process_pool.frees_slot_for  # ty: ignore[missing-attribute]
+    blocks._queue.end_event = blocks._process_pool.end_event  # ty: ignore[missing-attribute]
+    pool: Pool = blocks._process_pool  # ty: ignore[missing-attribute]
     pool.add(
         Link(
             {

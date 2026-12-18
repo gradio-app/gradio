@@ -74,7 +74,7 @@ def to_binary(x: str | dict) -> bytes:
             base64str = client_utils.encode_url_or_file_to_base64(x["path"])
     else:
         base64str = x
-    return base64.b64decode(extract_base64_data(base64str))  # type: ignore
+    return base64.b64decode(extract_base64_data(base64str))
 
 
 def extract_base64_data(x: str) -> str:
@@ -472,7 +472,7 @@ def save_base64_to_cache(
     else:
         file_name = "file"
 
-    full_temp_file_path = str(abspath(temp_dir / file_name))  # type: ignore
+    full_temp_file_path = str(abspath(temp_dir / file_name))
 
     if not Path(full_temp_file_path).exists():
         data, _ = client_utils.decode_base64_to_binary(base64_encoding)
@@ -535,7 +535,7 @@ def move_files_to_cache(
             utils.set_static_paths([payload.path])
 
     def _move_to_cache(d: dict):
-        payload = FileData(**d)  # type: ignore
+        payload = FileData(**d)
         original_url = (
             _get_original_url_from_proxy(payload.url, block.proxy_url)
             if payload.url and block.proxy_url and not postprocess
@@ -675,7 +675,7 @@ async def async_move_files_to_cache(
             utils.set_static_paths([payload.path])
 
     async def _move_to_cache(d: dict):
-        payload = FileData(**d)  # type: ignore
+        payload = FileData(**d)
         original_url = (
             _get_original_url_from_proxy(payload.url, block.proxy_url)
             if payload.url and block.proxy_url and not postprocess
@@ -838,7 +838,7 @@ def audio_to_file(sample_rate, data, filename, format="wav"):
         channels=(1 if len(data.shape) == 1 else data.shape[1]),
     )
     file = audio.export(filename, format=format)
-    file.close()  # type: ignore
+    file.close()
 
 
 def convert_to_16_bit_audio(data):
@@ -953,9 +953,9 @@ def _convert(image, dtype, force_copy=False, uniform=False):
     }
 
     if hasattr(np, "float_"):
-        dtype_range[np.float_] = dtype_range[float]  # type: ignore
+        dtype_range[np.float_] = dtype_range[float]
     if hasattr(np, "bool8"):
-        dtype_range[np.bool8] = dtype_range[np.bool_]  # type: ignore
+        dtype_range[np.bool8] = dtype_range[np.bool_]
 
     def _dtype_itemsize(itemsize, *dtypes):
         """Return first of `dtypes` with itemsize greater than `itemsize`
@@ -1082,7 +1082,7 @@ def _convert(image, dtype, force_copy=False, uniform=False):
     #   `float32` and `float64` arrays through)
 
     if hasattr(np, "obj2sctype"):
-        is_subdtype = np.issubdtype(dtype_in, np.obj2sctype(dtype))  # type: ignore
+        is_subdtype = np.issubdtype(dtype_in, np.obj2sctype(dtype))
     else:
         is_subdtype = np.issubdtype(dtype_in, dtypeobj_out.type)
 
@@ -1095,8 +1095,8 @@ def _convert(image, dtype, force_copy=False, uniform=False):
         imin_in = np.iinfo(dtype_in).min
         imax_in = np.iinfo(dtype_in).max
     if kind_out in "ui":
-        imin_out = np.iinfo(dtype_out).min  # type: ignore
-        imax_out = np.iinfo(dtype_out).max  # type: ignore
+        imin_out = np.iinfo(dtype_out).min
+        imax_out = np.iinfo(dtype_out).max
 
     # any -> binary
     if kind_out == "b":
@@ -1125,27 +1125,27 @@ def _convert(image, dtype, force_copy=False, uniform=False):
 
         if not uniform:
             if kind_out == "u":
-                image_out = np.multiply(image, imax_out, dtype=computation_type)  # type: ignore
+                image_out = np.multiply(image, imax_out, dtype=computation_type)
             else:
                 image_out = np.multiply(
                     image,
-                    (imax_out - imin_out) / 2,  # type: ignore
+                    (imax_out - imin_out) / 2,
                     dtype=computation_type,
                 )
                 image_out -= 1.0 / 2.0
             np.rint(image_out, out=image_out)
-            np.clip(image_out, imin_out, imax_out, out=image_out)  # type: ignore
+            np.clip(image_out, imin_out, imax_out, out=image_out)
         elif kind_out == "u":
-            image_out = np.multiply(image, imax_out + 1, dtype=computation_type)  # type: ignore
-            np.clip(image_out, 0, imax_out, out=image_out)  # type: ignore
+            image_out = np.multiply(image, imax_out + 1, dtype=computation_type)
+            np.clip(image_out, 0, imax_out, out=image_out)
         else:
             image_out = np.multiply(
                 image,
-                (imax_out - imin_out + 1.0) / 2.0,  # type: ignore
+                (imax_out - imin_out + 1.0) / 2.0,
                 dtype=computation_type,
             )
             np.floor(image_out, out=image_out)
-            np.clip(image_out, imin_out, imax_out, out=image_out)  # type: ignore
+            np.clip(image_out, imin_out, imax_out, out=image_out)
         return image_out.astype(dtype_out)
 
     # signed/unsigned int -> float
@@ -1158,13 +1158,13 @@ def _convert(image, dtype, force_copy=False, uniform=False):
         if kind_in == "u":
             # using np.divide or np.multiply doesn't copy the data
             # until the computation time
-            image = np.multiply(image, 1.0 / imax_in, dtype=computation_type)  # type: ignore
+            image = np.multiply(image, 1.0 / imax_in, dtype=computation_type)
             # DirectX uses this conversion also for signed ints
             # if imin_in:
             #     np.maximum(image, -1.0, out=image)
         else:
             image = np.add(image, 0.5, dtype=computation_type)
-            image *= 2 / (imax_in - imin_in)  # type: ignore
+            image *= 2 / (imax_in - imin_in)
 
         return np.asarray(image, dtype_out)
 
@@ -1190,9 +1190,9 @@ def _convert(image, dtype, force_copy=False, uniform=False):
         return _scale(image, 8 * itemsize_in - 1, 8 * itemsize_out - 1)
 
     image = image.astype(_dtype_bits("i", itemsize_out * 8))
-    image -= imin_in  # type: ignore
+    image -= imin_in
     image = _scale(image, 8 * itemsize_in, 8 * itemsize_out, copy=False)
-    image += imin_out  # type: ignore
+    image += imin_out
     return image.astype(dtype_out)
 
 

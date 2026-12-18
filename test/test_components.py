@@ -145,10 +145,10 @@ def test_component_example_payloads(io_components):
         )
         if getattr(c, "data_model", None) and data is not None:
             if issubclass(c.data_model, GradioModel):  # type: ignore
-                data = c.data_model(**data)  # type: ignore
+                data = c.data_model(**data)
             elif issubclass(c.data_model, GradioRootModel):  # type: ignore
-                data = c.data_model(root=data)  # type: ignore
-        c.preprocess(data)  # type: ignore
+                data = c.data_model(root=data)
+        c.preprocess(data)
 
 
 def test_all_io_components_are_pickleable(io_components):

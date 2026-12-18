@@ -10,7 +10,7 @@ def speech_to_text(speech):
     return text
 
 def text_to_sentiment(text):
-    return classifier(text)[0]["label"]  # type: ignore
+    return classifier(text)[0]["label"]
 
 demo = gr.Blocks()
 

@@ -22,7 +22,7 @@ with gr.Blocks() as demo:
         demo.load(
             lambda: gr.Dropdown(
                 choices=["All"]
-                + list({row["function"] for row in data["data"].values()})  # type: ignore
+                + list({row["function"] for row in data["data"].values()})
             ),
             None,
             selected_fn,
@@ -62,9 +62,9 @@ with gr.Blocks() as demo:
         if selected_fn != "All":
             df = df[df["function"] == selected_fn]
         df = df[(df["time"] >= start) & (df["time"] <= end)]
-        df["time"] = pd.to_datetime(df["time"], unit="s")  # type: ignore
+        df["time"] = pd.to_datetime(df["time"], unit="s")
 
-        unique_users = len(df["session_hash"].unique())  # type: ignore
+        unique_users = len(df["session_hash"].unique())
         total_requests = len(df)
         process_time = round(df["process_time"].mean(), 2)
 
@@ -76,7 +76,7 @@ with gr.Blocks() as demo:
             if duration >= 60 * 60 * 3
             else "1m"
         )
-        df = df.drop(columns=["session_hash"])  # type: ignore
+        df = df.drop(columns=["session_hash"])
         assert isinstance(df, pd.DataFrame)  # noqa: S101
         return (
             gr.BarPlot(value=df, x_bin=x_bin, x_lim=[start, end]),

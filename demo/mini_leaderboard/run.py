@@ -86,18 +86,18 @@ def update_table(
     size_query: list,
     query: str,
 ):
-    filtered_df = filter_models(hidden_df, type_query, size_query, precision_query)  # type: ignore
+    filtered_df = filter_models(hidden_df, type_query, size_query, precision_query)
     filtered_df = filter_queries(query, filtered_df)
     df = select_columns(filtered_df, columns)
     return df
 
 def search_table(df: pd.DataFrame, query: str) -> pd.DataFrame:
-    return df[(df["model_name_for_query"].str.contains(query, case=False))]  # type: ignore
+    return df[(df["model_name_for_query"].str.contains(query, case=False))]
 
 def select_columns(df: pd.DataFrame, columns: list) -> pd.DataFrame:
     # We use COLS to maintain sorting
     filtered_df = df[[c for c in COLS if c in df.columns and c in columns]]
-    return filtered_df  # type: ignore
+    return filtered_df
 
 def filter_queries(query: str, filtered_df: pd.DataFrame) -> pd.DataFrame:
     final_df = []
@@ -111,7 +111,7 @@ def filter_queries(query: str, filtered_df: pd.DataFrame) -> pd.DataFrame:
                     final_df.append(temp_filtered_df)
         if len(final_df) > 0:
             filtered_df = pd.concat(final_df)
-            filtered_df = filtered_df.drop_duplicates(  # type: ignore
+            filtered_df = filtered_df.drop_duplicates(
                 subset=["Model", "Precision", "Model sha"]
             )
 
@@ -131,10 +131,10 @@ def filter_models(
     filtered_df = filtered_df.loc[df["Precision"].isin(precision_query + ["None"])]
 
     numeric_interval = pd.IntervalIndex(
-        sorted([NUMERIC_INTERVALS[s] for s in size_query])  # type: ignore
+        sorted([NUMERIC_INTERVALS[s] for s in size_query])
     )
     params_column = pd.to_numeric(df["#Params (B)"], errors="coerce")
-    mask = params_column.apply(lambda x: any(numeric_interval.contains(x)))  # type: ignore
+    mask = params_column.apply(lambda x: any(numeric_interval.contains(x)))
     filtered_df = filtered_df.loc[mask]
 
     return filtered_df
@@ -185,7 +185,7 @@ with demo:
                     )
 
             leaderboard_table = gr.components.Dataframe(
-                value=df[ON_LOAD_COLS],  # type: ignore
+                value=df[ON_LOAD_COLS],
                 headers=ON_LOAD_COLS,
                 datatype=TYPES,
                 elem_id="leaderboard-table",
@@ -196,7 +196,7 @@ with demo:
 
             # Dummy leaderboard for handling the case when the user uses backspace key
             hidden_leaderboard_table_for_search = gr.components.Dataframe(
-                value=invisible_df[COLS],  # type: ignore
+                value=invisible_df[COLS],
                 headers=COLS,
                 datatype=TYPES,
                 visible=False,

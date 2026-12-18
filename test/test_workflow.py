@@ -4,6 +4,7 @@ import runpy
 import tempfile
 import warnings
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -126,7 +127,7 @@ class TestConstruction:
         )
         namespace = runpy.run_path(str(script))
         wf = namespace["workflow"]
-        canvas = next(
+        canvas: Any = next(
             b for b in wf.blocks.values() if b.get_block_name() == "workflowcanvas"
         )
 
@@ -460,7 +461,7 @@ class TestWriteAccess:
 class TestSaveWorkflowGating:
     def _save_fn(self, tmp_path):
         wf = Workflow(graph=str(tmp_path / "wf.json"))
-        canvas = next(
+        canvas: Any = next(
             b for b in wf.blocks.values() if b.get_block_name() == "workflowcanvas"
         )
         return canvas.save_workflow
@@ -853,7 +854,7 @@ class TestCallModelValidation:
         fake_inference.return_value.text_generation.return_value = "hello"
 
         fake_hf = types.ModuleType("huggingface_hub")
-        fake_hf.InferenceClient = fake_inference  # type: ignore[attr-defined]
+        fake_hf.InferenceClient = fake_inference  # ty: ignore[missing-attribute]
         monkeypatch.setitem(sys.modules, "huggingface_hub", fake_hf)
 
         result = json.loads(call_model(["owner/model"]))
@@ -1194,7 +1195,7 @@ def test_call_space_forwards_zerogpu_ip_token():
 )
 def test_classify_zerogpu_errors(title, message, expected):
     e = Exception(message)
-    e.title = title  # type: ignore[attr-defined]
+    e.title = title  # ty: ignore[missing-attribute]
     assert _classify_error(e)["error_type"] == expected
 
 

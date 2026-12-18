@@ -59,7 +59,7 @@ def custom_component_locations() -> dict[str, tuple[str, str]]:
         if getattr(module, "__file__", None) and isinstance(template_dir, str):
             locations[cls.get_component_class_id()] = (
                 template_dir,
-                os.path.dirname(os.path.abspath(module.__file__)),  # type: ignore[arg-type]
+                os.path.dirname(os.path.abspath(module.__file__)),  # ty: ignore[missing-union-attribute, no-matching-overload]
             )
     return locations
 
@@ -74,12 +74,15 @@ class RunningEvent:
         session_hash: str | None,
         concurrency_limit: int | None = None,
         lease: bool = False,
+        ending: bool = False,
     ):
         self._id = event_id
         self.session_hash = session_hash
         self.concurrency_limit = concurrency_limit
         self.lease = lease
         self.alive = True
+        # `Queue.ending` of the gateway's queue, for this call
+        self.ending = ending
 
 
 class RemoteEventHandle:
@@ -154,7 +157,9 @@ class Worker:
         self.gateway_kwargs = gateway_kwargs
         self.queue_kwargs = queue_kwargs
         self.auth_dependency: Any = launch_kwargs.get("auth_dependency")
-        self.server_routes = protocol.describe_routes(app) if app is not None else []
+        self.server_routes = (
+            protocol.describe_routes(app.router.routes) if app is not None else []
+        )
         self.gateway_routers = list(getattr(app, "gateway", None) or [])
         self.app = App.create_app(
             blocks,
@@ -174,7 +179,7 @@ class Worker:
         )
         self.http_token = secrets.token_hex(16)
         self.app.add_middleware(
-            GatewayFront,  # type: ignore
+            GatewayFront,
             token=self.http_token,
             worker=self,
         )
@@ -228,6 +233,11 @@ class Worker:
     def forward_message(self, event_id: str, message: EventMessage):
         data = message.model_dump(exclude={"msg", "event_id"})
         self.send((message.msg, event_id, data))
+
+    def ending(self, event_id: str | None) -> bool:
+        """`Queue.ending` for an event running here."""
+        running = self.running.get(event_id or "")
+        return running is not None and running.ending
 
     def event_handle(self, event_id: str | None) -> RemoteEventHandle | None:
         """`Queue.event_handle` for an event running here."""
@@ -427,7 +437,11 @@ class Worker:
         running = None
         if event_id is not None:
             running = RunningEvent(
-                event_id, body.session_hash, p.get("concurrency_limit"), fn.lease
+                event_id,
+                body.session_hash,
+                p.get("concurrency_limit"),
+                fn.lease,
+                p.get("ending", False),
             )
             self.running[event_id] = running
         try:
@@ -614,6 +628,11 @@ class Worker:
         demo._process_worker = self
         try:
             description = self.description()
+            if self.app._user_route_count is not None:
+                entries = self.app.router.routes[: self.app._user_route_count]
+                description["server_routes"] = protocol.describe_routes(
+                    entries, reload=True
+                )
         except Exception as err:  # noqa: BLE001
             print(f"executor='process' could not reload the app: {err}")
             self.send(("reload", None, "error", str(err)))
@@ -623,7 +642,7 @@ class Worker:
     def portable_config(self) -> dict:
         """The config without callables (e.g. a State's delete_callback),
         which the gateway never calls."""
-        config = dict(self.blocks.config)
+        config: dict[str, Any] = dict(self.blocks.config)
         config["components"] = [
             {
                 **component,
@@ -953,7 +972,7 @@ def serve(
     blocks.share_url = share_url
     for key, value in worker.server_attributes.items():
         setattr(blocks, key, value)
-    blocks.server = AppProcessServer(worker, worker.http_port)  # type: ignore[assignment]
+    blocks.server = AppProcessServer(worker, worker.http_port)  # ty: ignore[invalid-argument-type]
     blocks.is_running = True
     return worker.app, local_url, share_url
 

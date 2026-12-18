@@ -1,6 +1,6 @@
 import matplotlib.pyplot as plt
 import numpy as np
-from scipy import signal  # ty: ignore[unresolved-import]
+from scipy import signal
 
 import gradio as gr
 

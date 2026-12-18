@@ -527,8 +527,8 @@ def test_server_routes_come_before_gradio_routes():
 def test_server_websockets_are_relayed():
     pytest.importorskip("websockets")
     from fastapi import WebSocket
-    from websockets.exceptions import InvalidStatus  # ty: ignore[unresolved-import]
-    from websockets.sync.client import connect  # ty: ignore[unresolved-import]
+    from websockets.exceptions import InvalidStatus  # ty: ignore[import-not-found]
+    from websockets.sync.client import connect  # ty: ignore[import-not-found]
 
     app = gr.Server()
 
@@ -841,7 +841,7 @@ def test_custom_component_assets_are_served_by_the_gateway(tmp_path, monkeypatch
         "    TEMPLATE_DIR = 'templates'\n"
     )
     monkeypatch.syspath_prepend(str(tmp_path))
-    from mycomp import MyComp  # ty: ignore[unresolved-import]
+    from mycomp import MyComp  # ty: ignore[import-not-found]
 
     with gr.Blocks() as demo:
         MyComp()
@@ -1043,7 +1043,7 @@ def test_server_middleware_points_to_the_gateway_module():
 
     server = gr.App()
     server.add_middleware(
-        BaseHTTPMiddleware,  # type: ignore[arg-type]
+        BaseHTTPMiddleware,
         dispatch=lambda r, call_next: call_next(r),
     )
 
@@ -1430,7 +1430,7 @@ def test_mcp_server_knows_its_local_url():
         executor="process", prevent_thread_lock=True, mcp_server=True
     )
     try:
-        assert demo.mcp_server_obj._local_url == local_url  # type: ignore[union-attr]
+        assert demo.mcp_server_obj._local_url == local_url  # ty: ignore[missing-union-attribute]
     finally:
         demo.close()
 
@@ -1529,7 +1529,7 @@ def test_custom_component_with_its_own_frontend(tmp_path, monkeypatch):
     (package / "templates" / "component" / "index.js").write_text("export default 2;")
     (package / "__init__.py").write_text(CUSTOM_COMPONENT)
     monkeypatch.syspath_prepend(str(tmp_path))
-    from shout import Shout  # ty: ignore[unresolved-import]
+    from shout import Shout  # ty: ignore[import-not-found]
 
     with gr.Blocks() as demo:
         box = Shout()
@@ -1720,7 +1720,7 @@ def test_app_kwargs_middleware_runs_once(tmp_path, monkeypatch):
 
     (tmp_path / "countmw.py").write_text(COUNTING_MIDDLEWARE)
     monkeypatch.syspath_prepend(str(tmp_path))
-    from countmw import Count  # ty: ignore[unresolved-import]
+    from countmw import Count  # ty: ignore[import-not-found]
 
     demo = gr.Interface(lambda x: x, "textbox", "textbox")
     try:

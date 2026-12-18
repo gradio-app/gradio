@@ -78,7 +78,7 @@ def connect():
             client = Client(local_url)
             yield client
         finally:
-            client.close()  # type: ignore
+            client.close()
             demo.close()
 
     return _connect
@@ -91,6 +91,14 @@ def gradio_temp_dir(monkeypatch, tmp_path):
     """
     monkeypatch.setenv("GRADIO_TEMP_DIR", str(tmp_path))
     return tmp_path
+
+
+@pytest.fixture(autouse=True)
+def disable_default_ssr(monkeypatch):
+    """SSR is on by default when a supported Node is installed, which would start a
+    Node proxy for every launched test app. Tests that need SSR pass ssr_mode=True.
+    """
+    monkeypatch.setenv("GRADIO_SSR_MODE", "false")
 
 
 @pytest.fixture(autouse=True)

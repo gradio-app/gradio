@@ -663,7 +663,7 @@ class Examples:
                         output = await merge_generated_values_into_output(
                             self.outputs,  # type: ignore
                             generated_values,
-                            output,  # type: ignore
+                            output,
                         )
                     if self.batch:
                         output = [value[0] for value in output]
@@ -874,7 +874,7 @@ class Progress(Iterable):
                 index = None
             callback(
                 self.iterables
-                + [TrackedIterable(None, index, total, desc, unit, _tqdm, progress)]  # type: ignore
+                + [TrackedIterable(None, index, total, desc, unit, _tqdm, progress)]
             )
         else:
             return progress
@@ -1008,11 +1008,11 @@ def patch_tqdm() -> None:
         _tqdm.tqdm.__iter__orig__ = _tqdm.tqdm.__iter__  # type: ignore
 
     # Patch
-    _tqdm.tqdm.__init__ = init_tqdm  # type: ignore
-    _tqdm.tqdm.update = update_tqdm  # type: ignore
-    _tqdm.tqdm.close = close_tqdm  # type: ignore
-    _tqdm.tqdm.__exit__ = exit_tqdm  # type: ignore
-    _tqdm.tqdm.__iter__ = iter_tqdm  # type: ignore
+    _tqdm.tqdm.__init__ = init_tqdm
+    _tqdm.tqdm.update = update_tqdm
+    _tqdm.tqdm.close = close_tqdm
+    _tqdm.tqdm.__exit__ = exit_tqdm
+    _tqdm.tqdm.__iter__ = iter_tqdm
 
     if hasattr(_tqdm, "auto") and hasattr(_tqdm.auto, "tqdm"):
         _tqdm.auto.tqdm = _tqdm.tqdm

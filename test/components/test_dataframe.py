@@ -19,7 +19,7 @@ class TestDataframe:
             "headers": ["Name", "Age", "Member"],
             "metadata": None,
         }
-        x_payload = DataframeData(**x_data)  # type: ignore
+        x_payload = DataframeData(**x_data)
         dataframe_input = gr.Dataframe(headers=["Name", "Age", "Member"])
         output = dataframe_input.preprocess(x_payload)
         assert output["Age"][1] == 24  # type: ignore
@@ -69,7 +69,7 @@ class TestDataframe:
             "max_chars": None,
         }
         dataframe_input = gr.Dataframe()
-        output = dataframe_input.preprocess(DataframeData(**x_data))  # type: ignore
+        output = dataframe_input.preprocess(DataframeData(**x_data))
         assert output["Age"][1] == 24  # type: ignore
 
         x_data = {
@@ -77,7 +77,7 @@ class TestDataframe:
             "headers": ["Name", "Age", "Member"],
             "metadata": {"display_value": None, "styling": None},
         }
-        dataframe_input.preprocess(DataframeData(**x_data))  # type: ignore
+        dataframe_input.preprocess(DataframeData(**x_data))
 
         with pytest.raises(ValueError):
             gr.Dataframe(type="unknown")  # type: ignore
@@ -198,7 +198,7 @@ class TestDataframe:
             }
         )
         component = gr.Dataframe(
-            datatype=["date", "date", "number", "number", "bool", "markdown"]  # type: ignore
+            datatype=["date", "date", "number", "number", "bool", "markdown"]
         )
         output = component.postprocess(df).model_dump()
         assert output == {
@@ -231,7 +231,7 @@ class TestDataframe:
                 "date_2": pd.date_range("2022-02-15", periods=2),
             }
         )
-        component = gr.Dataframe(datatype=["date", "date"])  # type: ignore
+        component = gr.Dataframe(datatype=["date", "date"])
         output = component.postprocess(df).model_dump()
         assert output == {
             "headers": list(df.columns),

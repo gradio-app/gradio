@@ -11,14 +11,14 @@ import warnings
 from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import aclosing
 from functools import wraps
-from typing import Any, Literal, Union, cast
+from typing import Any, Literal, cast
 
 from anyio.to_thread import run_sync
 from gradio import routes, utils
 from gradio.blocks import Blocks
 from gradio.components.base import Component, get_component_instance
 from gradio.components.state import State
-from gradio.context import LocalContext
+from gradio.context import LocalContext, get_blocks_context
 from gradio.events import Dependency, EditData, SelectData
 from gradio.helpers import create_examples as Examples  # noqa: N812
 from gradio.helpers import skip, special_args, update
@@ -457,7 +457,7 @@ class ChatInterface(Blocks):
             if message["role"] == "user":
                 for content in message["content"]:
                     if content["type"] == "text":
-                        title += content["text"]  # type: ignore
+                        title += content["text"]
                         found = True
                     else:
                         title += "📎 "
@@ -554,6 +554,8 @@ class ChatInterface(Blocks):
 
         submit_fn = self._stream_fn if self.is_generator else self._submit_fn
 
+        context = get_blocks_context()
+        existing_fns = set(context.fns) if context else set()
         submit_wrapped = self._api_wrapper(self.fn, submit_fn)
         # To not conflict with the api_name
         submit_wrapped.__name__ = "_submit_fn"
@@ -571,12 +573,8 @@ class ChatInterface(Blocks):
             "inputs": [self.saved_input, self.chatbot_state] + self.additional_inputs,
             "outputs": [self.null_component, self.chatbot] + self.additional_outputs,
             "api_visibility": "undocumented",
-            "concurrency_limit": cast(
-                Union[int, Literal["default"], None], self.concurrency_limit
-            ),
-            "show_progress": cast(
-                Literal["full", "minimal", "hidden"], self.show_progress
-            ),
+            "concurrency_limit": self.concurrency_limit,
+            "show_progress": self.show_progress,
         }
         save_fn_kwargs = {
             "fn": self._save_conversation,
@@ -599,7 +597,7 @@ class ChatInterface(Blocks):
             validator=self.validator,
         )
 
-        submit_event = user_submit.then(  # The reason we do this outside of the submit_fn is that we want to update the chatbot UI with the user message immediately, before the submit_fn is called
+        submit_event = user_submit.success(  # The reason we do this outside of the submit_fn is that we want to update the chatbot UI with the user message immediately, before the submit_fn is called
             self._append_message_to_history,
             [self.saved_input, self.chatbot],
             [self.chatbot],
@@ -616,19 +614,23 @@ class ChatInterface(Blocks):
         ).then(**save_fn_kwargs)
 
         # Creates the "/chat" API endpoint
-        self.fake_api_btn.click(
+        api_event = self.fake_api_btn.click(
             api_fn,
             [self.textbox, self.chatbot_state] + self.additional_inputs,
             [self.api_response, self.chatbot_state] + self.additional_outputs,
             api_name=self.api_name,
             api_description=self.api_description,
             api_visibility=cast(Literal["public", "private"], self.api_visibility),
-            concurrency_limit=cast(
-                Union[int, Literal["default"], None], self.concurrency_limit
-            ),
+            concurrency_limit=self.concurrency_limit,
             postprocess=False,
         )
 
+        if context:
+            context.fns[
+                user_submit["id"]
+            ].launcher_message_output = self.saved_input._id
+
+        textbox_component = MultimodalTextbox if self.multimodal else Textbox
         example_select_event = None
         example_select_runs = False
         if (
@@ -645,10 +647,7 @@ class ChatInterface(Blocks):
                     api_visibility="undocumented",
                 )
                 if not self.cache_examples:
-                    textbox_component = (
-                        MultimodalTextbox if self.multimodal else Textbox
-                    )
-                    example_select_event = example_select_event.then(
+                    example_select_event = example_select_event.success(
                         utils.async_lambda(
                             lambda: textbox_component(
                                 submit_btn=False,
@@ -678,7 +677,7 @@ class ChatInterface(Blocks):
                 api_visibility="undocumented",
                 queue=False,
             )
-            .then(
+            .success(
                 self._append_message_to_history,
                 [self.saved_input, self.chatbot_state],
                 [self.chatbot],
@@ -686,9 +685,19 @@ class ChatInterface(Blocks):
                 queue=False,
             )
             .then(
-                lambda: update(interactive=False, placeholder=""),
+                # Shows the Stop button here, not on the retry trigger, so that
+                # a retry whose first step fails does not leave it up
+                utils.async_lambda(
+                    lambda: textbox_component(
+                        interactive=False,
+                        placeholder="",
+                        submit_btn=False,
+                        stop_btn=self.original_stop_btn,
+                    )
+                ),
                 outputs=[self.textbox],
                 api_visibility="undocumented",
+                queue=False,
             )
             .then(**submit_fn_kwargs)
         )
@@ -703,9 +712,6 @@ class ChatInterface(Blocks):
             events_to_cancel.append(example_select_event)
 
         self._setup_stop_events(
-            event_triggers=[
-                self.chatbot.retry,
-            ],
             events_to_cancel=events_to_cancel,
             after_success=user_submit,
         )
@@ -723,7 +729,7 @@ class ChatInterface(Blocks):
             [self.chatbot],
             [self.chatbot, self.saved_input],
             api_visibility="undocumented",
-        ).then(**submit_fn_kwargs).then(**synchronize_chat_state_kwargs).then(
+        ).success(**submit_fn_kwargs).then(**synchronize_chat_state_kwargs).then(
             **save_fn_kwargs
         )
 
@@ -736,12 +742,21 @@ class ChatInterface(Blocks):
         )
 
         if self.editable:
-            self.chatbot.edit(
+            edit_event = self.chatbot.edit(
                 self._edit_message,
                 [self.chatbot],
                 [self.chatbot, self.chatbot_state, self.saved_input],
                 api_visibility="undocumented",
-            ).then(
+            )
+            # The chatbot already shows the edit, so put back what was there
+            edit_event.failure(
+                lambda history: history,
+                [self.chatbot_state],
+                [self.chatbot],
+                api_visibility="undocumented",
+                queue=False,
+            )
+            edit_event.success(
                 self._append_message_to_history,
                 [self.saved_input, self.chatbot_state],
                 [self.chatbot],
@@ -751,7 +766,7 @@ class ChatInterface(Blocks):
                 lambda: update(interactive=False),
                 outputs=[self.textbox],
                 api_visibility="undocumented",
-            ).success(**submit_fn_kwargs).success(**synchronize_chat_state_kwargs).then(
+            ).success(**submit_fn_kwargs).then(**synchronize_chat_state_kwargs).then(
                 lambda: update(interactive=True),
                 outputs=[self.textbox],
                 api_visibility="undocumented",
@@ -810,9 +825,18 @@ class ChatInterface(Blocks):
             api_visibility="undocumented",
         ).then(**synchronize_chat_state_kwargs)
 
+        if context:
+            # Show one run per model invocation, including retries and edits.
+            # The other callbacks just synchronize the chat UI and its state.
+            for index in context.fns.keys() - existing_fns:
+                event = context.fns[index]
+                if event.fn is submit_wrapped:
+                    event.launcher_api = context.fns[api_event["id"]]
+                elif index != api_event["id"]:
+                    event.launcher_hidden = True
+
     def _setup_stop_events(
         self,
-        event_triggers: list[Callable],
         events_to_cancel: list[Dependency],
         after_success: Dependency,
     ) -> None:
@@ -830,19 +854,6 @@ class ChatInterface(Blocks):
             api_visibility="undocumented",
             queue=False,
         )
-        for event_trigger in event_triggers:
-            event_trigger(
-                utils.async_lambda(
-                    lambda: textbox_component(
-                        submit_btn=False,
-                        stop_btn=self.original_stop_btn,
-                    )
-                ),
-                None,
-                [self.textbox],
-                api_visibility="undocumented",
-                queue=False,
-            )
         for event_to_cancel in events_to_cancel:
             event_to_cancel.then(
                 utils.async_lambda(
@@ -896,7 +907,7 @@ class ChatInterface(Blocks):
         Converts a user message, example message, or response from the chat function to a
         list of MessageDict objects that can be appended to the chat history.
         """
-        message_dicts = []
+        message_dicts: list[Any] = []
         if not isinstance(message, list):
             message = [message]
         for msg in message:
@@ -911,16 +922,16 @@ class ChatInterface(Blocks):
             elif (
                 isinstance(msg, dict) and "content" in msg
             ):  # in MessageDict format already
-                msg["role"] = role  # type: ignore
+                msg["role"] = role
                 message_dicts.append(msg)
             else:  # in MultimodalPostprocess format
                 multimodal_message = {"role": role, "content": []}
-                for x in msg.get("files", []):  # type: ignore
+                for x in msg.get("files", []):
                     if isinstance(x, dict):
                         x = x.get("path")
-                    multimodal_message["content"].append({"path": x})  # type: ignore
-                if msg["text"]:  # type: ignore
-                    multimodal_message["content"].append(msg["text"])  # type: ignore
+                    multimodal_message["content"].append({"path": x})
+                if msg["text"]:
+                    multimodal_message["content"].append(msg["text"])
                 message_dicts.append(multimodal_message)
         return message_dicts
 
@@ -937,7 +948,7 @@ class ChatInterface(Blocks):
         if self.is_async:
             response = await self.fn(*inputs)
         else:
-            response = await run_sync(self.fn, *inputs, limiter=self.limiter)  # type: ignore
+            response = await run_sync(self.fn, *inputs, limiter=self.limiter)
         if self.additional_outputs:
             response, *additional_outputs = response
         else:
@@ -963,7 +974,7 @@ class ChatInterface(Blocks):
         if self.is_async:
             generator = self.fn(*inputs)
         else:
-            generator = await run_sync(self.fn, *inputs, limiter=self.limiter)  # type: ignore
+            generator = await run_sync(self.fn, *inputs, limiter=self.limiter)
             generator = utils.SyncToAsyncIterator(generator, self.limiter)
 
         history = self._append_message_to_history(message, history, "user")
@@ -1081,8 +1092,8 @@ class ChatInterface(Blocks):
         if self.is_async:
             response = await self.fn(*inputs)
         else:
-            response = await run_sync(self.fn, *inputs, limiter=self.limiter)  # type: ignore
-        return self._process_example(message, response)  # type: ignore
+            response = await run_sync(self.fn, *inputs, limiter=self.limiter)
+        return self._process_example(message, response)
 
     async def _examples_stream_fn(
         self,
@@ -1098,7 +1109,7 @@ class ChatInterface(Blocks):
         if self.is_async:
             generator = self.fn(*inputs)
         else:
-            generator = await run_sync(self.fn, *inputs, limiter=self.limiter)  # type: ignore
+            generator = await run_sync(self.fn, *inputs, limiter=self.limiter)
             generator = utils.SyncToAsyncIterator(generator, self.limiter)
         async with aclosing(generator):
             async for response in generator:
@@ -1117,9 +1128,9 @@ class ChatInterface(Blocks):
             return history, "" if not self.multimodal else {"text": "", "files": []}
 
         i = len(history) - 1
-        while i >= 0 and history[i]["role"] == "assistant":  # type: ignore
+        while i >= 0 and history[i]["role"] == "assistant":
             i -= 1
-        while i >= 0 and history[i]["role"] == "user":  # type: ignore
+        while i >= 0 and history[i]["role"] == "user":
             i -= 1
         last_messages = history[i + 1 :]
         last_user_message = ""
@@ -1130,7 +1141,7 @@ class ChatInterface(Blocks):
                 content = msg["content"]
                 for item in content:
                     if item["type"] == "file":
-                        files.append(item["file"])
+                        files.append(item["file"]["path"])
                     elif item["type"] == "text":
                         last_user_message += item["text"]
         return_message = (

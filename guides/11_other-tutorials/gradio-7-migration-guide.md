@@ -6,6 +6,18 @@ This guide covers migration changes for the upcoming Gradio 7 release.
 
 Gradio 7 and its Python client require Python 3.11 or newer. Python 3.10 is no longer supported.
 
+## Server-side rendering is enabled by default with a supported Node release
+
+Gradio 7 uses server-side rendering (SSR) by default when Node 22.23.4+, 24.22.1+ or 26.12.1+ is installed. Without one of these releases, apps continue to use client-side rendering. `gr.Server` apps and apps mounted with `gr.mount_gradio_app` remain opt-in because they do not benefit from starting a Node front proxy automatically.
+
+To keep client-side rendering even when a supported Node release is installed, pass `ssr_mode=False` to `launch()` or set:
+
+```sh
+export GRADIO_SSR_MODE="False"
+```
+
+An explicit `ssr_mode=True` (or `GRADIO_SSR_MODE="True"`) can still use an older Node release, but Gradio warns that the release does not include the security fixes required for SSR by default. If Node or the SSR build is missing, Gradio falls back to client-side rendering.
+
 ## Components are installed with `gradio[components]`
 
 `pip install gradio` now installs only the core of Gradio: the server, the queue, the API engine, the client and `gr.Server`. Everything that builds a user interface is in a separate package, `gradio_components`:
@@ -136,6 +148,26 @@ The `gradio` command line is now built on `click`, and prints plain text instead
 `gr.DateTime` now uses the standard library's `zoneinfo` for its `timezone` parameter. With `type="datetime"`, the `tzinfo` of the value passed to your function is a `zoneinfo.ZoneInfo` instead of a `pytz` timezone, and an unknown timezone name raises `zoneinfo.ZoneInfoNotFoundError`. The resulting times are the same.
 
 If your app imports `pytz` or `tomlkit` itself, add them to your app's requirements.
+
+## The footer is now a corner launcher (`<gradio-launcher>`)
+
+In Gradio 7, the bottom footer has been replaced by a corner launcher tab rendered inside a `<gradio-launcher>` custom element (with its UI in a shadow root). Users can move it between the bottom-right and bottom-left corners from its menu. The browser remembers their choice for that app. On a custom frontend, use `Client.connect(location.origin, { launcher: { position: "bottom-left" } })` to default to the left.
+
+The `"settings"` entry in `footer_links` now adds **Change language** and **Clear session** directly to the launcher. On custom frontends, the language selection applies to Gradio’s launcher. Clearing the session starts the app over in the current tab and keeps your saved runs. Choose **Runs** to manage history storage.
+
+If your app previously hid the footer with custom CSS (`footer { display: none; }`), that rule no longer hides the launcher. Turn it off with `footer_links=[]` instead, or target the new element in CSS:
+
+```python
+demo.launch(footer_links=[])
+```
+
+```css
+gradio-launcher {
+  display: none;
+}
+```
+
+On a `gr.Server` page that connects with `@gradio/client`, you can also disable it per client with `Client.connect(location.origin, { launcher: false })`.
 
 ## pandas 2.0 or newer is required
 

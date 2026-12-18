@@ -68,7 +68,7 @@ def test_convert_strings_to_filedata(test_mcp_app):
     filedata_positions: list[list[str | int]] = [["image"]]
     result = server.convert_strings_to_filedata(test_data, filedata_positions)
     assert isinstance(result["image"], dict)
-    result["image"] = FileData(**result["image"])  # type: ignore
+    result["image"] = FileData(**result["image"])
     assert os.path.exists(result["image"].path)
 
     test_data = {"image": "invalid_data"}
@@ -92,9 +92,9 @@ def test_postprocess_output_data(test_mcp_app):
         result = server.postprocess_output_data(test_data, fake_root_url)
         assert len(result) == 2
         assert result[0].type == "image"
-        assert result[0].mime_type == "image/png"  # type: ignore
+        assert result[0].mime_type == "image/png"
         assert result[1].type == "text"
-        assert url in result[1].text  # type: ignore
+        assert url in result[1].text
     finally:
         os.unlink(temp_file.name)
 
@@ -110,16 +110,16 @@ def test_postprocess_output_data(test_mcp_app):
     result = server.postprocess_output_data(test_data, fake_root_url)
     assert len(result) == 2
     assert result[0].type == "image"
-    assert result[0].mime_type == "image/svg+xml"  # type: ignore
+    assert result[0].mime_type == "image/svg+xml"
     assert result[1].type == "text"
-    assert "Image URL:" in result[1].text  # type: ignore
-    assert "/gradio_api/file=" in result[1].text  # type: ignore
+    assert "Image URL:" in result[1].text
+    assert "/gradio_api/file=" in result[1].text
 
     test_data = ["test text"]
     result = server.postprocess_output_data(test_data, fake_root_url)
     assert len(result) == 1
     assert result[0].type == "text"
-    assert result[0].text == "test text"  # type: ignore
+    assert result[0].text == "test text"
 
 
 def test_simplify_filedata_schema(test_mcp_app):
@@ -321,8 +321,8 @@ async def test_mcp_streamable_http_client():
                 assert "double" in tool.name
                 assert "Doubles the input word" in tool.description  # type: ignore
 
-                result = await session.call_tool(tool.name, arguments={"word": "Hello"})  # type: ignore
-                assert len(result.content) == 1  # type: ignore
+                result = await session.call_tool(tool.name, arguments={"word": "Hello"})
+                assert len(result.content) == 1
                 assert result.content[0].text == "HelloHello"  # type: ignore
     finally:
         demo.close()
@@ -380,7 +380,7 @@ async def test_mcp_streamable_http_client_with_progress_callback():
                     meta={"progress_token": "test-token-123"},
                 )
 
-                assert len(result.content) == 1  # type: ignore
+                assert len(result.content) == 1
                 assert result.content[0].text == "TEST"  # type: ignore
                 assert len(progress_updates) > 0, "Expected to receive progress updates"
     finally:
@@ -406,7 +406,7 @@ async def test_mcp_streamable_http_client_with_stateful_app(stateful_mcp_app):
                     tool.name,
                     arguments={"name": "test", "flag": True, "gallery_images": 42},
                 )
-                assert len(result.content) == 1  # type: ignore
+                assert len(result.content) == 1
                 assert (
                     result.content[0].text  # type: ignore
                     == "name=test, hidden_state=hidden_value, flag=True, gallery=42"
@@ -415,7 +415,7 @@ async def test_mcp_streamable_http_client_with_stateful_app(stateful_mcp_app):
                     tool_nq.name,
                     arguments={"name": "test_2", "flag": True, "gallery_images": 42},
                 )
-                assert len(result.content) == 1  # type: ignore
+                assert len(result.content) == 1
                 assert (
                     result.content[0].text  # type: ignore
                     == "name=test_2, hidden_state=hidden_value, flag=True, gallery=42"
@@ -424,7 +424,7 @@ async def test_mcp_streamable_http_client_with_stateful_app(stateful_mcp_app):
                     tool_nq.name,
                     arguments={"name": "test_3", "flag": True, "gallery_images": 44},
                 )
-                assert len(result.content) == 1  # type: ignore
+                assert len(result.content) == 1
                 assert (
                     result.content[0].text  # type: ignore
                     == "name=test_3, hidden_state=hidden_value, flag=True, gallery=44"
@@ -455,7 +455,7 @@ async def test_x_gradio_user_mcp_gets_set():
                     tool.name,
                     arguments={"name": "Gradio"},
                 )
-                assert len(result.content) == 1  # type: ignore
+                assert len(result.content) == 1
                 assert (
                     result.content[0].text  # type: ignore
                     == "Hello, Gradio! Your x-gradio-user is mcp"
@@ -530,11 +530,11 @@ async def test_mcp_tools_resources_and_prompts(protocol):
 
             result = await client.call_tool("add", arguments={"a": 2, "b": 3})
             assert not result.is_error
-            assert result.content[0].text == "5"  # type: ignore
+            assert result.content[0].text == "5"
 
             result = await client.call_tool("fail", arguments={"x": "hi"})
             assert result.is_error
-            assert "this tool always fails" in result.content[0].text  # type: ignore
+            assert "this tool always fails" in result.content[0].text
 
             resources = (await client.list_resources()).resources
             assert [r.uri for r in resources] == ["config://app"]
@@ -542,10 +542,10 @@ async def test_mcp_tools_resources_and_prompts(protocol):
             assert [t.uri_template for t in templates] == ["greeting://{name}"]
 
             contents = (await client.read_resource("greeting://Gradio")).contents
-            assert contents[0].text == "Hello, Gradio!"  # type: ignore
+            assert contents[0].text == "Hello, Gradio!"
             assert contents[0].mime_type == "text/plain"
             contents = (await client.read_resource("config://app")).contents
-            assert base64.b64decode(contents[0].blob) == b"\x00config"  # type: ignore
+            assert base64.b64decode(contents[0].blob) == b"\x00config"
 
             prompts = (await client.list_prompts()).prompts
             assert [p.name for p in prompts] == ["greet_user"]
@@ -557,7 +557,7 @@ async def test_mcp_tools_resources_and_prompts(protocol):
                 "greet_user", arguments={"name": "Gradio", "style": "formal"}
             )
             assert (
-                prompt.messages[0].content.text  # type: ignore
+                prompt.messages[0].content.text
                 == "Please write a formal greeting for someone named Gradio."
             )
     finally:
@@ -607,7 +607,7 @@ async def test_mcp_get_prompt_uses_listed_name_and_rejects_unknown(
             texts = []
             for name in names:
                 prompt = await client.get_prompt(name, arguments={"language": "rust"})
-                texts.append(prompt.messages[0].content.text)  # type: ignore
+                texts.append(prompt.messages[0].content.text)
             assert texts == [
                 "Review this rust code.",
                 "Strictly review this rust code.",
@@ -839,7 +839,7 @@ async def test_mcp_server_requires_login_when_auth_is_set():
                 assert result.content[0].text == "HiHi"  # type: ignore
                 result = await session.call_tool("greet", arguments={"greeting": "Hi"})
                 assert result.content[0].text == "Hi admin"  # type: ignore
-                resource = await session.read_resource("info://user")  # type: ignore
+                resource = await session.read_resource("info://user")
                 assert resource.contents[0].text == "user: admin"  # type: ignore
                 prompt = await session.get_prompt("ask", arguments={"topic": "MCP"})
                 assert prompt.messages[0].content.text == "admin asks about MCP"  # type: ignore

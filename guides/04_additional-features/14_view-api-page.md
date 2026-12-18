@@ -1,6 +1,6 @@
 # API Page
 
-You can use almost any Gradio app programmatically via the built-in API! In the footer of any Gradio app, you'll see a "Use via API" link. Clicking on the link opens up a detailed documentation page for the API that Gradio generates based on the function signatures in your Gradio app.
+Open the corner launcher and choose **Use via API** to see code for the last public call, or an example if you haven't made a call yet. In a Blocks app, choose **Full API docs** from the code view to see the generated documentation and access the API Recorder.
 
 ![](https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/gradio-guides/view-api-animated.gif)
 
@@ -89,7 +89,7 @@ Instead of reading through the view API page, you can also use Gradio's built-in
 
 ## Run History
 
-Next to the "Use via API" link, the footer has a **Runs** link, which opens a page at `<your-gradio-app-url>/gradio_api/runs` listing the runs made from this browser, grouped by endpoint. Each run shows its inputs, its outputs, how long the function took, and whether it succeeded. Clicking **Load run** puts a saved run's values back onto the page without calling the function again, which is a quick way to get back to an input you liked or to compare two results side by side.
+The launcher has a **Runs** link, which opens a page at `<your-gradio-app-url>/gradio_api/runs` listing the runs made from this browser, grouped by endpoint. Each run shows its inputs, its outputs, how long the function took, and whether it succeeded. Clicking **Load run** puts a saved run's values back onto the page without calling the function again, which is a quick way to get back to an input you liked or to compare two results side by side.
 
 The run history covers the same endpoints as this API page. An event listener with `api_visibility="undocumented"` or `"private"` is not recorded, and neither is anything Gradio wires up on your behalf, such as loading an example.
 
@@ -99,7 +99,7 @@ The **History storage** control on this page can instead connect a private Huggi
 
 Values held in `gr.State` live on the server, so they are neither shown nor restored from either storage destination.
 
-The link appears once the browser has saved its first run. To hide the link but keep recording, list the footer links you do want:
+To hide the link but keep recording, list the footer links you do want:
 
 ```py
 demo.launch(footer_links=["api", "gradio", "settings"])

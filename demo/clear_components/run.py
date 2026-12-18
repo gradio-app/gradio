@@ -100,7 +100,7 @@ components = [
         value=gr.get_file
     ),
     # gr.Dataframe(
-    #     value=lambda: pd.DataFrame({"random_number_rows": range(5)}, columns=["one", "two", "three"])  # type: ignore
+    #     value=lambda: pd.DataFrame({"random_number_rows": range(5)}, columns=["one", "two", "three"])
     # ),
     gr.ColorPicker(value=lambda: random.choice(["#000000", "#ff0000", "#0000FF"])),
     gr.Label(value=lambda: random.choice(["Pedestrian", "Car", "Cyclist"])),
@@ -133,7 +133,7 @@ def evaluate_values(*args):
     are_false = []
     for a in args:
         if isinstance(a, (pd.DataFrame, np.ndarray)):
-            are_false.append(not a.any().any())  # type: ignore
+            are_false.append(not a.any().any())
         elif isinstance(a, str) and a.startswith("#"):
             are_false.append(a == "#000000")
         else:

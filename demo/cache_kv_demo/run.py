@@ -34,12 +34,12 @@ def generate(prompt, max_new_tokens, c=gr.Cache()):
     best_prefix, prefix_len = _find_longest_prefix(prompt, c)
     if best_prefix:
         past = c.get(best_prefix)["kv"]  # type: ignore
-        input_ids = tokenizer.encode(prompt, return_tensors="pt")
-        prefix_token_len = tokenizer.encode(best_prefix, return_tensors="pt").shape[1]
+        input_ids = tokenizer.encode(prompt, return_tensors="pt")  # ty: ignore[missing-union-attribute]
+        prefix_token_len = tokenizer.encode(best_prefix, return_tensors="pt").shape[1]  # ty: ignore[missing-union-attribute]
         new_input_ids = input_ids[:, prefix_token_len:]
     else:
         past = None
-        new_input_ids = tokenizer.encode(prompt, return_tensors="pt")
+        new_input_ids = tokenizer.encode(prompt, return_tensors="pt")  # ty: ignore[missing-union-attribute]
         prefix_token_len = 0
 
     with torch.no_grad():
@@ -56,14 +56,14 @@ def generate(prompt, max_new_tokens, c=gr.Cache()):
         current_past = outputs.past_key_values
         gen_input = outputs.logits[:, -1:, :].argmax(dim=-1)
         generated_tokens.append(gen_input.item())
-        if gen_input.item() == tokenizer.eos_token_id:
+        if gen_input.item() == tokenizer.eos_token_id:  # ty: ignore[missing-union-attribute]
             break
 
     c.set(prompt, kv=full_past)
 
     elapsed = time.time() - start
-    generated_text = tokenizer.decode(generated_tokens, skip_special_tokens=True)
-    total_tokens = tokenizer.encode(prompt, return_tensors="pt").shape[1]
+    generated_text = tokenizer.decode(generated_tokens, skip_special_tokens=True)  # ty: ignore[missing-union-attribute]
+    total_tokens = tokenizer.encode(prompt, return_tensors="pt").shape[1]  # ty: ignore[missing-union-attribute]
     status = (
         f"Reused {prefix_token_len}/{total_tokens} prompt tokens from KV cache | "
         f"Generated {len(generated_tokens)} tokens in {elapsed:.2f}s"

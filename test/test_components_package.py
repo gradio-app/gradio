@@ -199,7 +199,7 @@ class TestWithComponents:
         ]:
             assert importlib.import_module(old) is importlib.import_module(new)
         from gradio.components import Textbox
-        from gradio.components.textbox import (  # ty: ignore[unresolved-import]
+        from gradio.components.textbox import (  # ty: ignore[import-not-found]
             Textbox as FromModule,
         )
 

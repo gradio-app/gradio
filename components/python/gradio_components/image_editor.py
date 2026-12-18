@@ -395,7 +395,7 @@ class ImageEditor(Component):
             im = im.convert(self.image_mode)
         return image_utils.format_image(
             im,
-            cast(Literal["numpy", "pil", "filepath"], self.type),
+            self.type,
             self.GRADIO_CACHE,
             format=suffix,
             name=name,

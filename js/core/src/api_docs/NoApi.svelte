@@ -1,5 +1,5 @@
 <script lang="ts">
-	import Clear from "./img/clear.svelte";
+	import { Clear } from "@gradio/icons";
 
 	let {
 		root,
@@ -36,7 +36,7 @@
 	</p>
 </div>
 
-<button onclick={() => onclose?.()}>
+<button aria-label="Close" onclick={() => onclose?.()}>
 	<Clear />
 </button>
 

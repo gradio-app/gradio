@@ -391,7 +391,7 @@ def prepare_event_data(
     # Set parent to None to avoid pickle issues in ZeroGPU
     # See https://github.com/gradio-app/gradio/issues/11551
     if hasattr(event_data.target, "parent"):
-        event_data.target.parent = None  # type: ignore
+        event_data.target.parent = None
     return event_data
 
 
@@ -545,7 +545,7 @@ async def call_process_api(
                 )
         iterator = output.pop("iterator", None)
         if event_id is not None and run.keeps:
-            app.iterators[event_id] = iterator  # type: ignore
+            app.iterators[event_id] = iterator
         elif isinstance(iterator, utils.StreamGenerator):
             # A stream's generator called once, e.g. through the API
             await iterator.aclose()
@@ -1070,7 +1070,7 @@ class GradioMultiPartParser:
             tempfile = NamedTemporaryFile(delete=False, dir=self.upload_dir)
             self._files_to_close_on_error.append(tempfile)
             self._current_part.file = GradioUploadFile(
-                file=tempfile,  # type: ignore[arg-type]
+                file=tempfile,  # ty: ignore[invalid-argument-type]
                 size=0,
                 filename=filename,
                 headers=Headers(raw=self._current_part.item_headers),
@@ -1254,7 +1254,7 @@ class CustomCORSMiddleware:
         self.simple_headers = {"Access-Control-Allow-Credentials": "true"}
         # Any of these hosts suggests that the Gradio app is running locally.
         self.localhost_aliases = ["localhost", "127.0.0.1", "0.0.0.0"]
-        if not strict_cors or os.getenv("GRADIO_LOCAL_DEV_MODE") is not None:  # type: ignore
+        if not strict_cors or os.getenv("GRADIO_LOCAL_DEV_MODE") is not None:
             # Note: "null" is a special case that happens if a Gradio app is running
             # as an embedded web component in a local static webpage. However, it can
             # also be used maliciously for CSRF attacks, so it is not allowed by default.
@@ -1463,7 +1463,7 @@ class MediaStream:
             return
 
         segment_id = str(uuid.uuid4())
-        self.segments.append({"id": segment_id, **data})  # type: ignore
+        self.segments.append({"id": segment_id, **data})
         self.max_duration = max(self.max_duration, math.ceil(data["duration"]))
 
     def end_stream(self):
@@ -1782,7 +1782,7 @@ def file_fetch(
         range_val = range_val[6:]
         start, end = range_val.split("-")
         if start.isnumeric() and end.isnumeric():
-            from gradio import ranged_response  # type: ignore
+            from gradio import ranged_response
 
             start = int(start)
             end = int(end)

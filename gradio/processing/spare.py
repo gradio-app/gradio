@@ -152,11 +152,11 @@ def start_gateway(bootstrap_path: str):
         )
         if usable:
             try:
-                zygote.stdin.write(bootstrap_path.encode() + b"\n")  # type: ignore[union-attr]
-                zygote.stdin.flush()  # type: ignore[union-attr]
+                zygote.stdin.write(bootstrap_path.encode() + b"\n")
+                zygote.stdin.flush()
                 pid = b""
                 while not pid.endswith(b"\n"):
-                    chunk = os.read(replies, 32)  # type: ignore[arg-type]
+                    chunk = os.read(replies, 32)
                     if not chunk:
                         raise OSError("the zygote exited")
                     pid += chunk
@@ -178,8 +178,8 @@ def run_zygote(reply_fd: int) -> None:
 
     scproxy = {}
     if sys.platform == "darwin":
-        proxies = urllib.request._get_proxies()  # type: ignore[attr-defined]
-        settings = urllib.request._get_proxy_settings()  # type: ignore[attr-defined]
+        proxies = urllib.request._get_proxies()  # ty: ignore[missing-attribute]
+        settings = urllib.request._get_proxy_settings()  # ty: ignore[missing-attribute]
         scproxy = {
             "_get_proxies": lambda: dict(proxies),
             "_get_proxy_settings": lambda: dict(settings),

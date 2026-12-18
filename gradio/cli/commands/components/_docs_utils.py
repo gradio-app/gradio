@@ -280,7 +280,7 @@ def get_type_hints(param, module):
 
 
 def extract_docstrings(module):
-    docs = {}
+    docs: dict[str, typing.Any] = {}
     global_type_mode = "complex"
     for name, obj in inspect.getmembers(module):
         # filter out the builtins etc

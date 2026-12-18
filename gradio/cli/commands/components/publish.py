@@ -196,7 +196,7 @@ def _publish(
 
         try:
             pyproject_toml = _pyproject.load(pyproject_toml_path)
-            package_name = pyproject_toml["project"]["name"]  # type: ignore
+            package_name = pyproject_toml["project"]["name"]
         except Exception:
             (package_name, _) = wheel_file.name.split("-")[:2]
 

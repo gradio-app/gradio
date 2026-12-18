@@ -12,12 +12,12 @@ from gradio_components.pipelines_utils import (
 )
 
 if TYPE_CHECKING:
-    import diffusers  # ty: ignore[unresolved-import]
+    import diffusers
     import transformers
 
 
 def load_from_pipeline(
-    pipeline: transformers.Pipeline | diffusers.DiffusionPipeline,  # type: ignore
+    pipeline: transformers.Pipeline | diffusers.DiffusionPipeline,
 ) -> dict:
     """
     Gets the appropriate Interface kwargs for a given Hugging Face transformers.Pipeline or diffusers.DiffusionPipeline.
@@ -45,22 +45,22 @@ def load_from_pipeline(
                 if isinstance(
                     pipeline,
                     (
-                        pipelines.text_classification.TextClassificationPipeline,  # type: ignore
+                        pipelines.text_classification.TextClassificationPipeline,
                         pipelines.text2text_generation.Text2TextGenerationPipeline,  # type: ignore
                         pipelines.text2text_generation.TranslationPipeline,  # type: ignore
-                        pipelines.token_classification.TokenClassificationPipeline,  # type: ignore
+                        pipelines.token_classification.TokenClassificationPipeline,
                     ),
                 ):
                     data = pipeline(*data)
                 else:
-                    data = pipeline(**data)  # type: ignore
+                    data = pipeline(**data)
                 # special case for object-detection and token-classification pipelines
                 # original input image / text sent to postprocess function
                 if isinstance(
                     pipeline,
                     (
-                        pipelines.object_detection.ObjectDetectionPipeline,  # type: ignore
-                        pipelines.token_classification.TokenClassificationPipeline,  # type: ignore
+                        pipelines.object_detection.ObjectDetectionPipeline,
+                        pipelines.token_classification.TokenClassificationPipeline,
                     ),
                 ):
                     output = pipeline_info["postprocess"](data, params[0])

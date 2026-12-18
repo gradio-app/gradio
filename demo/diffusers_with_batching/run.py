@@ -1,5 +1,5 @@
 import torch
-from diffusers import DiffusionPipeline  # type: ignore
+from diffusers import DiffusionPipeline
 import gradio as gr
 
 generator = DiffusionPipeline.from_pretrained("CompVis/ldm-text2im-large-256")

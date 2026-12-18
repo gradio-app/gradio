@@ -168,7 +168,7 @@ register_media_mimetypes()
 DEEP_LINK_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 BUILT_IN_THEMES: dict[str, Theme] = {
-    t.name: t  # type: ignore
+    t.name: t
     for t in [
         themes.Base(),
         themes.Default(),
@@ -447,13 +447,14 @@ class App(FastAPI):
         kwargs.setdefault("docs_url", None)
         kwargs.setdefault("redoc_url", None)
         self.custom_component_hashes: dict[str, str] = {}
+        self._user_route_count: int | None = None
         super().__init__(**kwargs)
 
     def configure_app(self, blocks: gradio.Blocks) -> None:
         auth = blocks.auth
         if auth is not None:
             if not callable(auth):
-                self.auth = {account[0]: account[1] for account in auth}  # type: ignore
+                self.auth = {account[0]: account[1] for account in auth}
             else:
                 self.auth = auth
         else:
@@ -612,6 +613,7 @@ class App(FastAPI):
             )
             app = App(auth_dependency=auth_dependency, **app_kwargs, debug=debug)
         else:
+            app._user_route_count = len(app.router.routes)
             app.router.lifespan_context = create_lifespan_handler(
                 app_kwargs.get("lifespan", None), *delete_cache
             )
@@ -624,12 +626,12 @@ class App(FastAPI):
         app.configure_app(blocks)
 
         app.add_middleware(
-            CustomCORSMiddleware,  # type: ignore
+            CustomCORSMiddleware,
             strict_cors=strict_cors,
             parent_app=parent_app,
         )
         app.add_middleware(
-            BrotliMiddleware,  # type: ignore
+            BrotliMiddleware,
             quality=4,
             excluded_handlers=[mcp_subpath],
         )
@@ -715,7 +717,7 @@ class App(FastAPI):
                 return RedirectResponse(url=root, status_code=status.HTTP_302_FOUND)
             if (
                 not callable(app.auth)
-                and username in app.auth  # type: ignore
+                and username in app.auth
                 and compare_passwords_securely(password, app.auth[username])  # type: ignore
             ) or (
                 callable(app.auth)
@@ -724,7 +726,7 @@ class App(FastAPI):
                     if inspect.iscoroutinefunction(app.auth)
                     else app.auth(username, password)
                 )
-            ):  # type: ignore
+            ):
                 token = secrets.token_urlsafe(16)
                 app.tokens[token] = username
                 response = JSONResponse(content={"success": True})
@@ -919,10 +921,10 @@ class App(FastAPI):
                 if deep_link:
                     components, deep_link_state = load_deep_link(
                         deep_link,
-                        source_config,  # type: ignore
+                        source_config,
                         page,
                     )
-                config = get_page_config(source_config, page, components)  # type: ignore
+                config = get_page_config(source_config, page, components)
                 config["username"] = user
                 config["session_user"] = route_utils.session_identity(request, user)
                 config["deep_link_state"] = deep_link_state
@@ -961,14 +963,21 @@ class App(FastAPI):
                     page=page,
                     route_path=(f"{API_PREFIX}/runs" if is_run_history else f"/{page}"),
                 )
+                base_url = "./"
+                if is_run_history:
+                    # A custom frontend owns /assets and /static. Load the Runs
+                    # page's files under /gradio_api on a gr.Server instead.
+                    trailing_slash = request.url.path.endswith("/")
+                    if blocks.mode == "server":
+                        base_url = "../" if trailing_slash else "./"
+                    else:
+                        base_url = "../../" if trailing_slash else "../"
                 return HTMLResponse(
                     render_page(
                         template,
                         config,
                         gradio_api_info,
-                        base_url=("../../" if request.url.path.endswith("/") else "../")
-                        if is_run_history
-                        else "./",
+                        base_url=base_url,
                     )
                 )
             except FileNotFoundError as err:
@@ -1295,7 +1304,7 @@ class App(FastAPI):
                 "components": {"schemas": {}},
             }
 
-            for endpoint_path, endpoint_info in info.get("named_endpoints", {}).items():  # type: ignore
+            for endpoint_path, endpoint_info in info.get("named_endpoints", {}).items():
                 if endpoint_info.get("api_visibility", "public") == "private":
                     continue
                 endpoint_name = endpoint_path.strip("/").replace("/", "_")
@@ -1340,9 +1349,9 @@ class App(FastAPI):
                     }
                 }
 
-                request_properties = path_item["post"]["requestBody"]["content"][  # type: ignore
+                request_properties = path_item["post"]["requestBody"]["content"][
                     "application/json"
-                ]["schema"]["properties"]  # type: ignore
+                ]["schema"]["properties"]
                 for param in info_simple[endpoint_path].get("parameters", []):
                     param_name = param["name"]
                     param_type = param.get("type", {})
@@ -1360,21 +1369,21 @@ class App(FastAPI):
                         param_type["type"] = "string"
                         param_type["format"] = "filepath"
 
-                    request_properties[param_name] = param_type  # type: ignore
+                    request_properties[param_name] = param_type
 
                     if "example_input" in param:
                         if (
                             "examples"
-                            not in path_item["post"]["requestBody"]["content"][  # type: ignore
+                            not in path_item["post"]["requestBody"]["content"][
                                 "application/json"
                             ]
                         ):
-                            path_item["post"]["requestBody"]["content"][  # type: ignore
+                            path_item["post"]["requestBody"]["content"][
                                 "application/json"
                             ]["examples"] = {"example1": {"value": {}}}
                         path_item["post"]["requestBody"]["content"]["application/json"][  # type: ignore
                             "examples"
-                        ]["example1"]["value"][param_name] = param["example_input"]  # type: ignore
+                        ]["example1"]["value"][param_name] = param["example_input"]
 
                 returns_info = []
                 for i, ret in enumerate(info_simple[endpoint_path].get("returns", [])):
@@ -1382,16 +1391,16 @@ class App(FastAPI):
                     ret_type = ret.get("type", {})
                     desc = ""
                     returns_info.append(
-                        f"{ret_name} ({ret_type})" + "" if not desc else f"desc: {desc}"
-                    )  # type: ignore
-                path_item["post"]["description"] += (  # type: ignore
+                        f"{ret_name} ({ret_type})" + "" if not desc else f"desc: {desc}"  # ty: ignore[redundant-condition]
+                    )
+                path_item["post"]["description"] += (
                     f"With `Accept: text/event-stream`, the output streams on this response as server-sent events, ending with `event: complete`. Otherwise this returns an event_id, and the output must be fetched from GET /gradio_api/call{endpoint_path}/{{event_id}}. Returns an array of {len(returns_info)} elements of the following format: {returns_info}"
                 )
 
                 schema["paths"][f"/gradio_api/call/v2{endpoint_path}"] = path_item  # type: ignore
 
                 get_path = f"/gradio_api/call{endpoint_path}/{{event_id}}"
-                schema["paths"][get_path] = {  # type: ignore
+                schema["paths"][get_path] = {
                     "get": {
                         "summary": f"Fetch results for {endpoint_path}",
                         "description": "Returns a stream of server-sent events (SSE). The final event has `event: complete` with `data` containing a JSON array of outputs.",
@@ -1426,7 +1435,7 @@ class App(FastAPI):
             deep_link: str = "",
             page: str | None = None,
         ):
-            source_config = cast(BlocksConfigDict, app.get_blocks().config)
+            source_config = app.get_blocks().config
             selected_page = (
                 page if page is not None and page in source_config["page"] else None
             )
@@ -1455,7 +1464,7 @@ class App(FastAPI):
                 # Never assign `source_config["components"]` here: that
                 # aliases the live app config, which the root-url rewrite
                 # below then mutates in place for every later request.
-                config["components"] = components  # type: ignore
+                config["components"] = components
             if app.get_blocks().run_history and history.spaces_storage_available():
                 config["history_storage"] = "spaces"
             if deep_link:
@@ -1467,6 +1476,7 @@ class App(FastAPI):
             config = route_utils.update_root_in_config(config, root)
             return ORJSONResponse(content=config)
 
+        @router.get("/static/{path:path}", include_in_schema=False)
         @app.get("/static/{path:path}")
         async def static_resource(path: str):
             return file_response(STATIC_PATH_LIB, UserProvidedPath(path))
@@ -1548,6 +1558,7 @@ class App(FastAPI):
 
             return FileResponse(path, headers=headers)
 
+        @router.get("/assets/{path:path}", include_in_schema=False)
         @app.get("/assets/{path:path}")
         async def build_resource(path: str):
             return file_response(BUILD_PATH_LIB, UserProvidedPath(path))
@@ -1580,7 +1591,7 @@ class App(FastAPI):
             return StreamingResponse(
                 rp_resp.aiter_raw(),
                 status_code=rp_resp.status_code,
-                headers=rp_resp.headers,  # type: ignore
+                headers=rp_resp.headers,
                 background=BackgroundTask(rp_resp.aclose),
             )
 
@@ -1598,7 +1609,7 @@ class App(FastAPI):
             # A lease (a WebRTC stream) gets its media over its peer connection
             if event is None or not event.streaming or event.fn.lease:
                 return Response(status_code=404)
-            new_body = PredictBodyInternal(**body.model_dump(), request=request)  # type: ignore
+            new_body = PredictBodyInternal(**body.model_dump(), request=request)
             new_body.session_hash = event.session_hash
             # A streaming event's later chunks carry only their data: the
             # browser-held gr.State values verified when the event joined (and
@@ -1668,9 +1679,7 @@ class App(FastAPI):
                 # Packed audio has no timestamps of its own, so a player places
                 # each segment by accumulating these and the rounding adds up.
                 playlist += f"#EXTINF:{segment['duration']:.6f},\n"
-                playlist += (  # type: ignore
-                    f"{segment['id']}{segment['extension']}{signature_query}\n"
-                )
+                playlist += f"{segment['id']}{segment['extension']}{signature_query}\n"
 
             if stream.ended:
                 playlist += "#EXT-X-ENDLIST\n"
@@ -1700,7 +1709,7 @@ class App(FastAPI):
             if not stream:
                 return Response(status_code=404, content="Stream not found")
 
-            segment = next((s for s in stream.segments if s["id"] == segment_id), None)  # type: ignore
+            segment = next((s for s in stream.segments if s["id"] == segment_id), None)
 
             if segment is None:
                 return Response(status_code=404, content="Segment not found")
@@ -1866,7 +1875,7 @@ class App(FastAPI):
             request: fastapi.Request,
             username: str = Depends(get_current_user),
         ):
-            body = PredictBodyInternal(**body.model_dump(), request=request)  # type: ignore
+            body = PredictBodyInternal(**body.model_dump(), request=request)
             # The queue mints its own event id, so one arriving in the body of
             # a direct call names no job and nothing would continue the run.
             body.event_id = None
@@ -1983,7 +1992,7 @@ class App(FastAPI):
             simple_body = SimplePredictBody(
                 data=processed_args, oauth_token=oauth_token
             )
-            full_body = PredictBody(**simple_body.model_dump(), simple_format=True)  # type: ignore
+            full_body = PredictBody(**simple_body.model_dump(), simple_format=True)
             fn = route_utils.get_fn(
                 blocks=app.get_blocks(), api_name=api_name, body=full_body
             )
@@ -2006,7 +2015,7 @@ class App(FastAPI):
             request: fastapi.Request,
             username: str = Depends(get_current_user),
         ):
-            full_body = PredictBody(**body.model_dump(), simple_format=True)  # type: ignore
+            full_body = PredictBody(**body.model_dump(), simple_format=True)
             fn = route_utils.get_fn(
                 blocks=app.get_blocks(), api_name=api_name, body=full_body
             )
@@ -2060,7 +2069,7 @@ class App(FastAPI):
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     detail="Queue is stopped.",
                 )
-            body = PredictBodyInternal(**body.model_dump(), request=request)  # type: ignore
+            body = PredictBodyInternal(**body.model_dump(), request=request)
             if body.state is not None and body.fn_index is not None:
                 try:
                     fn = route_utils.get_fn(blocks=blocks, api_name=None, body=body)
@@ -2365,7 +2374,7 @@ class App(FastAPI):
             if isinstance(content_type, str) and content_type.startswith(
                 "multipart/form-data"
             ):
-                files = []
+                files: list[tuple[str, bytes]] = []
                 data = {}
                 max_file_size = (
                     blocks.max_file_size
@@ -2388,7 +2397,7 @@ class App(FastAPI):
                     for key, value in form.multi_items():
                         if isinstance(value, StarletteUploadFile):
                             contents = await value.read()
-                            files.append((value.filename, contents))
+                            files.append((value.filename or "", contents))
                         else:
                             data[key] = value
                 finally:
@@ -2628,7 +2637,7 @@ class App(FastAPI):
                 bg_tasks.add_task(
                     move_uploaded_files_to_cache, files_to_copy, locations
                 )
-            if PROFILING_ENABLED:
+            if start is not None:
                 bg_tasks.add_task(
                     set_upload_trace, request.headers.get("session_hash", ""), start
                 )
@@ -2990,9 +2999,9 @@ def mount_gradio_app(
         favicon_path: If a path to a file (.png, .gif, or .ico) is provided, it will be used as the favicon for this gradio app's page.
         show_error: If True, any errors in the gradio app will be displayed in an alert modal and printed in the browser console log. Otherwise, errors will only be visible in the terminal session running the Gradio app.
         max_file_size: The maximum file size in bytes that can be uploaded. Can be a string of the form "<value><unit>", where value is any positive integer and unit is one of "b", "kb", "mb", "gb", "tb". If None, no limit is set.
-        footer_links: The links to display in the footer of the app. Accepts a list, where each element of the list must be one of "api", "gradio", "settings", or "runs" corresponding to the API docs, "built with Gradio", the settings page, and the run history page respectively. The "runs" link only appears if `run_history` is True and the browser has at least one saved run for this app. If None, all four links will be shown in the footer. An empty list means that no footer is shown.
+        footer_links: The links to display in the footer of the app. Accepts a list, where each element of the list must be one of "api", "gradio", "settings", or "runs" corresponding to the API docs, "built with Gradio", the settings page, and the run history page respectively. The footer is a launcher docked in the bottom-right corner of the page, which also shows the session's running events and the code for the last run. If None, all four links will be shown. An empty list means that no footer or launcher is shown.
         run_history: If True, users can review and reload calls from the run history page at /gradio_api/runs. Runs are saved privately in the browser by default; from that page, a user can instead connect a Hugging Face bucket and save future runs there. Browser history is scoped to the logged-in user if the app uses `auth`. If False, nothing is recorded, the run history page is disabled, and any runs previously saved by this app are deleted from the browser. If None, will use the GRADIO_RUN_HISTORY environment variable or default to True.
-        ssr_mode: If True, the Gradio app will be rendered using server-side rendering mode, which is typically more performant and provides better SEO, but this requires Node 24+ to be installed on the system. If False, the app will be rendered using client-side rendering mode. If None, will use GRADIO_SSR_MODE environment variable or default to False.
+        ssr_mode: If True, the Gradio app will be rendered using server-side rendering mode, which is typically more performant and provides better SEO, but this requires Node to be installed on the system (an older release than the supported Node versions is used with a warning). If False, the app will be rendered using client-side rendering mode. If None, will use GRADIO_SSR_MODE environment variable or default to False.
         node_server_name: The name of the Node server to use for SSR. If None, will use GRADIO_NODE_SERVER_NAME environment variable or search for a node binary in the system.
         i18n: If provided, the i18n instance to use for this gradio app.
         node_port: The port on which the Node server should run. If None, will use GRADIO_NODE_SERVER_PORT environment variable or find a free port.
@@ -3089,7 +3098,8 @@ def mount_gradio_app(
     if root_path is not None:
         blocks.root_path = root_path
 
-    blocks.ssr_mode = blocks._resolve_ssr_mode(ssr_mode)
+    # SSR stays opt-in here: by default, mounting Gradio shouldn't start a Node server.
+    blocks.ssr_mode = blocks._resolve_ssr_mode(ssr_mode, default=False)
 
     if blocks.ssr_mode:
         blocks.node_path = os.environ.get("GRADIO_NODE_PATH", get_node_path())
@@ -3130,7 +3140,7 @@ def mount_gradio_app(
                 await gradio_app.get_blocks().run_extra_startup_events()
                 yield state
 
-    app.router.lifespan_context = new_lifespan  # type: ignore
+    app.router.lifespan_context = new_lifespan
 
     app.mount(path, gradio_app)
     maybe_setup_zerogpu_middleware(app)
