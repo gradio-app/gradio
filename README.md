@@ -31,7 +31,9 @@
 
 
 
-Gradio is an open-source Python package for building web applications and APIs for machine learning models or any Python function. With **`gr.App`**, you get an extremely optimized way to share and demo your models: everything from a backend, routes, and a queue for handling multiple users, to an optional frontend (or bring your own HTML/JS/CSS, React, Svelte, or Vue frontend).
+Gradio is an open-source Python web framework for building any kind of web app, and it is built for AI apps in particular. Most web servers are optimized for quick requests that return in milliseconds. AI apps are different: their endpoints are heavy, long-running and hungry for memory and GPUs.
+
+With **`gr.App`**, you get a backend made for that workload: a server that stays responsive while your model works, a queue that handles many users at once, and an API, clients and MCP server for every function. Use Gradio's UI components, or bring your own frontend in HTML/JS/CSS, React, Svelte or Vue. When you're ready to share it, `app.launch(share=True)` gives you a temporary public link in seconds, or you can host it permanently on [Hugging Face Spaces](https://huggingface.co/spaces).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://github.com/gradio-app/gradio/blob/7.0-dev/guides/assets/gr_app_quickstart_dark.gif?raw=true">
