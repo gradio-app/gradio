@@ -1,4 +1,5 @@
 import inspect
+import re
 import time
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
@@ -235,6 +236,13 @@ def test_static_files_mounted_at_root_leave_gradio_routes(tmp_path, executor):
         assert httpx2.get(url).text == "<h1>home</h1>"
         assert httpx2.get(url + "assets/app.js").text == "// app"
         assert httpx2.get(url + "missing").status_code == 404
+        # Gradio's own pages, such as the run history page, load their scripts
+        # from /assets, which fall through to Gradio when the app has no such file.
+        runs_page = httpx2.get(url + "gradio_api/runs").text
+        script = re.search(r'src="\./(assets/[^"]+\.js)"', runs_page)
+        assert script, runs_page
+        assert httpx2.get(url + script.group(1)).status_code == 200
+        assert httpx2.get(url + "assets/missing.js").status_code == 404
         assert "components" in httpx2.get(url + "config").json()
         assert Client(url, verbose=False).predict("hi", api_name="/echo") == "hi"
     finally:
