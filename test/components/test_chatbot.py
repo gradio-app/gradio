@@ -399,3 +399,24 @@ class TestChatbot:
         assert result[1]["metadata"] == {"title": "Reasoning", "status": "done"}
         assert result[2]["content"][0]["text"] == "Think 3."
         assert result[2]["metadata"] == {"title": "Reasoning", "status": "done"}
+
+    def test_reasoning_tags_leave_user_messages_whole(self):
+        """A user message with text and a file stays one message, tags included"""
+        chatbot = gr.Chatbot(reasoning_tags=[("<thinking>", "</thinking>")])
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"path": "test/test_files/bus.png"},
+                    "<thinking>hmm</thinking> what is this?",
+                ],
+            }
+        ]
+        result = chatbot.postprocess(messages).model_dump()  # type: ignore
+
+        assert len(result) == 1
+        assert [c["type"] for c in result[0]["content"]] == ["file", "text"]
+        assert (
+            result[0]["content"][1]["text"] == "<thinking>hmm</thinking> what is this?"
+        )
+        assert result[0]["metadata"] is None
