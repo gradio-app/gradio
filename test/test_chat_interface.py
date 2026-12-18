@@ -106,6 +106,90 @@ class TestInit:
             None,
         )
 
+    def test_steps_after_submit_run_only_if_it_succeeds(self):
+        # A submit whose validator raises sent nothing, so the steps after it
+        # must not send the previous message again
+        chatbot = gr.ChatInterface(double)
+        dependencies = list(chatbot.fns.values())
+        submit = next(
+            d for d in dependencies if d.fn == chatbot._clear_and_save_textbox
+        )
+        after = [d for d in dependencies if d.trigger_after == submit._id]
+        assert after and all(d.trigger_only_on_success for d in after)
+
+    @pytest.mark.parametrize(
+        "first_step, kwargs",
+        [
+            ("option_clicked", {}),
+            (
+                "example_clicked",
+                {
+                    "examples": ["hello"],
+                    "cache_examples": False,
+                    "run_examples_on_click": True,
+                },
+            ),
+            ("_edit_message", {"editable": True}),
+            ("_pop_last_user_message", {}),
+        ],
+    )
+    def test_steps_after_a_failed_first_step_do_not_resend(self, first_step, kwargs):
+        # A first step that fails leaves the previous message in saved_input,
+        # so the steps after it must not send that message again
+        chatbot = gr.ChatInterface(double, **kwargs)
+        dependencies = list(chatbot.fns.values())
+        starts = [
+            d
+            for d in dependencies
+            if d.fn == getattr(chatbot, first_step)
+            and chatbot.saved_input._id in [o._id for o in d.outputs]
+        ]
+        assert len(starts) == 1
+        after = [
+            d
+            for d in dependencies
+            if d.trigger_after == starts[0]._id and not d.trigger_only_on_failure
+        ]
+        assert after and all(d.trigger_only_on_success for d in after)
+
+    def test_failed_edit_puts_the_chat_back(self):
+        # The frontend shows an edit before the server takes it, so an edit
+        # whose first step fails must redraw the chat from the saved history
+        chatbot = gr.ChatInterface(double, editable=True)
+        dependencies = list(chatbot.fns.values())
+        edit = next(d for d in dependencies if d.fn == chatbot._edit_message)
+        on_failure = [
+            d
+            for d in dependencies
+            if d.trigger_after == edit._id and d.trigger_only_on_failure
+        ]
+        assert len(on_failure) == 1
+        assert [i._id for i in on_failure[0].inputs] == [chatbot.chatbot_state._id]
+        assert [o._id for o in on_failure[0].outputs] == [chatbot.chatbot._id]
+
+    def test_retry_shows_the_stop_button_only_after_its_first_step(self):
+        # The Stop button is swapped back by a step after fn, so showing it
+        # straight from the retry trigger leaves it up if the first step fails
+        chatbot = gr.ChatInterface(double)
+        on_retry = [
+            d
+            for d in chatbot.fns.values()
+            if (chatbot.chatbot._id, "retry") in d.targets
+        ]
+        assert [d.fn for d in on_retry] == [chatbot._pop_last_user_message]
+
+    def test_chat_state_syncs_even_if_the_step_before_fails(self):
+        # Re-enabling the textbox is chained after the sync, so a sync that
+        # only follows success leaves it disabled when fn raises
+        chatbot = gr.ChatInterface(double, editable=True)
+        sync_outputs = [chatbot.chatbot_state._id, chatbot.chatbot_value._id]
+        syncs = [
+            d
+            for d in chatbot.fns.values()
+            if [o._id for o in d.outputs] == sync_outputs
+        ]
+        assert syncs and not any(d.trigger_only_on_success for d in syncs)
+
     def test_example_caching(self, connect):
         with patch(
             "gradio.utils.get_cache_folder", return_value=Path(tempfile.mkdtemp())
