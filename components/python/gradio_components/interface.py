@@ -524,7 +524,7 @@ class Interface(Blocks):
 
             self.attach_flagging_events(flag_btns, _clear_btn, _submit_event)
             if _submit_event and self.deep_link:
-                _submit_event.then(
+                _submit_event.success(
                     lambda: DeepLinkButton(interactive=True),
                     inputs=None,
                     outputs=[self.deep_link],
@@ -778,7 +778,7 @@ class Interface(Blocks):
                     validator=self.validator,
                 )
 
-                final_event = predict_event.then(
+                predict_event.then(
                     cleanup,
                     inputs=None,
                     outputs=extra_output,
@@ -794,7 +794,7 @@ class Interface(Blocks):
                     queue=False,
                     api_visibility="undocumented",
                 )
-                return final_event
+                return predict_event
             else:
                 return on(
                     triggers,
@@ -942,7 +942,7 @@ class Interface(Blocks):
                 preload=self.preload_example,
             )
             if self.deep_link and self.examples_handler.cache_event:
-                self.examples_handler.cache_event.then(
+                self.examples_handler.cache_event.success(
                     lambda: DeepLinkButton(interactive=True),
                     inputs=None,
                     outputs=[self.deep_link],
