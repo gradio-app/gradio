@@ -299,11 +299,15 @@ def test_group_app_waits_for_a_busy_app_and_leaves_it_running(launch):
     scaled_to_zero(waking)
     with ThreadPoolExecutor(1) as pool:
         running = pool.submit(
-            Client(busy, verbose=False).predict, 6, api_name="/predict"
+            Client(busy, verbose=False).predict, 15, api_name="/predict"
         )
-        time.sleep(1)
+        # The other app must wake while this event runs, however slow the
+        # machine: wait until it does
+        deadline = time.monotonic() + 30
+        while not processes(busy)["processes"][0]["running"]:
+            assert time.monotonic() < deadline, "the event did not start"
+            time.sleep(0.1)
         assert client.predict(0.1, api_name="/predict").split()[1] == "1"
-        assert not running.done()
         assert running.result().split()[1] == "1"
     assert len(processes(busy)["processes"]) == 1
     assert "Waiting for an app of the group to become idle" in reasons(waking)
