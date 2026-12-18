@@ -456,6 +456,18 @@ class TestInit:
             {"text": "hi", "files": ["/tmp/cat.png"]},
         )
 
+    def test_pop_last_user_message_leaves_earlier_unanswered_messages(self):
+        # Retry should call the chat function the way the popped message was
+        # first sent, so an earlier message that got no reply stays in the history.
+        unanswered = {"role": "user", "content": [{"type": "text", "text": "empty"}]}
+        last = {"role": "user", "content": [{"type": "text", "text": "hello"}]}
+        reply = {"role": "assistant", "content": [{"type": "text", "text": "ok"}]}
+        chat = gr.ChatInterface(double)
+        assert chat._pop_last_user_message([unanswered, last, reply]) == (
+            [unanswered],
+            "hello",
+        )
+
     def test_custom_chatbot_with_events(self):
         with gr.Blocks() as demo:
             chatbot = gr.Chatbot()

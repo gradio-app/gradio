@@ -1103,7 +1103,7 @@ class ChatInterface(Blocks):
         history: list[NormalizedMessageDict],
     ) -> tuple[list[NormalizedMessageDict], str | MultimodalPostprocess]:
         """
-        Removes the message (or set of messages) that the user last sent from the chat history and returns them.
+        Removes the last message the user sent, and any replies after it, from the chat history and returns that message.
         If self.multimodal is True, returns a MultimodalPostprocess (dict) object with text and files.
         If self.multimodal is False, returns just the message text as a string.
         """
@@ -1113,7 +1113,7 @@ class ChatInterface(Blocks):
         i = len(history) - 1
         while i >= 0 and history[i]["role"] == "assistant":
             i -= 1
-        while i >= 0 and history[i]["role"] == "user":
+        if i >= 0 and history[i]["role"] == "user":
             i -= 1
         last_messages = history[i + 1 :]
         last_user_message = ""
