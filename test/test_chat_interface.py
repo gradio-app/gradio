@@ -313,6 +313,77 @@ class TestInit:
                 Message(role="assistant", content=[TextMessage(text="hi")]),
             ]
 
+    @pytest.mark.parametrize("streaming", [False, True])
+    def test_example_caching_multimodal_with_files(self, connect, streaming):
+        received = []
+
+        def fn(message, history):
+            received.append(message["files"])
+            return f"{len(message['files'])} file(s)"
+
+        def stream_fn(message, history):
+            yield fn(message, history)
+
+        with patch(
+            "gradio.utils.get_cache_folder", return_value=Path(tempfile.mkdtemp())
+        ):
+            chatbot = gr.ChatInterface(
+                stream_fn if streaming else fn,
+                multimodal=True,
+                examples=[{"text": "describe", "files": ["test/test_files/bus.png"]}],
+                cache_examples=True,
+            )
+            with connect(chatbot):
+                prediction = chatbot.examples_handler.load_from_cache(0)
+        user, assistant = prediction[0].root
+        assert user.role == "user"
+        assert [c.type for c in user.content] == ["file", "text"]
+        assert Path(user.content[0].file.path).name == "bus.png"
+        assert user.content[1] == TextMessage(text="describe")
+        assert assistant == Message(
+            role="assistant", content=[TextMessage(text="1 file(s)")]
+        )
+        assert [type(f) for f in received[-1]] == [str]
+
+    def test_example_caching_with_chat_message_replies(self, connect):
+        def fn(message, history):
+            return [
+                gr.ChatMessage(content="thinking", metadata={"title": "Plan"}),
+                "answer",
+            ]
+
+        with patch(
+            "gradio.utils.get_cache_folder", return_value=Path(tempfile.mkdtemp())
+        ):
+            chatbot = gr.ChatInterface(fn, examples=["hello"], cache_examples=True)
+            with connect(chatbot):
+                prediction = chatbot.examples_handler.load_from_cache(0)
+        user, thinking, answer = prediction[0].root
+        assert user == Message(role="user", content=[TextMessage(text="hello")])
+        assert thinking.role == "assistant"
+        assert thinking.content == [TextMessage(text="thinking")]
+        assert thinking.metadata["title"] == "Plan"
+        assert answer == Message(role="assistant", content=[TextMessage(text="answer")])
+
+    def test_example_caching_with_additional_outputs(self, connect):
+        with patch(
+            "gradio.utils.get_cache_folder", return_value=Path(tempfile.mkdtemp())
+        ):
+            with gr.Blocks() as demo:
+                textbox = gr.Textbox()
+                chatbot = gr.ChatInterface(
+                    lambda message, history: (message, "extra"),
+                    additional_outputs=[textbox],
+                    examples=["hello"],
+                    cache_examples=True,
+                )
+            with connect(demo):
+                prediction = chatbot.examples_handler.load_from_cache(0)
+        assert prediction[0].root == [
+            Message(role="user", content=[TextMessage(text="hello")]),
+            Message(role="assistant", content=[TextMessage(text="hello")]),
+        ]
+
     def test_default_accordion_params(self):
         chatbot = gr.ChatInterface(
             echo_system_prompt_plus_message,
