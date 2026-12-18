@@ -1,5 +1,5 @@
 ---
-"gradio_components": minor
+"gradio_components": patch
 ---
 
-feat:Cache `gr.ChatInterface` examples the same way a submit stores them
+fix:Cache `gr.ChatInterface` examples the same way a submit stores them
