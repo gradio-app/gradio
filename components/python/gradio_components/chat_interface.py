@@ -18,7 +18,7 @@ from gradio import routes, utils
 from gradio.blocks import Blocks
 from gradio.components.base import Component, get_component_instance
 from gradio.components.state import State
-from gradio.context import LocalContext
+from gradio.context import LocalContext, get_blocks_context
 from gradio.events import Dependency, EditData, SelectData
 from gradio.helpers import create_examples as Examples  # noqa: N812
 from gradio.helpers import skip, special_args, update
@@ -554,6 +554,8 @@ class ChatInterface(Blocks):
 
         submit_fn = self._stream_fn if self.is_generator else self._submit_fn
 
+        context = get_blocks_context()
+        existing_fns = set(context.fns) if context else set()
         submit_wrapped = self._api_wrapper(self.fn, submit_fn)
         # To not conflict with the api_name
         submit_wrapped.__name__ = "_submit_fn"
@@ -612,7 +614,7 @@ class ChatInterface(Blocks):
         ).then(**save_fn_kwargs)
 
         # Creates the "/chat" API endpoint
-        self.fake_api_btn.click(
+        api_event = self.fake_api_btn.click(
             api_fn,
             [self.textbox, self.chatbot_state] + self.additional_inputs,
             [self.api_response, self.chatbot_state] + self.additional_outputs,
@@ -622,6 +624,11 @@ class ChatInterface(Blocks):
             concurrency_limit=self.concurrency_limit,
             postprocess=False,
         )
+
+        if context:
+            context.fns[
+                user_submit["id"]
+            ].launcher_message_output = self.saved_input._id
 
         textbox_component = MultimodalTextbox if self.multimodal else Textbox
         example_select_event = None
@@ -817,6 +824,16 @@ class ChatInterface(Blocks):
             [self.chatbot],
             api_visibility="undocumented",
         ).then(**synchronize_chat_state_kwargs)
+
+        if context:
+            # Show one run per model invocation, including retries and edits.
+            # The other callbacks just synchronize the chat UI and its state.
+            for index in context.fns.keys() - existing_fns:
+                event = context.fns[index]
+                if event.fn is submit_wrapped:
+                    event.launcher_api = context.fns[api_event["id"]]
+                elif index != api_event["id"]:
+                    event.launcher_hidden = True
 
     def _setup_stop_events(
         self,

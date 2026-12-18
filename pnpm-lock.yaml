@@ -1140,6 +1140,9 @@ importers:
       '@gradio/row':
         specifier: workspace:^
         version: link:../row
+      '@gradio/sanitize':
+        specifier: workspace:^
+        version: link:../sanitize
       '@gradio/sidebar':
         specifier: workspace:^
         version: link:../sidebar
