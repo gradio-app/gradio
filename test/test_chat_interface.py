@@ -462,11 +462,9 @@ class TestInit:
         unanswered = {"role": "user", "content": [{"type": "text", "text": "empty"}]}
         last = {"role": "user", "content": [{"type": "text", "text": "hello"}]}
         reply = {"role": "assistant", "content": [{"type": "text", "text": "ok"}]}
+        history: list[Any] = [unanswered, last, reply]
         chat = gr.ChatInterface(double)
-        assert chat._pop_last_user_message([unanswered, last, reply]) == (
-            [unanswered],
-            "hello",
-        )
+        assert chat._pop_last_user_message(history) == ([unanswered], "hello")
 
     def test_custom_chatbot_with_events(self):
         with gr.Blocks() as demo:
