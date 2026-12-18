@@ -2762,7 +2762,9 @@ class App(FastAPI):
                 raise HTTPException(
                     status_code=403, detail="Monitoring is not enabled."
                 )
-            return app.get_blocks()._queue.cached_event_analytics_summary
+            return await anyio.to_thread.run_sync(
+                app.get_blocks()._queue.analytics_summary
+            )
 
         @app.get("/monitoring/{key}")
         async def analytics_dashboard(key: str):

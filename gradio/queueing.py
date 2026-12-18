@@ -207,6 +207,10 @@ class ProcessTime:
         self.avg_time = self.process_time / self.count
 
 
+# How long start_processing sleeps at most while the queue is empty (seconds)
+IDLE_WAKE_INTERVAL = 0.05
+
+
 class QueueEventForwarder:
     def __init__(self, dispatch: Callable[[str, EventMessage], None]):
         self._queue: ShmFdQueue[tuple[str, EventMessage] | None] = ShmFdQueue()
@@ -303,6 +307,9 @@ class Queue:
         )
         self.live_updates = live_updates
         self.sleep_when_free = 0.05 if platform.system() == "Windows" else 0.001
+        # Set when an event joins the queue, so that start_processing wakes at
+        # once instead of polling an empty queue
+        self.work_arrived = asyncio.Event()
         self.progress_update_sleep_when_free = (
             0.1 if platform.system() == "Windows" else 0.01
         )
@@ -318,6 +325,7 @@ class Queue:
         )
         self.events_recorded_per_fn: defaultdict[str | None, int] = defaultdict(int)
         self.cached_event_analytics_summary = {"functions": {}}
+        self.analytics_summary_stale = False
         self.events_recorded = 0
         self.event_count_at_last_cache = 0
         self.resume_ttl = float(os.getenv("GRADIO_QUEUE_SESSION_RESUME_TTL", "3600"))
@@ -326,6 +334,14 @@ class Queue:
         self.ANAYLTICS_CACHE_FREQUENCY = int(
             os.getenv("GRADIO_ANALYTICS_CACHE_FREQUENCY", "1")
         )
+
+    def analytics_summary(self) -> dict:
+        """The summary that the monitoring page shows. It is computed when it is
+        asked for, not after every event: it reads every recorded event."""
+        if self.analytics_summary_stale:
+            self.analytics_summary_stale = False
+            self.compute_analytics_summary(list(self.event_analytics.values()))
+        return self.cached_event_analytics_summary
 
     def compute_analytics_summary(self, records):
         if not records:
@@ -940,6 +956,7 @@ class Queue:
                 "Event not found in queue. If you are deploying this Gradio app with multiple replicas, please enable stickiness to ensure that all requests from the same user are routed to the same instance."
             ) from e
         event_queue.queue.append(event)
+        self.work_arrived.set()
         self.event_analytics[event._id] = {
             "time": time.time(),
             "status": "queued",
@@ -1028,7 +1045,7 @@ class Queue:
             while not self.stopped:
                 self.expire_detached_sessions()
                 if len(self) == 0:
-                    await asyncio.sleep(self.sleep_when_free)
+                    await self.wait_for_work()
                     continue
 
                 # Streams waiting to resume take free slots before new events
@@ -1080,6 +1097,17 @@ class Queue:
             self._cancel_asyncio_tasks()
             if self._event_forwarder is not None:
                 self._event_forwarder.close()
+
+    async def wait_for_work(self) -> None:
+        """Waits, while the queue is empty, for an event to join it. It still
+        wakes now and then, as detached sessions expire on this loop."""
+        self.work_arrived.clear()
+        if len(self) > 0:
+            return
+        try:
+            await asyncio.wait_for(self.work_arrived.wait(), IDLE_WAKE_INTERVAL)
+        except TimeoutError:
+            pass
 
     async def start_progress_updates(self) -> None:
         """
@@ -1590,10 +1618,7 @@ class Queue:
                             stream_ended=self._stream_ended(fn, event, False),
                         ),
                     )
-                    await run_sync(
-                        self.compute_analytics_summary,
-                        list(self.event_analytics.values()),
-                    )
+                    self.analytics_summary_stale = True
             if response and response.get("is_generating", False):
                 old_response = response
                 old_err = err
@@ -1889,10 +1914,7 @@ class Queue:
                         if event in awake_events
                         else "cancelled"
                     )
-                await run_sync(
-                    self.compute_analytics_summary,
-                    list(self.event_analytics.values()),
-                )
+                self.analytics_summary_stale = True
 
                 self.event_ids_to_events.pop(event._id, None)
 
