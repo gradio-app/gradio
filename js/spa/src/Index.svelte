@@ -22,7 +22,7 @@
 		dev_mode: boolean;
 		enable_queue: boolean;
 		layout: LayoutNode;
-		mode: "blocks" | "interface";
+		mode: "blocks" | "interface" | "server";
 		root: string;
 		theme: string;
 		title: string;
@@ -171,7 +171,7 @@
 		await mount_css(
 			resolve_current_origin_url(
 				config.root,
-				`/theme.css?v=${config.theme_hash}`
+				`${config.mode === "server" ? config.api_prefix : ""}/theme.css?v=${config.theme_hash}`
 			).toString(),
 			document.head
 		);
@@ -374,7 +374,10 @@
 			with_null_state: true,
 			resume_sessions: true,
 			events: ["data", "log", "status", "render"],
-			query_params
+			query_params,
+			// The launcher belongs to the app's own page, not to an embed or the
+			// run history page
+			launcher: !is_embed && !run_history
 		});
 		window.addEventListener("pagehide", (event) => {
 			if (!event.persisted) app.close();

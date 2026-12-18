@@ -1,3 +1,4 @@
+import { api_root_url } from "../helpers/api_url";
 import type { Dependency, GradioEvent, StatusMessage } from "../types";
 import {
 	app_scope_key,
@@ -110,15 +111,9 @@ interface StartRunOptions extends RunHistoryScope {
 	output_components?: (StoredRunComponent | null)[];
 }
 
-/**
- * The URL of the run history page for an app. `root` never carries a trailing
- * slash, so it cannot simply be concatenated with the path.
- */
-export function run_history_url(
-	root: string,
-	api_prefix = "/gradio_api"
-): string {
-	return `${root.replace(/\/+$/, "")}${api_prefix}/runs`;
+/** The URL of the run history page for an app. */
+export function run_history_url(root: string, api_prefix?: string): string {
+	return api_root_url(root, api_prefix) + "/runs";
 }
 
 const AUTOMATIC_EVENTS = new Set(["tick", "load"]);

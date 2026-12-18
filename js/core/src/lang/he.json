@@ -87,7 +87,8 @@
 		"runtime_error": "יש שגיאת זמן ריצה",
 		"space_not_working": "\"ה-Space לא עובד כי\" {0}",
 		"space_paused": "ה-Space מושהה",
-		"use_via_api": "השתמש דרך API"
+		"use_via_api": "השתמש דרך API",
+		"use_via_api_or_mcp": "השתמש דרך API או MCP"
 	},
 	"file": {
 		"uploading": "מעלה..."
