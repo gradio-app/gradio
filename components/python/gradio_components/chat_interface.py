@@ -1044,29 +1044,35 @@ class ChatInterface(Blocks):
             yield history, message
 
     def _process_example(
-        self, message: ExampleMessage | str, response: MessageDict | str | None
-    ):
-        result = []
-        if self.multimodal:
-            message = cast(ExampleMessage, message)
-            for file in message.get("files", []):
-                if isinstance(file, dict):
-                    file = file.get("path")
-                result.append({"role": "user", "content": (file,)})
-            if "text" in message:
-                result.append({"role": "user", "content": message["text"]})
-            result.append({"role": "assistant", "content": response})
-        else:
-            message = cast(str, message)
-            result = [
-                {"role": "user", "content": message},
-                {"role": "assistant", "content": response},
+        self,
+        message: MultimodalPostprocess | str,
+        response: Any,
+    ) -> list[MessageDict]:
+        if self.additional_outputs:
+            # Examples cache only the chatbot, so the additional outputs are dropped
+            response = response[0]
+        history = self._append_message_to_history(message, [], "user")
+        return self._append_message_to_history(response, history, "assistant")
+
+    def _example_message_for_fn(
+        self, message: MultimodalPostprocess | str
+    ) -> MultimodalPostprocess | str:
+        """
+        Cached examples are not preprocessed, so files arrive as FileData dicts.
+        Pass their paths, as a submit does.
+        """
+        if self.multimodal and isinstance(message, dict):
+            files = [
+                f["path"] if isinstance(f, dict) else f
+                for f in message.get("files", [])
             ]
-        return result
+            message = {**message, "files": files}
+        return message
 
     async def _examples_fn(
-        self, message: ExampleMessage | str, *args
+        self, message: MultimodalPostprocess | str, *args
     ) -> list[MessageDict]:
+        message = self._example_message_for_fn(message)
         inputs, _, _, _ = special_args(
             self.fn,
             inputs=[message, [], *args],
@@ -1080,9 +1086,10 @@ class ChatInterface(Blocks):
 
     async def _examples_stream_fn(
         self,
-        message: str,
+        message: MultimodalPostprocess | str,
         *args,
     ) -> AsyncGenerator:
+        message = self._example_message_for_fn(message)
         inputs, _, _, _ = special_args(
             self.fn,
             inputs=[message, [], *args],
