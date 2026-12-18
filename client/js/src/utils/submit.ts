@@ -32,10 +32,11 @@ import {
 } from "../constants";
 import { events } from "fetch-event-stream";
 import { apply_diff_stream, close_stream, streams_per_event } from "./stream";
+import { report_launcher_join, report_launcher_message } from "./launcher";
 import { is_streaming_webcam } from "./browser_storage";
 import { clear_resumable_event, track_resumable_event } from "./session";
 import { submit_over_webrtc } from "./webrtc";
-import type { StatePayload } from "./session_store";
+import type { StateEntry, StateUpdates, StatePayload } from "./session_store";
 import { Client } from "../client";
 import {
 	is_automatic_run,
@@ -47,6 +48,10 @@ import {
 
 // Late messages come within moments, so the oldest acknowledged events can be forgotten
 const MAX_ACKNOWLEDGED_EVENTS = 1000;
+
+// Only the clear-and-save event knows the original wire value of a chat
+// message. Its State entry ties that input to the model call that reads it.
+const chat_messages = new WeakMap<StateEntry, unknown>();
 
 export function submit(
 	this: Client,
@@ -219,6 +224,33 @@ export function submit(
 			values.map((value, index) =>
 				blank_inputs.has(dependency.inputs[index]) ? null : value
 			);
+		const chat_state =
+			dependency.launcher_api !== undefined
+				? this.session_store.get(dependency.inputs[0])
+				: undefined;
+		const chat = chat_state !== undefined && chat_messages.has(chat_state);
+		const chat_message = chat_state && chat_messages.get(chat_state);
+		const report_to_launcher = this.has_launcher && !dependency.launcher_hidden;
+
+		function apply_state(updates: StateUpdates | undefined): void {
+			that.session_store.apply(updates);
+			const id = dependency.launcher_message_output;
+			if (
+				!that.has_launcher ||
+				id === undefined ||
+				!updates?.[id] ||
+				!payload?.data.length
+			)
+				return;
+			const entry = that.session_store.get(id);
+			if (entry) {
+				chat_messages.set(
+					entry,
+					passwords.has(dependency.inputs[0]) ? null : payload.data[0]
+				);
+			}
+		}
+
 		// Matches `handle_payload`, which drops `gr.State` outputs unless
 		// `with_null_state` is set.
 		const output_ids = options.with_null_state
@@ -327,8 +359,22 @@ export function submit(
 				{} as Record<string, boolean>
 			) || {};
 
+		let direct_launcher_id: string | undefined;
+
 		// event subscription methods
 		function fire_event(event: GradioEvent): void {
+			if (
+				direct_launcher_id &&
+				event.type === "status" &&
+				(event.stage === "complete" || event.stage === "error")
+			) {
+				report_launcher_message({
+					msg: "process_completed",
+					event_id: direct_launcher_id,
+					success: event.stage === "complete",
+					output: { error: event.message }
+				});
+			}
 			update_run_history(history_scope, history_run_id, history_event(event));
 			if (event.type === "data" || event.type === "render") {
 				sign_file_urls(event.data, root, api_prefix, that.jwt);
@@ -339,11 +385,20 @@ export function submit(
 		}
 
 		async function cancel(): Promise<void> {
-			if (own_stream_active && !own_stream_cancelled) {
+			const cancelling_stream = own_stream_active && !own_stream_cancelled;
+			if (cancelling_stream) {
 				own_stream_cancelled = true;
-				if (!own_stream_callback) {
-					await own_stream_started;
-				}
+				// A cancellation can arrive before the server assigns an event ID.
+				if (!own_stream_callback) await own_stream_started;
+			}
+			const cancel_event_id = direct_launcher_id || event_id || event_id_final;
+			if (report_to_launcher && cancel_event_id) {
+				report_launcher_message({
+					msg: "cancelled",
+					event_id: cancel_event_id
+				});
+			}
+			if (cancelling_stream) {
 				abort_own_stream();
 				if (!own_stream_callback) close();
 				if (own_stream_callback && !own_stream_completion_delivered) {
@@ -456,10 +511,36 @@ export function submit(
 			});
 		}
 
+		function join_launcher(id: string): void {
+			if (!report_to_launcher) return;
+			report_launcher_join(
+				root,
+				{
+					fn_index,
+					// Retries and edits have a State reference, not the original input.
+					data:
+						dependency.launcher_api !== undefined && !chat
+							? undefined
+							: payload?.data.map((value, i) =>
+									chat && i === 0 ? chat_message : value
+								),
+					trigger_id
+				},
+				id
+			);
+		}
+
 		function create_queue_callback(
 			queue_event_id: string
 		): (data: unknown) => Promise<void> {
+			join_launcher(queue_event_id);
 			return async function (_data: unknown): Promise<void> {
+				if (report_to_launcher) {
+					report_launcher_message({
+						...(_data as object),
+						event_id: queue_event_id
+					});
+				}
 				try {
 					const { type, status, data, original_msg } = handle_message(
 						_data,
@@ -537,7 +618,7 @@ export function submit(
 					if (data) {
 						// Before the data event, so that events that follow this one
 						// (and resumed jobs) send the new state
-						that.session_store.apply(data.state);
+						apply_state(data.state);
 						that.session_store.record(
 							dependency.outputs,
 							data.data || [],
@@ -911,6 +992,14 @@ export function submit(
 					: {})
 			};
 			if (skip_queue(fn_index, config)) {
+				if (report_to_launcher) {
+					direct_launcher_id = "direct-" + Math.random().toString(36).slice(2);
+					join_launcher(direct_launcher_id);
+					report_launcher_message({
+						msg: "process_starts",
+						event_id: direct_launcher_id
+					});
+				}
 				fire_event({
 					type: "status",
 					endpoint: _endpoint,
@@ -934,7 +1023,7 @@ export function submit(
 						const data = output.data;
 
 						if (status_code == 200) {
-							that.session_store.apply(output.state);
+							apply_state(output.state);
 							that.session_store.record(
 								dependency.outputs,
 								data || [],

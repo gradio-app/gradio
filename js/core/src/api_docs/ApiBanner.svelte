@@ -1,6 +1,6 @@
 <script lang="ts">
 	import api_logo from "./img/api-logo.svg";
-	import Clear from "./img/clear.svelte";
+	import { Clear } from "@gradio/icons";
 	import { BaseButton } from "@gradio/button";
 
 	let {
@@ -51,7 +51,7 @@
 	</span>
 </h2>
 
-<button onclick={() => onclose?.()}>
+<button aria-label="Close" onclick={() => onclose?.()}>
 	<Clear />
 </button>
 

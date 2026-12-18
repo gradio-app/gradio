@@ -6,6 +6,7 @@ To add your language, do the following steps:
 
 1. Create a new json file in this directory
 2. Name the file after the language code (Here's a list: http://4umi.com/web/html/languagecodes.php)
-3. Please provide clear and complete translations. Take a look at the [`en.json`](https://github.com/gradio-app/gradio/blob/master/js/core/public/lang/en.json) file for the corresponding English text.
+3. Use [en.json](./en.json) as the reference for the core translations.
+4. Add the launcher translations to [locales.json](../../../../client/js/src/launcher/locales.json), using the English entry for the set of keys.
 
-That's it!
+After adding a language or changing shared strings, run `pnpm --dir client/js sync:launcher-locales` from the repository root. This copies the [shared labels](../../../../client/js/scripts/sync_launcher_locales.mjs) into the standalone client and preserves launcher-specific translations. The client tests flag any differences between shared labels.

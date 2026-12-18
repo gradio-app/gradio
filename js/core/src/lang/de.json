@@ -87,7 +87,8 @@
 		"runtime_error": "Es gibt einen Laufzeitfehler",
 		"space_not_working": "\"Space funktioniert nicht, weil\" {0}",
 		"space_paused": "Der Space ist pausiert",
-		"use_via_api": "Über API verwenden"
+		"use_via_api": "Über API verwenden",
+		"use_via_api_or_mcp": "Über API oder MCP verwenden"
 	},
 	"file": {
 		"uploading": "Hochladen..."
