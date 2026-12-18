@@ -87,7 +87,8 @@
 		"runtime_error": "एक रनटाइम त्रुटि है",
 		"space_not_working": "\"Space काम नहीं कर रहा है क्योंकि\" {0}",
 		"space_paused": "Space रोका गया है",
-		"use_via_api": "API के माध्यम से उपयोग करें"
+		"use_via_api": "API के माध्यम से उपयोग करें",
+		"use_via_api_or_mcp": "API या MCP के माध्यम से उपयोग करें"
 	},
 	"file": {
 		"uploading": "अपलोड हो रहा है..."

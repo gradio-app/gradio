@@ -38,44 +38,66 @@ test("Consecutive .success event is triggered successfully", async ({
 	expect(first).toHaveValue("First Event Trigered");
 });
 
-test("gr.Error makes the toast show up", async ({ page }) => {
+test("gr.Error appears in the launcher", async ({ page }) => {
 	await page.click("text=Trigger Failure");
 
-	const toast = page.getByTestId("toast-body");
-	expect(toast).toContainText("Error");
+	const toast = page.locator("gradio-launcher").getByTestId("toast-body");
+	await expect(toast).toContainText("Error");
 	const close = page.getByTestId("toast-close");
 	await close.click();
 	await expect(page.getByTestId("toast-body")).toHaveCount(0);
 });
 
-test("ValueError makes the toast show up when show_error=True", async ({
+test("ValueError appears in the launcher when show_error=True", async ({
 	page
 }) => {
 	await page.click("text=Trigger Failure With ValueError");
 
-	const toast = page.getByTestId("toast-body");
-	expect(toast).toContainText("Error");
+	const toast = page.locator("gradio-launcher").getByTestId("toast-body");
+	await expect(toast).toContainText("Error");
 	const close = page.getByTestId("toast-close");
 	await close.click();
 	await expect(page.getByTestId("toast-body")).toHaveCount(0);
 });
 
-test("gr.Info makes the toast show up", async ({ page }) => {
+test("gr.Info appears in the launcher", async ({ page }) => {
 	await page.click("text=Trigger Info");
-	const toast = await page.getByTestId("toast-body");
+	const toast = page.locator("gradio-launcher").getByTestId("toast-body");
 
-	expect(toast).toContainText("This is some info");
+	await expect(toast).toContainText("This is some info");
+	await expect(page.locator(".toast-wrap")).toHaveCount(0);
+	await toast.locator(".summary").click();
+	await expect(page.locator("gradio-launcher .pop .notice")).toContainText(
+		"This is some info"
+	);
 	const close = await page.getByTestId("toast-close");
 	await close.click();
 	await expect(page.getByTestId("toast-body")).toHaveCount(0);
 });
 
-test("gr.Warning makes the toast show up", async ({ page }) => {
+test("gr.Warning appears in the launcher", async ({ page }) => {
 	await page.click("text=Trigger Warning");
 
-	const toast = page.getByTestId("toast-body");
-	expect(toast).toContainText("This is a warning!");
+	const toast = page.locator("gradio-launcher").getByTestId("toast-body");
+	await expect(toast).toContainText("This is a warning!");
 	const close = page.getByTestId("toast-close");
 	await close.click();
 	await expect(page.getByTestId("toast-body")).toHaveCount(0);
+});
+
+test("visible messages still appear when the launcher is unavailable", async ({
+	page
+}) => {
+	await page.addInitScript(() => {
+		customElements.define(
+			"gradio-launcher",
+			class extends HTMLElement {
+				static disabledFeatures = ["shadow"];
+			}
+		);
+	});
+	await page.reload();
+	await page.getByText("Trigger Info").click();
+	await expect(page.locator(".toast-wrap")).toContainText("This is some info");
+	await expect(page.locator("gradio-launcher")).toHaveCount(0);
 });
