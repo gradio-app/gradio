@@ -782,18 +782,24 @@ class HandlerGenerator:
     """
 
     def __init__(self) -> None:
-        self.generator: Generator[Any, None, Any] | None = None
+        self.generator: Generator[Any, Any, Any] | None = None
         self.closed = False
         # Held while the generator runs, which closing it has to wait for
         self.lock = threading.Lock()
 
-    def next(self, start: Callable[[], Any]) -> Any:
+    def next(
+        self, start: Callable[[], Any], latest: Callable[[], Any] | None = None
+    ) -> Any:
+        """The generator's next item. It is created with `start()`; after its
+        first item it is sent `latest()` (the stream's current inputs), which
+        a generator that does not read what it is sent just ignores."""
         # StopIteration cannot cross into the awaiting task, so the end of the
         # generator is reported with a sentinel instead
         with self.lock:
             if self.closed:
                 return GENERATOR_DONE
-            if self.generator is None:
+            started = self.generator is not None
+            if not started:
                 self.generator = start()
             if self.generator is None:
                 return GENERATOR_DONE
@@ -804,6 +810,12 @@ class HandlerGenerator:
                     f"returned a {type(self.generator).__name__}."
                 )
             try:
+                if (
+                    started
+                    and latest is not None
+                    and isinstance(self.generator, Generator)
+                ):
+                    return self.generator.send(latest())
                 return next(self.generator)
             except StopIteration:
                 return GENERATOR_DONE
@@ -885,7 +897,10 @@ class ServerToClientVideo(VideoStreamTrack):
         return self._clock_timestamp, VIDEO_TIME_BASE
 
     def _next_item(self) -> Any:
-        return self.generator.next(lambda: self.event_handler(*self.latest_args))
+        return self.generator.next(
+            lambda: self.event_handler(*self.latest_args),
+            lambda: list(self.latest_args),
+        )
 
     async def close_generator(self) -> None:
         current_channel.set(self.channel)
@@ -994,7 +1009,10 @@ class ServerToClientAudio(AudioStreamTrack):
         current_context.set(self.context)
         self.handler_context.apply()
         current_channel.set(self.channel)
-        return self.generator.next(lambda: self.event_handler(*self.latest_args))
+        return self.generator.next(
+            lambda: self.event_handler(*self.latest_args),
+            lambda: list(self.latest_args),
+        )
 
     async def close_generator(self) -> None:
         current_context.set(self.context)
