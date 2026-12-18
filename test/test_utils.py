@@ -22,6 +22,7 @@ from gradio import EventData, Request
 from gradio.exceptions import Error
 from gradio.utils import (
     FileSize,
+    MatplotlibBackendMananger,
     StreamGenerator,
     SyncToAsyncIterator,
     UnhashableKeyDict,
@@ -378,6 +379,25 @@ class TestCheckFunctionInputsMatch:
 
             for x in test_objs:
                 check_function_inputs_match(x, [None], False)
+
+
+def test_matplotlib_backend_manager_switches_only_from_another_backend():
+    import matplotlib
+
+    original = matplotlib.get_backend()
+    try:
+        matplotlib.use("agg")
+        with patch.object(matplotlib, "use") as use:
+            with MatplotlibBackendMananger():
+                pass
+        use.assert_not_called()
+
+        matplotlib.use("svg")
+        with MatplotlibBackendMananger():
+            assert matplotlib.get_backend().lower() == "agg"
+        assert matplotlib.get_backend().lower() == "svg"
+    finally:
+        matplotlib.use(original)
 
 
 def test_tex2svg_preserves_matplotlib_backend():

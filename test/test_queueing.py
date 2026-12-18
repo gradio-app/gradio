@@ -35,6 +35,19 @@ class TestQueueing:
             job = client.submit("x", fn_index=0)
             assert job.result() == "Hello, x!"
 
+    def test_event_starts_as_soon_as_it_joins_an_empty_queue(self, connect):
+        with gr.Blocks() as demo:
+            box = gr.Textbox()
+            box.submit(lambda x: x, box, box)
+
+        # Were the queue only polled, the event would wait for this long
+        with patch.object(queueing, "IDLE_WAKE_INTERVAL", 30):
+            with connect(demo, executor="thread") as client:
+                time.sleep(0.5)  # let the queue's loop go idle
+                start = time.monotonic()
+                assert client.predict("a", api_name="/lambda") == "a"
+                assert time.monotonic() - start < 5
+
     def test_all_status_messages(self, connect):
         with gr.Blocks() as demo:
             name = gr.Textbox()
@@ -666,10 +679,10 @@ class TestQueueDoesNotAccumulate:
 
         assert len(demo._queue.event_analytics) == 3
         assert demo._queue.events_recorded == 8
+        # The summary is computed when it is asked for, not after each event
+        assert demo._queue.cached_event_analytics_summary == {"functions": {}}
         assert (
-            demo._queue.cached_event_analytics_summary["functions"]["lambda"][
-                "total_requests"
-            ]
+            demo._queue.analytics_summary()["functions"]["lambda"]["total_requests"]
             == 8
         )
 
