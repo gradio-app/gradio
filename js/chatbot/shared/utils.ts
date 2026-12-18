@@ -249,11 +249,17 @@ export function is_last_bot_message(
 ): boolean {
 	const is_bot = messages[messages.length - 1].role === "assistant";
 	const last_index = messages[messages.length - 1].index;
+	// System messages are not shown, so compare with the last shown message
+	let last_shown = all_messages.length - 1;
+	while (last_shown >= 0 && all_messages[last_shown].role === "system") {
+		last_shown--;
+	}
+	if (last_shown < 0) return false;
 	// use JSON.stringify to handle both the number and tuple cases
 	// when msg_format is tuples, last_index is an array and when it is messages, it is a number
 	const is_last =
 		JSON.stringify(last_index) ===
-		JSON.stringify(all_messages[all_messages.length - 1].index);
+		JSON.stringify(all_messages[last_shown].index);
 	return is_last && is_bot;
 }
 

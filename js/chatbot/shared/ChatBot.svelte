@@ -259,9 +259,10 @@
 		if (selected === "undo" || selected === "retry") {
 			const val_ = value as NormalisedMessage[];
 			let last_index = val_.length - 1;
-			while (val_[last_index].role === "assistant") {
+			while (last_index >= 0 && val_[last_index].role !== "user") {
 				last_index--;
 			}
+			if (last_index < 0) return;
 			const handler = selected === "undo" ? onundo : onretry;
 			handler?.({
 				index: val_[last_index].index,

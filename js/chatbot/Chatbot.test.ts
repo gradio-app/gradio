@@ -12,7 +12,7 @@ import {
 import type { NormalisedMessage, Message, ThoughtNode } from "./types";
 
 function text_msg(
-	role: "user" | "assistant",
+	role: "user" | "assistant" | "system",
 	text: string,
 	index: number,
 	opts?: { options?: { value: string; label?: string }[]; metadata?: any }
@@ -686,6 +686,34 @@ describe("Events: retry / undo", () => {
 		expect(undo).toHaveBeenCalledTimes(1);
 		expect(undo).toHaveBeenCalledWith(expect.objectContaining({ index: 0 }));
 	});
+
+	test.each([
+		["after an unanswered user message", ["user", "system"]],
+		["after the reply", ["user", "assistant", "system"]]
+	] as const)(
+		"retry and undo use the last user message with a system message %s",
+		async (_, roles) => {
+			const { listen, getByLabelText } = await render(Chatbot, {
+				...default_props,
+				_retryable: true,
+				_undoable: true,
+				value: [
+					text_msg("user", "Hi", 0),
+					text_msg("assistant", "Hello", 1),
+					...roles.map((role, i) => text_msg(role, role, i + 2))
+				]
+			});
+
+			const retry = listen("retry");
+			const undo = listen("undo");
+			await fireEvent.click(getByLabelText("chatbot.retry"));
+			await fireEvent.click(getByLabelText("chatbot.undo"));
+
+			const expected = expect.objectContaining({ index: 2 });
+			expect(retry).toHaveBeenCalledWith(expected);
+			expect(undo).toHaveBeenCalledWith(expected);
+		}
+	);
 });
 
 describe("Events: clear", () => {
