@@ -205,9 +205,14 @@ class Worker:
         self.server_attributes: dict[str, Any] = {}
         self.failure: str | None = None
         self.replica_fd = replica_fd
+        self.autoscale_group: str | None = launch_kwargs.get(
+            "autoscale_group"
+        ) or os.environ.get("GRADIO_AUTOSCALE_GROUP")
+        # A group is for apps that scale themselves
         setting = str(
             launch_kwargs.get("replicas")
-            or os.environ.get("GRADIO_PROCESS_REPLICAS", "1")
+            or os.environ.get("GRADIO_PROCESS_REPLICAS")
+            or ("auto" if self.autoscale_group else "1")
         )
         self.autoscale = setting.lower() == "auto"
         self.replicas = 1 if self.autoscale else max(int(setting), 1)
@@ -222,6 +227,12 @@ class Worker:
                 "(python app.py or python -m app), so it is off."
             )
             self.autoscale = False
+        if self.autoscale_group and not self.autoscale:
+            print(
+                'autoscale_group needs replicas="auto", so the app is not part of '
+                f'the group "{self.autoscale_group}".'
+            )
+            self.autoscale_group = None
         self.retired: set[int] = set()
         self.reloader: Any = None
         self.replica_processes: list[subprocess.Popen] = []
@@ -694,6 +705,7 @@ class Worker:
             "session_capacity": self.blocks.state_session_capacity,
             "replicas": self.replicas,
             "autoscale": self.autoscale,
+            "autoscale_group": self.autoscale_group,
             "port": self.ipc_port,
             "token": self.token,
             "http_port": http_port,

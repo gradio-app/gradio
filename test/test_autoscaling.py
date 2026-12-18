@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx2
@@ -50,6 +51,9 @@ demo.launch(server_port=int(os.environ["PORT"]), replicas="auto")
 """
 
 
+GROUP_APP = APP.replace('replicas="auto"', 'autoscale_group=os.environ["GROUP"]')
+
+
 def free_port():
     """A port the OS reports free. It is outside the 7860+ range that other
     tests' `launch()` calls scan, so a parallel test can't take it first."""
@@ -63,7 +67,7 @@ def launch(tmp_path):
     processes = []
 
     def start(port, app=APP, **env):
-        path = tmp_path / "app.py"
+        path = tmp_path / f"app{len(processes)}.py"
         path.write_text(app)
         process = subprocess.Popen(
             [sys.executable, str(path)],
@@ -210,3 +214,81 @@ def test_auto_keeps_a_replica_that_is_running_a_stream(launch):
     while len(httpx2.get(f"{url}gradio_api/processes").json()["processes"]) > 1:
         assert time.monotonic() < deadline, "the idle replica was not retired"
         time.sleep(0.5)
+
+
+def processes(url):
+    return httpx2.get(f"{url}gradio_api/processes").json()
+
+
+def reasons(url):
+    return [event["reason"] for event in processes(url)["autoscale"]["events"]]
+
+
+def scaled_to_zero(url, seconds=30):
+    deadline = time.monotonic() + seconds
+    while processes(url)["processes"]:
+        assert time.monotonic() < deadline, "the idle app did not scale to zero"
+        time.sleep(0.25)
+
+
+# With the whole device held in reserve no app ever finds enough free memory,
+# so one that starts a process always asks its group to make room
+NO_ROOM = {
+    "GRADIO_AUTOSCALE_RESERVE_FRACTION": "1",
+    "GRADIO_AUTOSCALE_ZERO_IDLE_SECONDS": "2",
+}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="groups use Unix sockets")
+def test_group_app_has_an_idle_app_scale_to_zero_to_make_room(launch):
+    group = {
+        "GROUP": f"test-{uuid.uuid4()}",
+        "GRADIO_AUTOSCALE_GROUP_PROTECT_SECONDS": "0",
+    }
+    idle = launch(free_port(), app=GROUP_APP, **group)
+    waking = launch(free_port(), app=GROUP_APP, **group, **NO_ROOM)
+    assert processes(idle)["autoscale"]["group"] == group["GROUP"]
+    assert processes(idle)["autoscale"]["min_replicas"] == 0
+    first = Client(idle, verbose=False).predict(0.1, api_name="/predict").split()
+    client = Client(waking, verbose=False)
+    client.predict(0.1, api_name="/predict")
+    scaled_to_zero(waking)
+    assert [p["pid"] for p in processes(idle)["processes"]] == [int(first[0])]
+    assert client.predict(0.1, api_name="/predict").split()[1] == "1"
+    assert processes(idle)["processes"] == []
+    assert "Scaled to zero to make room for an app of the group" in reasons(idle)
+    assert "Asked an idle app of the group to scale to zero" in reasons(waking)
+    # The app that made room starts a process again for its next event
+    again = Client(idle, verbose=False).predict(0.1, api_name="/predict").split()
+    assert again[0] != first[0]
+    assert again[1] == "1"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="groups use Unix sockets")
+def test_group_app_waits_for_a_busy_app_and_leaves_it_running(launch):
+    group = {
+        "GROUP": f"test-{uuid.uuid4()}",
+        "GRADIO_AUTOSCALE_GROUP_PROTECT_SECONDS": "0",
+    }
+    busy = launch(free_port(), app=GROUP_APP, **group)
+    waking = launch(
+        free_port(),
+        app=GROUP_APP,
+        **group,
+        **NO_ROOM,
+        GRADIO_AUTOSCALE_GROUP_WAIT_SECONDS="1",
+    )
+    client = Client(waking, verbose=False)
+    client.predict(0.1, api_name="/predict")
+    scaled_to_zero(waking)
+    with ThreadPoolExecutor(1) as pool:
+        running = pool.submit(
+            Client(busy, verbose=False).predict, 6, api_name="/predict"
+        )
+        time.sleep(1)
+        assert client.predict(0.1, api_name="/predict").split()[1] == "1"
+        assert not running.done()
+        assert running.result().split()[1] == "1"
+    assert len(processes(busy)["processes"]) == 1
+    assert "Waiting for an app of the group to become idle" in reasons(waking)
+    assert "Scaled to zero to make room for an app of the group" not in reasons(busy)

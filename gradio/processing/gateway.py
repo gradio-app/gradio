@@ -289,8 +289,6 @@ class Pool:
     def _spawn(self) -> None:
         """Runs the app's script again from the gateway, as
         `Worker.start_replica` does from the launching process."""
-        from gradio import client_state
-
         # A process that is being stopped may still hold its memory
         deadline = time.monotonic() + 15
         while self.leaving and time.monotonic() < deadline:
@@ -299,6 +297,20 @@ class Pool:
         if command is None:
             self.replica_failed()
             return
+        # From zero, in a group: idle apps of the group make room first, and
+        # the group's lock is held until this process has loaded
+        room = None
+        if not self.links and self.autoscaler is not None:
+            room = self.autoscaler.make_room()
+        try:
+            self._run(command, room)
+        finally:
+            if room is not None:
+                room.close()
+
+    def _run(self, command: dict, room: Any) -> None:
+        from gradio import client_state
+
         read, write = os.pipe()
         try:
             process = subprocess.Popen(
@@ -323,6 +335,8 @@ class Pool:
             for line in lines:
                 address = json.loads(line)
                 self.add_replica(address)
+                if room is not None:
+                    room.close()
         process.wait()
         self.children.pop(process.pid, None)
         if address is None:
@@ -1352,12 +1366,26 @@ def build(bootstrap: dict) -> Blocks:
     return blocks
 
 
+# Not a threading.Event: a signal handler that interrupts `Event.set()` and
+# then waits for its lock would never return
+stopping: list[bool] = []
+
+
 def shutdown(blocks: Blocks) -> None:
     """Exits, stopping what the gateway started (the Node server of SSR, share
     tunnels) as a SIGTERM to a normal launch does."""
     from gradio.node_server import stop_node_process
     from gradio.tunneling import CURRENT_TUNNELS
 
+    # A second SIGTERM can arrive while the first is handled: the process
+    # group's, and the one `keeper` passes on
+    if stopping:
+        return
+    stopping.append(True)
+    autoscaler = getattr(getattr(blocks, "_process_pool", None), "autoscaler", None)
+    group = getattr(autoscaler, "group", None)
+    if group is not None:
+        group.close()
     node_process = getattr(blocks, "node_process", None)
     if node_process is not None:
         with contextlib.suppress(Exception):
@@ -1734,7 +1762,7 @@ def main(path: str) -> None:
     if bootstrap["autoscale"]:
         from gradio.processing.autoscale import Autoscaler
 
-        Autoscaler(pool, blocks).start()
+        Autoscaler(pool, blocks, bootstrap.get("autoscale_group")).start()
     add_forwarded_routes(app, bootstrap, pool, gateway_routers)
     app.session_listener = pool.session_changed
     pool.primary.send(

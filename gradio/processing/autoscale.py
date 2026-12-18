@@ -12,6 +12,11 @@ GRADIO_AUTOSCALE_ZERO_IDLE_SECONDS without an event its last process is
 stopped, which frees its memory, and the gateway, which keeps serving the
 page, starts one again for the next event (see `Pool.retire_idle` and
 `Pool.wake`).
+
+With `launch(autoscale_group="name")` the apps of a group make room for each
+other: one that starts a process from zero, and finds less free memory than
+its process needed before, asks idle apps of its group to scale to zero first
+(see `gradio.processing.group`).
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any
 
+from gradio.processing.group import Group
 from gradio.processing.memory import Memory, admission
 
 if TYPE_CHECKING:
@@ -34,9 +40,12 @@ def _setting(name: str, default: float) -> float:
 
 
 class Autoscaler:
-    def __init__(self, pool: Pool, blocks: Blocks):
+    def __init__(self, pool: Pool, blocks: Blocks, group: str | None = None):
         self.pool = pool
         self.blocks = blocks
+        if group and os.name == "nt":
+            print("autoscale_group is not supported on Windows, so it is ignored.")
+            group = None
         self.max_replicas = int(_setting("MAX_REPLICAS", 4))
         self.min_samples = 3
         self.backlog_seconds = _setting("BACKLOG_SECONDS", 0.5)
@@ -44,7 +53,12 @@ class Autoscaler:
         self.cooldown_seconds = _setting("COOLDOWN_SECONDS", 60)
         self.trial_seconds = _setting("TRIAL_SECONDS", 10)
         self.trial_events = int(_setting("TRIAL_EVENTS", 12))
-        self.min_replicas = 0 if _setting("MIN_REPLICAS", 1) < 1 else 1
+        # An app in a group scales to zero unless told not to: that is how
+        # it makes room for the others
+        self.min_replicas = 0 if _setting("MIN_REPLICAS", 0 if group else 1) < 1 else 1
+        self.reserve_fraction = _setting("RESERVE_FRACTION", 0.15)
+        self.group_protect_seconds = _setting("GROUP_PROTECT_SECONDS", 30)
+        self.group_wait_seconds = _setting("GROUP_WAIT_SECONDS", 120)
         self.zero_idle_seconds = _setting("ZERO_IDLE_SECONDS", 300)
         if self.min_replicas == 0 and os.name == "nt":
             print(
@@ -74,6 +88,18 @@ class Autoscaler:
         self.load: dict[int, list[float]] = {}
         self.saturated = False
         self.last_tick = time.monotonic()
+        # When the app last went from no process to one
+        self.started_at = time.monotonic()
+        self.group: Group | None = None
+        if group:
+            command = pool.command or {}
+            script = os.path.basename(next(iter(command.get("argv", [])[1:]), "app"))
+            self.group = Group(
+                group,
+                f"{script} (port {getattr(blocks, 'server_port', None)})",
+                self.group_status,
+                self.evict,
+            )
         pool.autoscaler = self
 
     def record(self, reason: str, **extra) -> None:
@@ -134,7 +160,7 @@ class Autoscaler:
             if len(self.pool.serving()) <= 1 or not self.samples:
                 # The app's only process (after a scale to zero): nothing to compare
                 self.trial = None
-                self.last_activity = time.monotonic()
+                self.last_activity = self.started_at = time.monotonic()
                 self.record("Process started", pid=link.address["pid"])
                 return
             self.trial = {"baseline": statistics.median(self.samples), "durations": []}
@@ -209,6 +235,7 @@ class Autoscaler:
                     snap,
                     max(peak.get("ram", 0) for peak in peaks),
                     max(peak.get("gpu", 0) for peak in peaks),
+                    self.reserve_fraction,
                 )
                 self.record(reason)
                 if allowed:
@@ -258,6 +285,86 @@ class Autoscaler:
                     "process. The next event starts one."
                 )
 
+    def fits(self) -> bool:
+        """Whether the memory a process of the app needed so far is free now.
+        True when that cannot be told, so that no app is stopped on a guess."""
+        with self.lock:
+            peaks = list(self.peaks.values())
+        ram = max((peak["ram"] for peak in peaks), default=0)
+        gpu = max((peak["gpu"] for peak in peaks), default=0)
+        if ram <= 0:
+            return True
+        # A process that has just exited is not in a two second old sample
+        self.memory.gpu = None
+        snap = self.memory.sample([])
+        if snap.get("error") or (
+            snap["kind"] == "cuda" and "gpu_available" not in snap
+        ):
+            return True
+        return admission(snap, ram, gpu, self.reserve_fraction)[0]
+
+    def make_room(self) -> Any:
+        """Before the app starts a process from zero: has idle apps of its
+        group scale to zero if memory is short. Returns the group's lock, to
+        close once the process has loaded, or None."""
+        if self.group is None:
+            return None
+        try:
+            return self.group.make_room(self.fits, self.group_wait_seconds, self.record)
+        except Exception as err:  # noqa: BLE001 -- start the process regardless
+            self.record("Could not ask the group for memory", error=str(err))
+            return None
+
+    def evictable(self) -> bool:
+        """Whether the app holds memory that nothing is using: it has
+        processes, none runs or awaits an event, and it did not just start."""
+        links = list(self.pool.links)
+        return (
+            self.pool.floor == 0
+            and bool(links)
+            and not self.starting
+            and not self.pool.waking
+            and not self.waiting()
+            and not any(link.active for link in links)
+            and time.monotonic() - self.started_at >= self.group_protect_seconds
+        )
+
+    def group_status(self) -> dict[str, Any]:
+        with self.lock:
+            return {
+                "app": self.group.label if self.group else None,
+                "pid": os.getpid(),
+                "processes": len(self.pool.links),
+                "evictable": self.evictable(),
+                "idle_seconds": time.monotonic() - self.last_activity,
+            }
+
+    def evict(self, app: str) -> bool:
+        """Another app of the group needs memory: stops this app's processes
+        if it is idle, and returns once they have exited."""
+        with self.lock:
+            if not self.evictable():
+                return False
+            # Replicas first: the launching process stops them, then itself
+            stopped = 0
+            for link in reversed(list(self.pool.links)):
+                if not self.pool.retire_idle(link):
+                    break
+                stopped += 1
+            if not stopped:
+                return False
+            self.trial = None
+            self.record("Scaled to zero to make room for an app of the group", app=app)
+            print(
+                f"* {app or 'An app of the group'} needs memory and this app was "
+                "idle: stopped its "
+                f"process{'es' if stopped > 1 else ''}. The next event starts one."
+            )
+        deadline = time.monotonic() + 15
+        while self.pool.leaving and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return True
+
     def run(self) -> None:
         while True:
             try:
@@ -270,6 +377,12 @@ class Autoscaler:
             time.sleep(0.25)
 
     def start(self) -> None:
+        if self.group is not None:
+            try:
+                self.group.start()
+            except OSError as err:
+                print(f"autoscale_group could not be set up ({err}), so it is off.")
+                self.group = None
         threading.Thread(target=self.run, daemon=True, name="gradio-autoscaler").start()
 
     def status(self) -> dict[str, Any]:
@@ -277,6 +390,7 @@ class Autoscaler:
             return {
                 "max_replicas": self.max_replicas,
                 "min_replicas": self.min_replicas,
+                "group": self.group.name if self.group else None,
                 "waiting": self.waiting(),
                 "trial_pending": self.trial is not None,
                 "baseline_seconds": statistics.median(self.samples)
