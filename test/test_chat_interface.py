@@ -343,7 +343,7 @@ class TestInit:
         assert assistant == Message(
             role="assistant", content=[TextMessage(text="1 file(s)")]
         )
-        assert received and all(isinstance(f, str) for f in received[-1])
+        assert [type(f) for f in received[-1]] == [str]
 
     def test_example_caching_with_chat_message_replies(self, connect):
         def fn(message, history):
