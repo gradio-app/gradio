@@ -28,14 +28,17 @@ export async function open_stream(this: Client): Promise<void> {
 	}
 
 	stream_status.open = true;
+	this.shared_stream_activity = Date.now();
 
 	let stream: EventSource | null = null;
 	let params = new URLSearchParams({
 		session_hash: this.session_hash,
 		acknowledgements: this.options.resume_sessions ? "true" : "false"
 	});
+	const skip = new Map<string, number>();
 	this.events_to_resume.forEach((event_id) => {
 		params.append("resume_event_id", event_id);
+		skip.set(event_id, this.received_generations.get(event_id) ?? 0);
 	});
 	this.events_to_resume.clear();
 
@@ -62,6 +65,7 @@ export async function open_stream(this: Client): Promise<void> {
 			return;
 		}
 		that.stream_reconnect_attempts = 0;
+		that.shared_stream_activity = Date.now();
 		let _data = JSON.parse(event.data);
 		if (_data.msg === "close_stream") {
 			that.stream_instance = null;
@@ -72,6 +76,27 @@ export async function open_stream(this: Client): Promise<void> {
 			return;
 		}
 		const event_id = _data.event_id;
+		if (that.acknowledged_events.has(event_id)) return;
+		if (event_id && that.options.resume_sessions) {
+			// Generator history contains every diff, including the first full
+			// value. Keep the live accumulator and skip its already-read prefix.
+			const remaining = skip.get(event_id) ?? 0;
+			if (
+				remaining &&
+				_data.msg !== "unexpected_error" &&
+				_data.msg !== "process_completed"
+			) {
+				if (_data.msg === "process_generating")
+					skip.set(event_id, remaining - 1);
+				return;
+			}
+			if (_data.msg === "process_generating") {
+				that.received_generations.set(
+					event_id,
+					(that.received_generations.get(event_id) ?? 0) + 1
+				);
+			}
+		}
 		if (!event_id) {
 			await Promise.all(
 				Object.keys(event_callbacks).map((event_id) =>
@@ -87,18 +112,8 @@ export async function open_stream(this: Client): Promise<void> {
 			) {
 				unclosed_events.delete(event_id);
 			}
-			let fn: (data: any) => void = event_callbacks[event_id];
-
-			if (
-				typeof window !== "undefined" &&
-				typeof document !== "undefined" &&
-				document.visibilityState !== "hidden"
-			) {
-				setTimeout(fn, 0, _data); // need to do this to put the event on the end of the event loop, so the browser can refresh between callbacks and not freeze in case of quick generations. See https://github.com/gradio-app/gradio/pull/7055
-			} else {
-				fn(_data);
-			}
-		} else if (!that.acknowledged_events?.has(event_id)) {
+			await event_callbacks[event_id](_data);
+		} else {
 			if (!pending_stream_messages[event_id]) {
 				pending_stream_messages[event_id] = [];
 			}
@@ -127,7 +142,6 @@ export async function open_stream(this: Client): Promise<void> {
 		close_stream(stream_status, abort_controller);
 		unclosed_events.forEach((event_id) => {
 			that.events_to_resume.add(event_id);
-			delete that.pending_diff_streams[event_id];
 		});
 
 		if (
@@ -287,6 +301,22 @@ function apply_edit(
 	return target;
 }
 
+// Yield between batches in a visible browser, keeping callbacks in wire order
+// when the page changes visibility or a different reader takes over.
+export function browser_frame_yield(): () => Promise<void> | undefined {
+	let last = Date.now();
+	return () => {
+		if (
+			typeof document !== "undefined" &&
+			document.visibilityState === "visible" &&
+			Date.now() - last >= 16
+		) {
+			last = Date.now();
+			return new Promise<void>((resolve) => setTimeout(resolve, 0));
+		}
+	};
+}
+
 export function readable_stream(
 	input: RequestInfo | URL,
 	init: RequestInit = {},
@@ -321,9 +351,12 @@ export function readable_stream(
 		.then(async (res) => {
 			instance.readyState = instance.OPEN;
 			try {
+				const yield_frame = browser_frame_yield();
 				for await (const chunk of res) {
 					//@ts-ignore
-					instance.onmessage && instance.onmessage(chunk);
+					await instance.onmessage?.(chunk);
+					const frame = yield_frame();
+					if (frame) await frame;
 				}
 				instance.readyState = instance.CLOSED;
 			} catch (e) {

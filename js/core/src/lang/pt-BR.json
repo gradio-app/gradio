@@ -56,7 +56,6 @@
 		"waiting": "Aguardando"
 	},
 	"blocks": {
-		"connection_can_break": "No celular, a conexão pode ser interrompida se esta aba ficar em segundo plano ou se o dispositivo entrar em modo de repouso, fazendo você perder sua posição na fila.",
 		"long_requests_queue": "Há uma longa fila de solicitações pendentes. Duplique este Space para pular a fila.",
 		"lost_connection": "Conexão perdida ao sair da página. Retornando para a fila...",
 		"waiting_for_inputs": "Aguardando o(s) arquivo(s) terminar(em) de ser carregado(s), por favor, tente novamente."

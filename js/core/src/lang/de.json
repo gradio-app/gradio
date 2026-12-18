@@ -23,7 +23,6 @@
 		"drop_to_upload": "Laden Sie eine Audiodatei hier ab, um sie hochzuladen."
 	},
 	"blocks": {
-		"connection_can_break": "Auf Mobilgeräten kann die Verbindung unterbrochen werden, wenn dieser Tab den Fokus verliert oder das Gerät in den Ruhezustand geht, wodurch Ihre Position in der Warteschlange verloren geht.",
 		"long_requests_queue": "Es gibt eine lange Warteschlange ausstehender Anfragen. Duplizieren Sie diesen Space zum Überspringen.",
 		"lost_connection": "Verbindung durch Verlassen der Seite verloren. Kehre zur Warteschlange zurück...",
 		"waiting_for_inputs": "Warten auf das Hochladen der Datei(en), bitte versuchen Sie es erneut."

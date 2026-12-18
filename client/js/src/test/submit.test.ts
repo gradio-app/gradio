@@ -99,7 +99,7 @@ describe("submit iterator", () => {
 			});
 
 			let header: string | null = null;
-			server.resetHandlers(
+			server.use(
 				http.post(`${direct_space_url}/queue/join`, ({ request }) => {
 					header = request.headers.get("x-gradio-history-bucket");
 					return HttpResponse.json({ event_id: "bucket-event" });
@@ -137,7 +137,7 @@ describe("submit iterator", () => {
 			let sent: unknown;
 			let chunk_sent: () => void;
 			const chunk_posted = new Promise<void>((r) => (chunk_sent = r));
-			server.resetHandlers(
+			server.use(
 				http.post(`${direct_space_url}/queue/join`, async ({ request }) => {
 					sent = ((await request.json()) as { data: unknown }).data;
 					return HttpResponse.json({ event_id: "stream-event" });
@@ -174,7 +174,7 @@ describe("submit iterator", () => {
 		const cam = app.config!.components.find((c) => c.id === cam_id)!;
 		cam.type = "image";
 		cam.props.streaming = true;
-		server.resetHandlers(
+		server.use(
 			http.post(`${direct_space_url}/queue/join`, () =>
 				HttpResponse.json({ event_id: "click-event" })
 			)
@@ -201,7 +201,7 @@ describe("submit iterator", () => {
 		const mic = app.config!.components.find((c) => c.id === mic_id)!;
 		mic.type = "audio";
 		mic.props.streaming = true;
-		server.resetHandlers(
+		server.use(
 			http.post(`${direct_space_url}/queue/join`, () =>
 				HttpResponse.json({ event_id: "click-event" })
 			)
@@ -252,7 +252,7 @@ describe("submit iterator", () => {
 				{ id: 903, type: "textbox", props: { type: "text" } } as any
 			);
 			dependency.outputs = [901, output.id, 902, 903];
-			server.resetHandlers(
+			server.use(
 				http.post(`${direct_space_url}/queue/join`, () =>
 					HttpResponse.json({ event_id: "password-event" })
 				)

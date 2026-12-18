@@ -23,7 +23,6 @@
 		"drop_to_upload": "Plasați un fișier audio aici pentru a-l încărca"
 	},
 	"blocks": {
-		"connection_can_break": "Pe mobil, conexiunea poate fi întreruptă dacă această filă își pierde focusul sau dispozitivul intră în modul de repaus, pierzându-vă poziția în coadă.",
 		"long_requests_queue": "Există o coadă lungă de cereri în așteptare. Duplicați acest Space pentru a o evita.",
 		"lost_connection": "Conexiune pierdută din cauza părăsirii paginii. Revenire la coadă...",
 		"waiting_for_inputs": "Așteptarea finalizării încărcării fișierului (fișierelor), vă rugăm să reîncercați."

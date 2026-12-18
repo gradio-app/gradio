@@ -23,7 +23,6 @@
 		"drop_to_upload": "Arrastra un archivo de audio aquí para subirlo"
 	},
 	"blocks": {
-		"connection_can_break": "En dispositivos móviles, la conexión puede interrumpirse si esta pestaña pierde el foco o el dispositivo entra en reposo, perdiendo su posición en la cola.",
 		"long_requests_queue": "Hay una larga cola de solicitudes pendientes. Duplique este Space para saltarse la cola.",
 		"lost_connection": "Se perdió la conexión al abandonar la página. Volviendo a la cola...",
 		"waiting_for_inputs": "Esperando a que se complete(n) la(s) carga(s) de archivo(s), por favor inténtelo de nuevo."

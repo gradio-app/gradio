@@ -23,7 +23,6 @@
 		"drop_to_upload": "Lataa kuvatiedosto tähän pudottamalla se"
 	},
 	"blocks": {
-		"connection_can_break": "Mobiililaitteilla yhteys voi katketa, jos tämä välilehti menettää fokuksen tai laite menee lepotilaan, jolloin paikkasi jonossa menetetään.",
 		"long_requests_queue": "Jonossa on paljon odottavia pyyntöjä. Monista tämä Space ohittaaksesi jonon.",
 		"lost_connection": "Yhteys katkesi sivulta poistumisen vuoksi. Palataan jonoon...",
 		"waiting_for_inputs": "Odotetaan tiedostojen lataamisen päättymistä, yritä uudelleen."

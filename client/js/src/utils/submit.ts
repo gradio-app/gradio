@@ -31,7 +31,12 @@ import {
 	WS_PROTOCOL_MSG
 } from "../constants";
 import { events } from "fetch-event-stream";
-import { apply_diff_stream, close_stream, streams_per_event } from "./stream";
+import {
+	apply_diff_stream,
+	browser_frame_yield,
+	close_stream,
+	streams_per_event
+} from "./stream";
 import { is_streaming_webcam } from "./browser_storage";
 import { clear_resumable_event, track_resumable_event } from "./session";
 import { submit_over_webrtc } from "./webrtc";
@@ -402,6 +407,7 @@ export function submit(
 			unclosed_events.delete(event_id_final);
 			delete event_callbacks[event_id_final];
 			delete pending_diff_streams[event_id_final];
+			that.received_generations.delete(event_id_final);
 			close();
 			const acknowledged = that.acknowledged_events;
 			acknowledged.add(event_id_final);
@@ -579,6 +585,7 @@ export function submit(
 					if (status?.stage === "complete" || status?.stage === "error") {
 						delete event_callbacks[queue_event_id];
 						delete pending_diff_streams[queue_event_id];
+						that.received_generations.delete(queue_event_id);
 						close();
 					}
 				} catch (e) {
@@ -714,8 +721,27 @@ export function submit(
 			const controller = new AbortController();
 			own_stream_controller = controller;
 			own_stream_active = true;
+			let own_stream_handing_over = false;
 			that.own_stream_controllers.add(controller);
-			const deliver = (message: any): void => {
+			let last_activity = Date.now();
+			const handover_own_stream = (since?: number): void => {
+				if (
+					(since !== undefined && last_activity >= since) ||
+					!own_stream_active ||
+					own_stream_cancelled ||
+					own_stream_finished ||
+					!own_stream_callback ||
+					!event_id
+				) {
+					return;
+				}
+				own_stream_handing_over = true;
+				controller.abort();
+			};
+			if (options.resume_sessions) {
+				that.own_stream_handovers.add(handover_own_stream);
+			}
+			const deliver = async (message: any): Promise<void> => {
 				const callback = own_stream_callback;
 				if (own_stream_cancelled || !callback) return;
 				if (
@@ -724,15 +750,13 @@ export function submit(
 				) {
 					own_stream_completion_delivered = true;
 				}
-				if (
-					typeof window !== "undefined" &&
-					typeof document !== "undefined" &&
-					document.visibilityState !== "hidden"
-				) {
-					setTimeout(callback, 0, message);
-				} else {
-					callback(message);
+				if (options.resume_sessions && message.msg === "process_generating") {
+					that.received_generations.set(
+						message.event_id,
+						(that.received_generations.get(message.event_id) ?? 0) + 1
+					);
 				}
+				await callback(message);
 			};
 			try {
 				const url = new URL(
@@ -792,6 +816,7 @@ export function submit(
 					return;
 				}
 				const messages = events(response, controller.signal);
+				const yield_frame = browser_frame_yield();
 				const next_message = (): Promise<IteratorResult<{ data?: string }>> =>
 					new Promise((resolve, reject) => {
 						const on_abort = (): void => reject(new Error("aborted"));
@@ -810,6 +835,7 @@ export function submit(
 					while (true) {
 						const { value: message, done } = await next_message();
 						if (done) break;
+						last_activity = Date.now();
 						if (!message.data) continue;
 						const data = JSON.parse(message.data);
 						if (!own_stream_callback && data.event_id) {
@@ -831,32 +857,36 @@ export function submit(
 						) {
 							own_stream_finished = true;
 						}
-						deliver(data);
+						await deliver(data);
+						const frame = yield_frame();
+						if (frame) await frame;
 					}
 				} catch (e) {}
 				if (own_stream_finished) return;
-				if (controller.signal.aborted) {
+				if (controller.signal.aborted && !own_stream_handing_over) {
 					if (!own_stream_cancelled && !options.resume_sessions) close();
 				} else if (!own_stream_callback || !event_id) {
 					report_join_error({ error: BROKEN_CONNECTION_MSG }, 500);
 				} else if (options.resume_sessions) {
 					own_stream_active = false;
-					delete pending_diff_streams[event_id];
 					that.events_to_resume.add(event_id);
 					if (stream_status.open) {
 						close_stream(stream_status, that.abort_controller);
 						unclosed_events.forEach((id) => {
 							that.events_to_resume.add(id);
-							delete pending_diff_streams[id];
 						});
 					}
 					await register_queue_event(event_id);
 				} else {
-					deliver({ msg: "broken_connection", message: BROKEN_CONNECTION_MSG });
+					await deliver({
+						msg: "broken_connection",
+						message: BROKEN_CONNECTION_MSG
+					});
 				}
 			} finally {
 				own_stream_active = false;
 				that.own_stream_controllers.delete(controller);
+				that.own_stream_handovers.delete(handover_own_stream);
 				resolve_own_stream_started();
 			}
 		}
