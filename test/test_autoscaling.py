@@ -9,6 +9,8 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+from typing import Any, cast
 
 import httpx2
 import pytest
@@ -50,6 +52,20 @@ with gr.Blocks() as demo:
 demo.launch(server_port=int(os.environ["PORT"]), replicas="auto")
 """
 
+
+SLOW_ROUTE_APP = """
+import os, time
+import gradio as gr
+
+app = gr.Server()
+
+@app.get("/slow")
+def slow():
+    time.sleep(4)
+    return {"pid": os.getpid()}
+
+app.launch(server_port=int(os.environ["PORT"]), replicas="auto")
+"""
 
 GROUP_APP = APP.replace('replicas="auto"', 'autoscale_group=os.environ["GROUP"]')
 
@@ -292,3 +308,75 @@ def test_group_app_waits_for_a_busy_app_and_leaves_it_running(launch):
     assert len(processes(busy)["processes"]) == 1
     assert "Waiting for an app of the group to become idle" in reasons(waking)
     assert "Scaled to zero to make room for an app of the group" not in reasons(busy)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the launching process execs")
+def test_a_forwarded_request_keeps_its_process_until_the_response_is_sent(launch):
+    url = launch(
+        free_port(),
+        app=SLOW_ROUTE_APP,
+        GRADIO_AUTOSCALE_MIN_REPLICAS="0",
+        GRADIO_AUTOSCALE_ZERO_IDLE_SECONDS="1.25",
+    )
+    response = httpx2.get(f"{url}slow", timeout=30)
+    assert response.status_code == 200, response.text
+    # Idle is counted from the end of the response
+    assert [p["pid"] for p in processes(url)["processes"]] == [response.json()["pid"]]
+    scaled_to_zero(url)
+
+
+def bare_pool(**queue) -> Any:
+    from gradio.processing.gateway import Pool
+
+    blocks = SimpleNamespace(_queue=SimpleNamespace(active_jobs=[], **queue))
+    return Pool(cast(Any, blocks), "fingerprint", 10)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="scale to zero is not on Windows")
+def test_a_start_from_zero_that_takes_too_long_is_stopped(monkeypatch):
+    import asyncio
+
+    from gradio.exceptions import Error
+    from gradio.processing import gateway
+
+    monkeypatch.setattr(gateway, "WAKE_TIMEOUT", 1)
+    pool = bare_pool()
+    pool.floor = 0
+    pool.command = {
+        "argv": [sys.executable, "-c", "import time; time.sleep(120)"],
+        "env": dict(os.environ),
+    }
+
+    async def two_requests():
+        return await asyncio.gather(pool.ready(), pool.ready(), return_exceptions=True)
+
+    errors = asyncio.run(two_requests())
+    assert all(isinstance(error, Error) for error in errors)
+    assert "did not start a process within" in errors[0].message
+    assert not pool.waking
+    deadline = time.monotonic() + 10
+    while pool.children:
+        assert time.monotonic() < deadline, "the stalled process was not stopped"
+        time.sleep(0.05)
+    assert pool.starting_children == {}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="groups use Unix sockets")
+def test_group_app_is_not_started_without_the_group_lock():
+    from gradio.processing.group import Group, GroupBusyError
+
+    def record(*args, **kwargs):
+        pass
+
+    loading = Group(f"test-{uuid.uuid4()}", "loading", dict, lambda app: False)
+    loading.start()
+    waking = Group(loading.name, "waking", dict, lambda app: False)
+    waking.directory = loading.directory
+    try:
+        lock = loading.lock(time.monotonic() + 1)
+        with pytest.raises(GroupBusyError):
+            waking.make_room(lambda: True, 0, record, time.monotonic())
+        lock.close()
+        waking.make_room(lambda: True, 0, record, time.monotonic() + 1).close()
+    finally:
+        loading.close()

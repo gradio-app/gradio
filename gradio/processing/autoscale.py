@@ -27,7 +27,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any
 
-from gradio.processing.group import Group
+from gradio.processing.group import Group, GroupBusyError
 from gradio.processing.memory import Memory, admission
 
 if TYPE_CHECKING:
@@ -303,17 +303,20 @@ class Autoscaler:
             return True
         return admission(snap, ram, gpu, self.reserve_fraction)[0]
 
-    def make_room(self) -> Any:
+    def make_room(self, deadline: float) -> Any:
         """Before the app starts a process from zero: has idle apps of its
         group scale to zero if memory is short. Returns the group's lock, to
-        close once the process has loaded, or None."""
+        close once the process has loaded (None for an app in no group), or
+        raises GroupBusyError if the lock cannot be had by `deadline`."""
         if self.group is None:
             return None
         try:
-            return self.group.make_room(self.fits, self.group_wait_seconds, self.record)
-        except Exception as err:  # noqa: BLE001 -- start the process regardless
-            self.record("Could not ask the group for memory", error=str(err))
-            return None
+            return self.group.make_room(
+                self.fits, self.group_wait_seconds, self.record, deadline
+            )
+        except GroupBusyError as err:
+            self.record("Not started: the group's lock was not free", error=str(err))
+            raise
 
     def evictable(self) -> bool:
         """Whether the app holds memory that nothing is using: it has

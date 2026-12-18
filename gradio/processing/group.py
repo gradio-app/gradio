@@ -9,6 +9,9 @@ The apps find each other through a directory, named after the group, where
 each one's gateway listens on a Unix socket. A lock file there lets one app at
 a time make room and load, so that two apps do not count the same free memory.
 There is no process for the group itself: it exists while its apps do.
+
+Any process that can reach an app's socket can have the app scale to zero, so
+the directory must be this user's alone (`directory`).
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ import hashlib
 import json
 import os
 import socket
+import stat
 import tempfile
 import threading
 import time
@@ -29,12 +33,39 @@ EVICT_TIMEOUT = 30
 STATUS_TIMEOUT = 2
 
 
+class GroupBusyError(Exception):
+    """The group's lock could not be had in time, so no process is started."""
+
+
+def private_directory(path: str) -> None:
+    """Creates `path` for this user alone, or checks that it is: a directory
+    (not a link to one) that this user owns and no one else can enter. Raises
+    PermissionError otherwise, as for one that another user made first."""
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(path, 0o700)
+    info = os.lstat(path)
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.getuid()
+        or stat.S_IMODE(info.st_mode) & 0o077
+    ):
+        raise PermissionError(
+            f"{path} is not a directory that only this user can access"
+        )
+
+
 def directory(name: str) -> str:
-    """Where the apps of the group `name` that this user runs meet. The
-    name is hashed: a Unix socket's path is limited to about 100 characters."""
-    digest = hashlib.sha256(name.encode()).hexdigest()[:12]
-    path = os.path.join(tempfile.gettempdir(), f"gradio-groups-{os.getuid()}", digest)
-    os.makedirs(path, mode=0o700, exist_ok=True)
+    """Where the apps of the group `name` that this user runs meet: under the
+    user's runtime directory (XDG_RUNTIME_DIR) where there is one, or else the
+    temporary directory. The name is hashed: a Unix socket's path is limited
+    to about 100 characters."""
+    base = os.environ.get("XDG_RUNTIME_DIR") or ""
+    if not os.path.isdir(base):
+        base = tempfile.gettempdir()
+    root = os.path.join(base, f"gradio-groups-{os.getuid()}")
+    path = os.path.join(root, hashlib.sha256(name.encode()).hexdigest()[:12])
+    private_directory(root)
+    private_directory(path)
     return path
 
 
@@ -50,11 +81,13 @@ class Group:
         self.label = label
         self.status = status
         self.evict = evict
-        self.directory = directory(name)
-        self.path = os.path.join(self.directory, f"{os.getpid()}.sock")
+        self.directory = ""
+        self.path = ""
         self.server: socket.socket | None = None
 
     def start(self) -> None:
+        self.directory = directory(self.name)
+        self.path = os.path.join(self.directory, f"{os.getpid()}.sock")
         with contextlib.suppress(FileNotFoundError):
             os.unlink(self.path)
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -130,11 +163,17 @@ class Group:
         return result
 
     def lock(self, deadline: float) -> Any:
-        """The group's lock, held until the returned file is closed, or None
-        if another app still holds it at `deadline` (it may be stuck loading)."""
+        """The group's lock, held until the returned file is closed. Raises
+        GroupBusyError if another app still holds it at `deadline`: it is loading,
+        into memory that this app must not count as free."""
         import fcntl
 
-        file = open(os.path.join(self.directory, "lock"), "w")
+        try:
+            file = open(os.path.join(self.directory, "lock"), "w")
+        except OSError as err:
+            raise GroupBusyError(
+                f"the group's lock could not be opened ({err})"
+            ) from err
         while True:
             try:
                 fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -142,25 +181,29 @@ class Group:
             except BlockingIOError:
                 if time.monotonic() > deadline:
                     file.close()
-                    return None
+                    raise GroupBusyError(
+                        "another app of the group was still loading"
+                    ) from None
                 time.sleep(0.1)
-            except OSError:
+            except OSError as err:
                 file.close()
-                return None
+                raise GroupBusyError(f"the group's lock failed ({err})") from err
 
     def make_room(
         self,
         fits: Callable[[], bool],
         wait_seconds: float,
         record: Callable[..., None],
+        deadline: float,
     ) -> Any:
         """Called before this app starts a process from zero. Returns once
         `fits()`, after asking idle apps of the group to scale to zero if
         needed. While other apps hold memory but are busy, it waits for them,
         up to `wait_seconds`; after that, or when no other app is loaded, the
-        process is started anyway. Returns the group's lock, to be closed when
-        the process has loaded (or None if the lock could not be had)."""
-        deadline = time.monotonic() + wait_seconds
+        process is started anyway. Always returns holding the group's lock,
+        to be closed when the process has loaded; raises GroupBusyError if the
+        lock cannot be had by `deadline` (a `time.monotonic()` value)."""
+        patience = min(time.monotonic() + wait_seconds, deadline)
         waited = False
         while True:
             lock = self.lock(deadline)
@@ -192,7 +235,7 @@ class Group:
                     for _, status in self.peers()
                     if status.get("processes")
                 ]
-                if not loaded or time.monotonic() > deadline:
+                if not loaded or time.monotonic() > patience:
                     record(
                         "Starting without enough free memory: no app of the group "
                         "could make room",
@@ -210,10 +253,8 @@ class Group:
                         "one to become idle."
                     )
             except BaseException:
-                if lock is not None:
-                    lock.close()
+                lock.close()
                 raise
             # Let the other apps run, and wake, while this one waits
-            if lock is not None:
-                lock.close()
+            lock.close()
             time.sleep(0.5)
