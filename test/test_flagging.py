@@ -111,6 +111,16 @@ class TestInterfaceSetsUpFlagging:
         gr.Interface(lambda x: x, "text", "text", flagging_mode=flagging_mode)
         assert flagging.FlagMethod.__init__.called == called
 
+    def test_auto_flag_follows_a_generator_fn_not_its_cleanup(self):
+        def gen(x):
+            yield x
+
+        io = gr.Interface(gen, "text", "text", flagging_mode="auto")
+        fn_event = next(d for d in io.fns.values() if d.api_name == "gen")
+        flag = next(d for d in io.fns.values() if isinstance(d.fn, flagging.FlagMethod))
+        assert flag.trigger_only_on_success
+        assert flag.trigger_after == fn_event._id
+
     @pytest.mark.parametrize(
         "options, processed_options",
         [
