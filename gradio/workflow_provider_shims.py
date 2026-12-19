@@ -128,19 +128,14 @@ def _fetch_media_bytes(url: str) -> bytes:
     from gradio.processing_utils import async_ssrf_protected_get
 
     async def _get() -> bytes:
-        response = await async_ssrf_protected_get(url)
+        # The cap is enforced while the body is read and decompressed, so an
+        # oversized or highly compressed response is never held in memory.
+        response = await async_ssrf_protected_get(url, max_bytes=_MAX_MEDIA_BYTES)
         if response.status_code != 200:
             raise ValueError(f"provider URL returned {response.status_code}")
-        declared = response.headers.get("content-length")
-        if declared and declared.isdigit() and int(declared) > _MAX_MEDIA_BYTES:
-            raise ValueError(f"provider URL exceeds {_MAX_MEDIA_BYTES}-byte cap")
         ct = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
         if not ct.startswith(_ALLOWED_MEDIA_PREFIXES):
             raise ValueError(f"unexpected content-type from provider: {ct!r}")
-        # ponytail: safehttpx buffers the whole body; no streaming cap available.
-        data = response.content
-        if len(data) > _MAX_MEDIA_BYTES:
-            raise ValueError(f"provider URL exceeds {_MAX_MEDIA_BYTES}-byte cap")
-        return data
+        return response.content
 
     return synchronize_async(_get)

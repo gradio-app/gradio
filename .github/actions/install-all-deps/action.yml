@@ -123,7 +123,7 @@ runs:
         mkdir -p ffmpeg-bin
         curl -fsSL "${{ steps.ffmpeg-pin.outputs.url }}" -o ffmpeg.zip
         echo "${{ steps.ffmpeg-pin.outputs.sha }}  ffmpeg.zip" | sha256sum -c -
-        unzip -q ffmpeg.zip
+        python -m zipfile -e ffmpeg.zip .
         mv "${{ steps.ffmpeg-pin.outputs.dir }}/bin/ffmpeg.exe" "${{ steps.ffmpeg-pin.outputs.dir }}/bin/ffprobe.exe" ffmpeg-bin/
     - name: Add ffmpeg to PATH
       shell: bash
