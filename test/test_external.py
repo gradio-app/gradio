@@ -11,7 +11,6 @@ import huggingface_hub
 import pytest
 
 import gradio as gr
-from gradio.context import Context
 from gradio.exceptions import GradioVersionIncompatibleError, InvalidApiNameError
 from gradio.external import TooManyRequestsError
 from gradio.external_utils import cols_to_rows, get_tabular_examples
@@ -187,7 +186,7 @@ class TestLoadInterface:
             gr.load("spaces/gradio-tests/titanic-survival")
 
     def test_multiple_spaces_one_private(self):
-        with gr.Blocks():
+        with gr.Blocks() as demo:
             gr.load(
                 "spaces/gradio-tests/not-actually-private-spacev4-sse",
                 token=HF_TOKEN,
@@ -195,7 +194,7 @@ class TestLoadInterface:
             gr.load(
                 "spaces/gradio/test-loading-examplesv4-sse",
             )
-        assert Context.token == HF_TOKEN
+        assert list(demo._proxy_tokens.values()) == ([HF_TOKEN] if HF_TOKEN else [])
 
     def test_private_space_v4_sse_v1(self):
         io = gr.load(

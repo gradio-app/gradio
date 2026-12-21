@@ -143,7 +143,7 @@ class Block:
         self.elem_classes = (
             [elem_classes] if isinstance(elem_classes, str) else elem_classes
         ) or []
-        self.proxy_url = proxy_url
+        self.proxy_url = proxy_url or LocalContext.proxy_url.get(None)
         self.share_token = secrets.token_urlsafe(32)
         self.parent: BlockContext | None = None
         self.rendered_in: Renderable | None = None
@@ -432,6 +432,10 @@ class Block:
         if url_or_file_path is None:
             return None
         if isinstance(url_or_file_path, dict):
+            if self.proxy_url:
+                return processing_utils.move_files_to_cache(
+                    FileData(**url_or_file_path).model_dump(), self, postprocess=True
+                )
             return url_or_file_path
         if isinstance(url_or_file_path, Path):
             url_or_file_path = str(url_or_file_path)
@@ -1456,6 +1460,7 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
         self.blocked_paths = []
         self.root_path = os.environ.get("GRADIO_ROOT_PATH", "")
         self.proxy_urls = set()
+        self._proxy_tokens: dict[str, str] = {}
 
         self.pages: list[tuple[str, str, bool]] = [("", "Home", True)]
         self.current_page = ""
@@ -1535,13 +1540,20 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
             # If a Gradio app B is loaded into a Gradio app A, and B itself loads a
             # Gradio app C, then the proxy_urls of the components in A need to be the
             # URL of C, not B. The else clause below handles this case.
-            if block_config["props"].get("proxy_url") is None:
+            # A remote config may include an empty proxy_url. Treat it as
+            # missing so its file values stay on the remote Space instead of
+            # being copied from the loader's filesystem into its cache.
+            if not block_config["props"].get("proxy_url"):
                 block_config["props"]["proxy_url"] = f"{proxy_url}/"
             postprocessed_value = block_config["props"].pop("value", None)
 
-            constructor_args = cls.recover_kwargs(block_config["props"])
-            block = cls(**constructor_args)
             block_proxy_url = block_config["props"]["proxy_url"]
+            constructor_args = cls.recover_kwargs(block_config["props"])
+            context_token = LocalContext.proxy_url.set(block_proxy_url)
+            try:
+                block = cls(**constructor_args)
+            finally:
+                LocalContext.proxy_url.reset(context_token)
             block.proxy_url = block_proxy_url
             if postprocessed_value is not None:
                 block.value = processing_utils.move_files_to_cache(  # type: ignore
@@ -1808,6 +1820,7 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
             root_context.fn_id = max(root_context.fns.keys(), default=-1) + 1
             root_block.temp_file_sets.extend(self.temp_file_sets)
             root_block.proxy_urls.update(self.proxy_urls)
+            root_block._proxy_tokens.update(self._proxy_tokens)
             root_block.extra_startup_events.extend(self.extra_startup_events)
 
         render_context = get_render_context()

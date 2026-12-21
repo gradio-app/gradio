@@ -16,11 +16,11 @@ class Context:
     root_block: Blocks | None = None  # The current root block that holds all blocks.
     block: BlockContext | None = None  # The current block that children are added to.
     id: int = 0  # Running id to uniquely refer to any block that gets defined
-    token: str | None = None  # The token provided when loading private HF repos
 
 
 class LocalContext:
     blocks: ContextVar[Blocks | None] = ContextVar("blocks")
+    proxy_url: ContextVar[str | None] = ContextVar("proxy_url")
     blocks_config: ContextVar[BlocksConfig | None] = ContextVar("blocks_config")
     renderable: ContextVar[Renderable | None] = ContextVar("renderable")
     render_block: ContextVar[BlockContext | None] = ContextVar("render_block")

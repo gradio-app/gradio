@@ -133,6 +133,86 @@ class TestBlocksMethods:
             f"{API_PREFIX}/proxy={proxy_url}{API_PREFIX}/file={remote_path}"
         )
 
+    def test_load_from_config_ignores_empty_component_proxy_url(self, tmp_path):
+        proxy_url = "https://private-space.hf.space"
+        remote_path = tmp_path / "private.txt"
+        remote_path.write_text("local file must stay private")
+
+        with gr.Blocks() as demo:
+            gallery = gr.Gallery()
+
+        config = demo.get_config_file()
+        gallery_config = next(
+            component
+            for component in config["components"]
+            if component["id"] == gallery._id
+        )
+        gallery_config["props"]["proxy_url"] = ""
+        gallery_config["props"]["value"] = [
+            {
+                "image": {
+                    "path": str(remote_path),
+                    "meta": {"_type": "gradio.FileData"},
+                },
+                "caption": None,
+            }
+        ]
+
+        loaded = gr.Blocks.from_config(config, [], proxy_url)
+        loaded_gallery = next(
+            block for block in loaded.blocks.values() if isinstance(block, gr.Gallery)
+        )
+        image = loaded_gallery.value[0]["image"]
+        assert image["path"] == str(remote_path)
+        assert image["url"] == (
+            f"{API_PREFIX}/proxy={proxy_url}{API_PREFIX}/file={remote_path}"
+        )
+        assert not loaded_gallery.temp_files
+
+    @pytest.mark.parametrize("avatar_form", ["path", "file_data"])
+    def test_load_from_config_proxies_constructor_file_paths(
+        self, tmp_path, avatar_form
+    ):
+        proxy_url = "https://private-space.hf.space"
+        local_path = tmp_path / "private.png"
+        local_path.write_bytes(b"local file must stay private")
+
+        with gr.Blocks() as demo:
+            chatbot = gr.Chatbot()
+            button = gr.Button()
+
+        config = demo.get_config_file()
+        for component in config["components"]:
+            props = component["props"]
+            if component["id"] == chatbot._id:
+                avatar = (
+                    str(local_path)
+                    if avatar_form == "path"
+                    else {
+                        "path": str(local_path),
+                        "url": f"{API_PREFIX}/file={local_path}",
+                        "meta": {"_type": "gradio.FileData"},
+                    }
+                )
+                props["avatar_images"] = [avatar, None]
+                props["proxy_url"] = ""
+            elif component["id"] == button._id:
+                props["icon"] = str(local_path)
+                props["proxy_url"] = ""
+
+        loaded = gr.Blocks.from_config(config, [], proxy_url)
+        loaded_chatbot = next(
+            block for block in loaded.blocks.values() if isinstance(block, gr.Chatbot)
+        )
+        loaded_button = next(
+            block for block in loaded.blocks.values() if isinstance(block, gr.Button)
+        )
+        expected_url = f"{API_PREFIX}/proxy={proxy_url}{API_PREFIX}/file={local_path}"
+        assert loaded_chatbot.avatar_images[0]["url"] == expected_url
+        assert loaded_button.icon["url"] == expected_url
+        assert not loaded_chatbot.temp_files
+        assert not loaded_button.temp_files
+
     def test_from_config_rejects_non_hf_space_proxy_url(self):
         """`Blocks.from_config()` must only register `proxy_url`s whose host
         ends in `.hf.space` — otherwise a malicious config (or a malicious
