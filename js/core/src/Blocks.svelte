@@ -515,10 +515,16 @@
 		const el = root_container.children[0] as HTMLElement | undefined;
 		if (!el) return;
 
+		// A mobile launcher scrolls with the page. Include its bottom padding
+		// when a Space asks how tall to make the iframe.
+		const launcher_height =
+			reserve_corner && viewport_width <= 640
+				? parseFloat(getComputedStyle(root_container).paddingBottom)
+				: 0;
 		const next = next_frame_height(resize_state, {
 			stretched_bottom: el.getBoundingClientRect().bottom,
 			measure_unstretched_bottom: () => measure_unstretched_bottom(el),
-			footer_height,
+			footer_height: footer_height + launcher_height,
 			document_height: document.documentElement.scrollHeight,
 			viewport: window.innerHeight
 		});
@@ -830,6 +836,12 @@
 
 	main.reserve_corner {
 		padding-bottom: 44px;
+	}
+
+	@media (max-width: 640px) {
+		main.reserve_corner {
+			padding-bottom: calc(50px + env(safe-area-inset-bottom, 0px));
+		}
 	}
 
 	footer {
