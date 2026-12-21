@@ -7,7 +7,7 @@ def print_like_dislike(x: gr.LikeData):
 
 def add_message(history, message):
     for x in message["files"]:
-        history.append({"role": "user", "content": (x,)})
+        history.append({"role": "user", "content": {"path": x}})
     if message["text"] is not None:
         history.append({"role": "user", "content": message["text"]})
     return history, gr.MultimodalTextbox(value=None, interactive=False)
