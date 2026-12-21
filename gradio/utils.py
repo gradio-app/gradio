@@ -238,7 +238,12 @@ class ServerReloader(BaseReloader):
         user_route_count = getattr(self.running_app, "_user_route_count", None)
         if user_route_count is None:
             return
+        server._check_static_mounts()
         new_routes = list(server.router.routes)
+        start = server._docs_start
+        new_routes[start : start + len(server._docs_routes)] = (
+            self.running_app._docs_routes
+        )
         self.running_app.router.routes[:user_route_count] = new_routes
         self.running_app._user_route_count = len(new_routes)
         self.running_app.openapi_schema = None

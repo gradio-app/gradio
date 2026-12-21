@@ -1,7 +1,9 @@
 import inspect
+import re
 import time
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
+from urllib.parse import urljoin
 
 import httpx2
 import pytest
@@ -234,6 +236,16 @@ def test_static_files_mounted_at_root_leave_gradio_routes(tmp_path, executor):
     try:
         assert httpx2.get(url).text == "<h1>home</h1>"
         assert httpx2.get(url + "assets/app.js").text == "// app"
+        # The Runs page must load Gradio's own bundle even when the app
+        # serves its frontend (including an assets directory) at the root.
+        for suffix in ("runs", "runs/"):
+            history = urljoin(url, f"{API_PREFIX}/{suffix}")
+            html = httpx2.get(history).text
+            base = re.search(r'<base href="([^"]+)"', html)
+            script = re.search(r'src="(\./assets/[^"]+\.js)"', html)
+            assert base and script
+            asset = urljoin(urljoin(history, base[1]), script[1])
+            assert httpx2.get(asset).status_code == 200
         assert httpx2.get(url + "missing").status_code == 404
         assert "components" in httpx2.get(url + "config").json()
         assert Client(url, verbose=False).predict("hi", api_name="/echo") == "hi"
@@ -257,3 +269,34 @@ def test_mounts_that_hide_gradio_routes_raise(tmp_path):
     app.mount("/", gr.App())
     with pytest.raises(ValueError, match="receives every request"):
         app.launch(prevent_thread_lock=True)
+
+
+@pytest.mark.parametrize("executor", ["thread", "process"])
+def test_server_pages_are_served_unchanged(tmp_path, executor):
+    """@gradio/client shows the launcher, so the app's own pages are served as
+    they are: no <script> tag is added to them."""
+    page = "<html><head><title>home</title></head><body><h1>home</h1></body></html>"
+    (tmp_path / "index.html").write_text(page)
+    app = gr.Server()
+    app.mount("/", StaticFiles(directory=tmp_path, html=True))
+    _, url, _ = app.launch(executor=executor, prevent_thread_lock=True)
+    try:
+        assert httpx2.get(url).text == page
+        assert httpx2.get(url + "gradio_api/launcher.js").status_code == 404
+        config = httpx2.get(url + "config").json()
+        assert config["mode"] == "server"
+        assert config["footer_links"] == ["api", "gradio", "settings", "runs"]
+    finally:
+        app.get_blocks().close()
+
+
+def test_server_launcher_can_be_turned_off(tmp_path):
+    (tmp_path / "index.html").write_text("<body>home</body>")
+    app = gr.Server()
+    app.mount("/", StaticFiles(directory=tmp_path, html=True))
+    _, url, _ = app.launch(footer_links=[], prevent_thread_lock=True)
+    try:
+        assert httpx2.get(url).text == "<body>home</body>"
+        assert httpx2.get(url + "config").json()["footer_links"] == []
+    finally:
+        app.get_blocks().close()

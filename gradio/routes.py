@@ -447,6 +447,7 @@ class App(FastAPI):
         kwargs.setdefault("docs_url", None)
         kwargs.setdefault("redoc_url", None)
         self.custom_component_hashes: dict[str, str] = {}
+        self._user_route_count: int | None = None
         super().__init__(**kwargs)
 
     def configure_app(self, blocks: gradio.Blocks) -> None:
@@ -612,6 +613,7 @@ class App(FastAPI):
             )
             app = App(auth_dependency=auth_dependency, **app_kwargs, debug=debug)
         else:
+            app._user_route_count = len(app.router.routes)
             app.router.lifespan_context = create_lifespan_handler(
                 app_kwargs.get("lifespan", None), *delete_cache
             )
@@ -959,14 +961,21 @@ class App(FastAPI):
                     page=page,
                     route_path=(f"{API_PREFIX}/runs" if is_run_history else f"/{page}"),
                 )
+                base_url = "./"
+                if is_run_history:
+                    # A custom frontend owns /assets and /static. Load the Runs
+                    # page's files under /gradio_api on a gr.Server instead.
+                    trailing_slash = request.url.path.endswith("/")
+                    if blocks.mode == "server":
+                        base_url = "../" if trailing_slash else "./"
+                    else:
+                        base_url = "../../" if trailing_slash else "../"
                 return HTMLResponse(
                     render_page(
                         template,
                         config,
                         gradio_api_info,
-                        base_url=("../../" if request.url.path.endswith("/") else "../")
-                        if is_run_history
-                        else "./",
+                        base_url=base_url,
                     )
                 )
             except FileNotFoundError as err:
@@ -1463,6 +1472,7 @@ class App(FastAPI):
             config = route_utils.update_root_in_config(config, root)
             return ORJSONResponse(content=config)
 
+        @router.get("/static/{path:path}", include_in_schema=False)
         @app.get("/static/{path:path}")
         async def static_resource(path: str):
             return file_response(STATIC_PATH_LIB, UserProvidedPath(path))
@@ -1544,6 +1554,7 @@ class App(FastAPI):
 
             return FileResponse(path, headers=headers)
 
+        @router.get("/assets/{path:path}", include_in_schema=False)
         @app.get("/assets/{path:path}")
         async def build_resource(path: str):
             return file_response(BUILD_PATH_LIB, UserProvidedPath(path))
@@ -2984,7 +2995,7 @@ def mount_gradio_app(
         favicon_path: If a path to a file (.png, .gif, or .ico) is provided, it will be used as the favicon for this gradio app's page.
         show_error: If True, any errors in the gradio app will be displayed in an alert modal and printed in the browser console log. Otherwise, errors will only be visible in the terminal session running the Gradio app.
         max_file_size: The maximum file size in bytes that can be uploaded. Can be a string of the form "<value><unit>", where value is any positive integer and unit is one of "b", "kb", "mb", "gb", "tb". If None, no limit is set.
-        footer_links: The links to display in the footer of the app. Accepts a list, where each element of the list must be one of "api", "gradio", "settings", or "runs" corresponding to the API docs, "built with Gradio", the settings page, and the run history page respectively. The "runs" link only appears if `run_history` is True and the browser has at least one saved run for this app. If None, all four links will be shown in the footer. An empty list means that no footer is shown.
+        footer_links: The links to display in the footer of the app. Accepts a list, where each element of the list must be one of "api", "gradio", "settings", or "runs" corresponding to the API docs, "built with Gradio", the settings page, and the run history page respectively. The footer is a launcher docked in the bottom-right corner of the page, which also shows the session's running events and the code for the last run. If None, all four links will be shown. An empty list means that no footer or launcher is shown.
         run_history: If True, users can review and reload calls from the run history page at /gradio_api/runs. Runs are saved privately in the browser by default; from that page, a user can instead connect a Hugging Face bucket and save future runs there. Browser history is scoped to the logged-in user if the app uses `auth`. If False, nothing is recorded, the run history page is disabled, and any runs previously saved by this app are deleted from the browser. If None, will use the GRADIO_RUN_HISTORY environment variable or default to True.
         ssr_mode: If True, the Gradio app will be rendered using server-side rendering mode, which is typically more performant and provides better SEO, but this requires Node to be installed on the system (an older release than the supported Node versions is used with a warning). If False, the app will be rendered using client-side rendering mode. If None, will use GRADIO_SSR_MODE environment variable or default to False.
         node_server_name: The name of the Node server to use for SSR. If None, will use GRADIO_NODE_SERVER_NAME environment variable or search for a node binary in the system.

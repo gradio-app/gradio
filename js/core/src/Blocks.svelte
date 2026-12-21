@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { tick, onMount, setContext, settled, untrack } from "svelte";
 	import type { Component } from "svelte";
-	import { _ } from "svelte-i18n";
+	import { _, locale } from "svelte-i18n";
+	import { changeLocale } from "./i18n";
 	import {
 		Client,
 		on_run_history_change,
@@ -16,6 +17,7 @@
 		LayoutNode
 	} from "./types";
 	import type { ThemeMode, Payload } from "./types";
+	import { sanitize_fragment } from "@gradio/sanitize";
 	import { LiveStatus, Toast } from "@gradio/statustracker";
 	import type { LoadingStatusArgs, ToastMessage } from "@gradio/statustracker";
 	import { type ShareData, GRADIO_ROOT, on_page_info } from "@gradio/utils";
@@ -228,16 +230,14 @@
 	function handle_connection_lost(): void {
 		messages = messages.filter((m) => m.type !== "error");
 
-		++_error_id;
-		messages.push({
-			title: "Connection Lost",
-			message: LOST_CONNECTION_MESSAGE,
-			fn_index: -1,
-			type: "error",
-			id: _error_id,
-			duration: null,
-			visible: true
-		});
+		new_message(
+			"Connection Lost",
+			LOST_CONNECTION_MESSAGE,
+			-1,
+			"error",
+			null,
+			true
+		);
 
 		reconnect_interval = setInterval(async () => {
 			try {
@@ -296,6 +296,40 @@
 		search_params.get("view") === "api" && footer_links.includes("api")
 	);
 	let settings_visible = $derived(search_params.get("view") === "settings");
+
+	// Keep the original footer and its dialogs as a fallback for embedded
+	// apps without a launcher or when the launcher chunk fails to load.
+	let launcher = $state(
+		typeof window === "undefined"
+			? footer_links.some((link) =>
+					["api", "gradio", "settings", "runs"].includes(link)
+				)
+			: (app?.has_launcher ?? false)
+	);
+	$effect(() => {
+		const ready = app?.launcher;
+		if (!ready) return;
+		const labels = {
+			locale: $locale ?? "en",
+			api: $reactive_formatter(
+				app.config?.mcp_server
+					? "errors.use_via_api_or_mcp"
+					: "errors.use_via_api"
+			),
+			gradio: $reactive_formatter("common.built_with_gradio"),
+			code: $reactive_formatter("code.code")
+		};
+		let disposed = false;
+		ready.then((ui) => {
+			if (disposed) return;
+			launcher = !!ui;
+			ui?.set_labels(labels, changeLocale);
+		});
+		return () => {
+			disposed = true;
+		};
+	});
+	let footer_items = $derived(launcher ? [] : footer_links);
 	let api_recorder_visible = $derived(
 		search_params.get("view") === "api-recorder" && footer_links.includes("api")
 	);
@@ -371,14 +405,28 @@
 		visible = false
 	): void {
 		if (!visible) return;
-		messages.push({
-			title,
-			message,
-			fn_index,
-			type,
-			id: ++_error_id,
-			duration,
-			visible
+		const fallback = (): void => {
+			messages.push({
+				title,
+				message,
+				fn_index,
+				type,
+				id: ++_error_id,
+				duration,
+				visible
+			});
+		};
+		// Wait for the launcher chunk even for messages emitted during page load.
+		if (!app.launcher) return fallback();
+		app.launcher.then((ui) => {
+			if (!ui) return fallback();
+			ui.notify({
+				type,
+				title,
+				duration,
+				message: sanitize_fragment(message),
+				connectionLost: message === LOST_CONNECTION_MESSAGE
+			});
 		});
 	}
 
@@ -408,6 +456,12 @@
 	let is_screen_recording = writable(false);
 
 	let footer_height = 0;
+	let viewport_width = $state(0);
+	let content_width = $state(0);
+	// The tab fits in the margin when the centered app has 70px on each side.
+	const reserve_corner = $derived(
+		launcher && viewport_width - content_width < 140
+	);
 
 	let root_container: HTMLElement;
 
@@ -553,6 +607,8 @@
 	}
 </script>
 
+<svelte:window bind:innerWidth={viewport_width} />
+
 <svelte:head>
 	{#if control_page_title}
 		<title>{title}</title>
@@ -565,6 +621,8 @@
 <div class="wrap" style:min-height={app_mode ? "100%" : "auto"}>
 	<main
 		class="contain"
+		class:reserve_corner
+		bind:clientWidth={content_width}
 		style:flex-grow={app_mode ? "1" : "auto"}
 		bind:this={root_container}
 	>
@@ -572,12 +630,12 @@
 	</main>
 	<LiveStatus status={live_loading_status} i18n={$reactive_formatter} />
 
-	{#if footer_links.length > 0}
+	{#if footer_items.length > 0 || (launcher && $is_screen_recording)}
 		<footer
 			bind:clientHeight={footer_height}
 			aria-label="Gradio footer navigation"
 		>
-			{#if run_history && footer_links.includes("runs") && run_count > 0}
+			{#if run_history && footer_items.includes("runs") && run_count > 0}
 				<a
 					href={run_history_url(root, api_prefix)}
 					class="run-history"
@@ -588,7 +646,7 @@
 				</a>
 				<div class="divider">·</div>
 			{/if}
-			{#if footer_links.includes("api")}
+			{#if footer_items.includes("api")}
 				<button
 					onclick={() => {
 						set_api_docs_visible(!api_docs_visible);
@@ -607,7 +665,7 @@
 					<img src={api_logo} alt={$reactive_formatter("common.logo")} />
 				</button>
 			{/if}
-			{#if footer_links.includes("gradio")}
+			{#if footer_items.includes("gradio")}
 				<div class="divider show-api-divider">·</div>
 				<a
 					href="https://gradio.app"
@@ -633,7 +691,7 @@
 				/>
 			</button>
 			<div class="divider">·</div>
-			{#if footer_links.includes("settings")}
+			{#if footer_items.includes("settings")}
 				<div class="divider" class:hidden={!$is_screen_recording}>·</div>
 				<button
 					onclick={() => {
@@ -653,7 +711,7 @@
 			{/if}
 		</footer>
 	{/if}
-	{#if api_recorder_visible && ApiRecorder}
+	{#if !launcher && api_recorder_visible && ApiRecorder}
 		<!-- TODO: fix -->
 		<!-- svelte-ignore a11y-click-events-have-key-events-->
 		<!-- svelte-ignore a11y-no-static-element-interactions-->
@@ -668,7 +726,7 @@
 		</div>
 	{/if}
 
-	{#if api_docs_visible && app_tree.root && ApiDocs}
+	{#if !launcher && api_docs_visible && app_tree.root && ApiDocs}
 		<div
 			class="api-docs"
 			role="dialog"
@@ -720,7 +778,7 @@
 					set_settings_visible(false);
 				}}
 			/>
-			<div class="api-docs-wrap" role="document">
+			<div class="api-docs-wrap settings-panel" role="document">
 				<Settings
 					bind:allow_zoom
 					bind:allow_video_trim
@@ -751,7 +809,7 @@
 	{/if}
 </div>
 
-{#if messages}
+{#if messages.length}
 	<Toast {messages} on_close={handle_close} />
 {/if}
 
@@ -768,6 +826,10 @@
 	main.contain {
 		display: flex;
 		flex-direction: column;
+	}
+
+	main.reserve_corner {
+		padding-bottom: 44px;
 	}
 
 	footer {
@@ -866,6 +928,15 @@
 		.api-docs-wrap {
 			width: 1150px;
 		}
+	}
+
+	.api-docs-wrap.settings-panel {
+		width: min(100%, 540px);
+		font:
+			14px/1.4 "Source Sans Pro",
+			ui-sans-serif,
+			system-ui,
+			sans-serif;
 	}
 
 	#api-recorder-container {

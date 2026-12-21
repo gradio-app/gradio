@@ -87,7 +87,8 @@
 		"runtime_error": "hi ha un error d'execució",
 		"space_not_working": "\"L'Space no funciona perquè\" {0}",
 		"space_paused": "l'space està en pausa",
-		"use_via_api": "Utilitzar via API"
+		"use_via_api": "Utilitzar via API",
+		"use_via_api_or_mcp": "Utilitzar via API o MCP"
 	},
 	"file": {
 		"uploading": "Pujant..."

@@ -106,6 +106,90 @@ class TestInit:
             None,
         )
 
+    def test_steps_after_submit_run_only_if_it_succeeds(self):
+        # A submit whose validator raises sent nothing, so the steps after it
+        # must not send the previous message again
+        chatbot = gr.ChatInterface(double)
+        dependencies = list(chatbot.fns.values())
+        submit = next(
+            d for d in dependencies if d.fn == chatbot._clear_and_save_textbox
+        )
+        after = [d for d in dependencies if d.trigger_after == submit._id]
+        assert after and all(d.trigger_only_on_success for d in after)
+
+    @pytest.mark.parametrize(
+        "first_step, kwargs",
+        [
+            ("option_clicked", {}),
+            (
+                "example_clicked",
+                {
+                    "examples": ["hello"],
+                    "cache_examples": False,
+                    "run_examples_on_click": True,
+                },
+            ),
+            ("_edit_message", {"editable": True}),
+            ("_pop_last_user_message", {}),
+        ],
+    )
+    def test_steps_after_a_failed_first_step_do_not_resend(self, first_step, kwargs):
+        # A first step that fails leaves the previous message in saved_input,
+        # so the steps after it must not send that message again
+        chatbot = gr.ChatInterface(double, **kwargs)
+        dependencies = list(chatbot.fns.values())
+        starts = [
+            d
+            for d in dependencies
+            if d.fn == getattr(chatbot, first_step)
+            and chatbot.saved_input._id in [o._id for o in d.outputs]
+        ]
+        assert len(starts) == 1
+        after = [
+            d
+            for d in dependencies
+            if d.trigger_after == starts[0]._id and not d.trigger_only_on_failure
+        ]
+        assert after and all(d.trigger_only_on_success for d in after)
+
+    def test_failed_edit_puts_the_chat_back(self):
+        # The frontend shows an edit before the server takes it, so an edit
+        # whose first step fails must redraw the chat from the saved history
+        chatbot = gr.ChatInterface(double, editable=True)
+        dependencies = list(chatbot.fns.values())
+        edit = next(d for d in dependencies if d.fn == chatbot._edit_message)
+        on_failure = [
+            d
+            for d in dependencies
+            if d.trigger_after == edit._id and d.trigger_only_on_failure
+        ]
+        assert len(on_failure) == 1
+        assert [i._id for i in on_failure[0].inputs] == [chatbot.chatbot_state._id]
+        assert [o._id for o in on_failure[0].outputs] == [chatbot.chatbot._id]
+
+    def test_retry_shows_the_stop_button_only_after_its_first_step(self):
+        # The Stop button is swapped back by a step after fn, so showing it
+        # straight from the retry trigger leaves it up if the first step fails
+        chatbot = gr.ChatInterface(double)
+        on_retry = [
+            d
+            for d in chatbot.fns.values()
+            if (chatbot.chatbot._id, "retry") in d.targets
+        ]
+        assert [d.fn for d in on_retry] == [chatbot._pop_last_user_message]
+
+    def test_chat_state_syncs_even_if_the_step_before_fails(self):
+        # Re-enabling the textbox is chained after the sync, so a sync that
+        # only follows success leaves it disabled when fn raises
+        chatbot = gr.ChatInterface(double, editable=True)
+        sync_outputs = [chatbot.chatbot_state._id, chatbot.chatbot_value._id]
+        syncs = [
+            d
+            for d in chatbot.fns.values()
+            if [o._id for o in d.outputs] == sync_outputs
+        ]
+        assert syncs and not any(d.trigger_only_on_success for d in syncs)
+
     def test_example_caching(self, connect):
         with patch(
             "gradio.utils.get_cache_folder", return_value=Path(tempfile.mkdtemp())
@@ -229,6 +313,78 @@ class TestInit:
                 Message(role="assistant", content=[TextMessage(text="hi")]),
             ]
 
+    @pytest.mark.parametrize("streaming", [False, True])
+    def test_example_caching_multimodal_with_files(self, connect, streaming):
+        received = []
+
+        def fn(message, history):
+            received.append(message["files"])
+            return f"{len(message['files'])} file(s)"
+
+        def stream_fn(message, history):
+            yield fn(message, history)
+
+        with patch(
+            "gradio.utils.get_cache_folder", return_value=Path(tempfile.mkdtemp())
+        ):
+            chatbot = gr.ChatInterface(
+                stream_fn if streaming else fn,
+                multimodal=True,
+                examples=[{"text": "describe", "files": ["test/test_files/bus.png"]}],
+                cache_examples=True,
+            )
+            with connect(chatbot):
+                prediction = chatbot.examples_handler.load_from_cache(0)
+        user, assistant = prediction[0].root
+        assert user.role == "user"
+        assert [c.type for c in user.content] == ["file", "text"]
+        assert Path(user.content[0].file.path).name == "bus.png"
+        assert user.content[1] == TextMessage(text="describe")
+        assert assistant == Message(
+            role="assistant", content=[TextMessage(text="1 file(s)")]
+        )
+        assert [type(f) for f in received[-1]] == [str]
+
+    def test_example_caching_with_chat_message_replies(self, connect):
+        def fn(message, history):
+            return [
+                gr.ChatMessage(content="thinking", metadata={"title": "Plan"}),
+                "answer",
+            ]
+
+        with patch(
+            "gradio.utils.get_cache_folder", return_value=Path(tempfile.mkdtemp())
+        ):
+            chatbot = gr.ChatInterface(fn, examples=["hello"], cache_examples=True)
+            with connect(chatbot):
+                prediction = chatbot.examples_handler.load_from_cache(0)
+        user, thinking, answer = prediction[0].root
+        assert user == Message(role="user", content=[TextMessage(text="hello")])
+        assert thinking.role == "assistant"
+        assert thinking.content == [TextMessage(text="thinking")]
+        assert thinking.metadata["title"] == "Plan"
+        assert answer == Message(role="assistant", content=[TextMessage(text="answer")])
+
+    def test_example_caching_with_additional_outputs(self, connect):
+        with patch(
+            "gradio.utils.get_cache_folder", return_value=Path(tempfile.mkdtemp())
+        ):
+            with gr.Blocks() as demo:
+                textbox = gr.Textbox()
+                chatbot = gr.ChatInterface(
+                    lambda message, history: (message, "extra"),
+                    additional_outputs=[textbox],
+                    examples=["hello"],
+                    cache_examples=True,
+                )
+            with connect(demo):
+                prediction = chatbot.examples_handler.load_from_cache(0)
+        assert prediction[0].root == [
+            Message(role="user", content=[TextMessage(text="hello")]),
+            Message(role="assistant", content=[TextMessage(text="hello")]),
+        ]
+        assert prediction[1] == "extra"
+
     def test_default_accordion_params(self):
         chatbot = gr.ChatInterface(
             echo_system_prompt_plus_message,
@@ -349,6 +505,38 @@ class TestInit:
         streamed = [chunk async for chunk in stream]
         assert streamed[-1][1] == expected
         assert original_history == []
+
+    def test_pop_last_user_message_returns_file_paths(self):
+        # The popped message is what the chat function gets on retry, so its files
+        # must be paths, as on a normal submit.
+        history: list[Any] = [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "file",
+                        "file": gr.FileData(path="/tmp/cat.png").model_dump(),
+                    },
+                    {"type": "text", "text": "hi"},
+                ],
+            },
+            {"role": "assistant", "content": [{"type": "text", "text": "ok"}]},
+        ]
+        chat = gr.ChatInterface(double, multimodal=True)
+        assert chat._pop_last_user_message(history) == (
+            [],
+            {"text": "hi", "files": ["/tmp/cat.png"]},
+        )
+
+    def test_pop_last_user_message_leaves_earlier_unanswered_messages(self):
+        # Retry should call the chat function the way the popped message was
+        # first sent, so an earlier message that got no reply stays in the history.
+        unanswered = {"role": "user", "content": [{"type": "text", "text": "empty"}]}
+        last = {"role": "user", "content": [{"type": "text", "text": "hello"}]}
+        reply = {"role": "assistant", "content": [{"type": "text", "text": "ok"}]}
+        history: list[Any] = [unanswered, last, reply]
+        chat = gr.ChatInterface(double)
+        assert chat._pop_last_user_message(history) == ([unanswered], "hello")
 
     def test_custom_chatbot_with_events(self):
         with gr.Blocks() as demo:
