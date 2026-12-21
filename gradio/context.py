@@ -20,6 +20,7 @@ class Context:
 
 class LocalContext:
     blocks: ContextVar[Blocks | None] = ContextVar("blocks")
+    proxy_url: ContextVar[str | None] = ContextVar("proxy_url")
     blocks_config: ContextVar[BlocksConfig | None] = ContextVar("blocks_config")
     renderable: ContextVar[Renderable | None] = ContextVar("renderable")
     render_block: ContextVar[BlockContext | None] = ContextVar("render_block")

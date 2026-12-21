@@ -1344,10 +1344,16 @@ class App(FastAPI):
 
             rp_resp = await proxy_client.send(rp_req, stream=True)
 
-            mime_type, _ = mimetypes.guess_type(url_path)
-            if mime_type not in XSS_SAFE_MIMETYPES:
+            upstream_mime = (
+                rp_resp.headers.get("content-type", "").split(";")[0].strip().lower()
+            )
+            mime_type = upstream_mime or mimetypes.guess_type(url_path)[0]
+            if mime_type in XSS_SAFE_MIMETYPES:
+                rp_resp.headers["Content-Type"] = mime_type
+            else:
                 rp_resp.headers.update({"Content-Disposition": "attachment"})
                 rp_resp.headers.update({"Content-Type": "application/octet-stream"})
+            rp_resp.headers["X-Content-Type-Options"] = "nosniff"
             return StreamingResponse(
                 rp_resp.aiter_raw(),
                 status_code=rp_resp.status_code,

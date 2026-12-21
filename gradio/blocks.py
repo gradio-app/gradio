@@ -143,7 +143,7 @@ class Block:
         self.elem_classes = (
             [elem_classes] if isinstance(elem_classes, str) else elem_classes
         ) or []
-        self.proxy_url = proxy_url
+        self.proxy_url = proxy_url or LocalContext.proxy_url.get(None)
         self.share_token = secrets.token_urlsafe(32)
         self.parent: BlockContext | None = None
         self.rendered_in: Renderable | None = None
@@ -432,6 +432,10 @@ class Block:
         if url_or_file_path is None:
             return None
         if isinstance(url_or_file_path, dict):
+            if self.proxy_url:
+                return processing_utils.move_files_to_cache(
+                    FileData(**url_or_file_path).model_dump(), self, postprocess=True
+                )
             return url_or_file_path
         if isinstance(url_or_file_path, Path):
             url_or_file_path = str(url_or_file_path)
@@ -1543,9 +1547,13 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
                 block_config["props"]["proxy_url"] = f"{proxy_url}/"
             postprocessed_value = block_config["props"].pop("value", None)
 
-            constructor_args = cls.recover_kwargs(block_config["props"])
-            block = cls(**constructor_args)
             block_proxy_url = block_config["props"]["proxy_url"]
+            constructor_args = cls.recover_kwargs(block_config["props"])
+            context_token = LocalContext.proxy_url.set(block_proxy_url)
+            try:
+                block = cls(**constructor_args)
+            finally:
+                LocalContext.proxy_url.reset(context_token)
             block.proxy_url = block_proxy_url
             if postprocessed_value is not None:
                 block.value = processing_utils.move_files_to_cache(  # type: ignore

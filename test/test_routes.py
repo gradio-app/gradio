@@ -1436,6 +1436,41 @@ class TestRoutes:
                 demo.app.build_proxy_request(target + "/file=a.png")
 
     @pytest.mark.parametrize(
+        "upstream_type, expected_type, expected_disposition",
+        [
+            ("text/html", "application/octet-stream", "attachment"),
+            ("image/svg+xml", "application/octet-stream", "attachment"),
+            ("image/png", "image/png", None),
+            (None, "image/png", None),
+        ],
+    )
+    def test_proxy_uses_upstream_content_type(
+        self, upstream_type, expected_type, expected_disposition
+    ):
+        def upstream(request):
+            headers = {"Content-Type": upstream_type} if upstream_type else {}
+            if upstream_type == "text/html":
+                headers["Content-Disposition"] = "inline"
+            return httpx.Response(
+                200,
+                headers=headers,
+                stream=httpx.ByteStream(b"data"),
+            )
+
+        with gr.Blocks() as blocks:
+            pass
+        blocks.proxy_urls.add("https://source.hf.space")
+        with patch("gradio.routes._proxy_transport", httpx.MockTransport(upstream)):
+            with TestClient(routes.App.create_app(blocks)) as client:
+                response = client.get(
+                    f"{API_PREFIX}/proxy=https://source.hf.space/file=photo.png"
+                )
+        assert response.content == b"data"
+        assert response.headers.get("content-type") == expected_type
+        assert response.headers.get("content-disposition") == expected_disposition
+        assert response.headers["x-content-type-options"] == "nosniff"
+
+    @pytest.mark.parametrize(
         "mime, expected_type, disposition",
         [
             ("text/html; charset=utf-8", "application/octet-stream", "attachment"),
