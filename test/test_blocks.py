@@ -133,6 +133,42 @@ class TestBlocksMethods:
             f"{API_PREFIX}/proxy={proxy_url}{API_PREFIX}/file={remote_path}"
         )
 
+    def test_load_from_config_ignores_empty_component_proxy_url(self, tmp_path):
+        proxy_url = "https://private-space.hf.space"
+        remote_path = tmp_path / "private.txt"
+        remote_path.write_text("local file must stay private")
+
+        with gr.Blocks() as demo:
+            gallery = gr.Gallery()
+
+        config = demo.get_config_file()
+        gallery_config = next(
+            component
+            for component in config["components"]
+            if component["id"] == gallery._id
+        )
+        gallery_config["props"]["proxy_url"] = ""
+        gallery_config["props"]["value"] = [
+            {
+                "image": {
+                    "path": str(remote_path),
+                    "meta": {"_type": "gradio.FileData"},
+                },
+                "caption": None,
+            }
+        ]
+
+        loaded = gr.Blocks.from_config(config, [], proxy_url)
+        loaded_gallery = next(
+            block for block in loaded.blocks.values() if isinstance(block, gr.Gallery)
+        )
+        image = loaded_gallery.value[0]["image"]
+        assert image["path"] == str(remote_path)
+        assert image["url"] == (
+            f"{API_PREFIX}/proxy={proxy_url}{API_PREFIX}/file={remote_path}"
+        )
+        assert not loaded_gallery.temp_files
+
     def test_from_config_rejects_non_hf_space_proxy_url(self):
         """`Blocks.from_config()` must only register `proxy_url`s whose host
         ends in `.hf.space` — otherwise a malicious config (or a malicious

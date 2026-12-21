@@ -1536,7 +1536,10 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
             # If a Gradio app B is loaded into a Gradio app A, and B itself loads a
             # Gradio app C, then the proxy_urls of the components in A need to be the
             # URL of C, not B. The else clause below handles this case.
-            if block_config["props"].get("proxy_url") is None:
+            # A remote config may include an empty proxy_url. Treat it as
+            # missing so its file values stay on the remote Space instead of
+            # being copied from the loader's filesystem into its cache.
+            if not block_config["props"].get("proxy_url"):
                 block_config["props"]["proxy_url"] = f"{proxy_url}/"
             postprocessed_value = block_config["props"].pop("value", None)
 
