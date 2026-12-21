@@ -86,7 +86,8 @@
 		"runtime_error": "خطای زمان اجرا وجود دارد",
 		"space_not_working": "\"Space کار نمی‌کند زیرا\" {0}",
 		"space_paused": "Space متوقف شده است",
-		"use_via_api": "استفاده از طریق API"
+		"use_via_api": "استفاده از طریق API",
+		"use_via_api_or_mcp": "استفاده از طریق API یا MCP"
 	},
 	"file": {
 		"uploading": "در حال آپلود..."

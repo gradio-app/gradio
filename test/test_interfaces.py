@@ -246,6 +246,32 @@ class TestInterface:
         assert io.examples_handler.dataset.headers == ["Tone"]
         assert io.examples_handler.dataset.raw_samples == [["friendly"]]
 
+    def test_deep_link_button_is_enabled_only_after_a_successful_step(self):
+        def echo(x):
+            return x
+
+        io = Interface(
+            echo,
+            "text",
+            "text",
+            examples=[["hello"]],
+            cache_examples=True,
+            cache_mode="lazy",
+            deep_link=True,
+        )
+        assert io.examples_handler.cache_event is not None
+        assert io.deep_link is not None
+        deep_link_id = io.deep_link._id
+        predict = next(d for d in io.fns.values() if d.fn == echo)
+        steps = {predict._id, io.examples_handler.cache_event["id"]}
+        enabling = [
+            d
+            for d in io.fns.values()
+            if d.trigger_after in steps and [o._id for o in d.outputs] == [deep_link_id]
+        ]
+        assert len(enabling) == 2
+        assert all(d.trigger_only_on_success for d in enabling)
+
 
 class TestTabbedInterface:
     def test_tabbed_interface_config_matches_manual_tab(self):

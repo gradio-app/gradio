@@ -14,6 +14,7 @@ import type {
 	SubmitIterable,
 	GradioEvent
 } from "./types";
+import { mount_launcher } from "./utils/launcher";
 import { view_api } from "./utils/view_api";
 import { upload_files } from "./utils/upload_files";
 import { upload, FileData } from "./upload";
@@ -72,6 +73,12 @@ export class Client {
 	page: string | null = null;
 
 	config: Config | undefined;
+	/** Whether this page shows the Gradio launcher, the tab in the
+	 * bottom-right corner that takes the place of the footer. */
+	launcher: ReturnType<typeof mount_launcher> = null;
+	get has_launcher(): boolean {
+		return this.launcher !== null;
+	}
 	api_prefix = "";
 	api_info: ApiInfo<JsApiData> | undefined;
 	api_map: Record<string, number> = {};
@@ -324,6 +331,13 @@ export class Client {
 			| undefined;
 		if (resolved?.config) {
 			const config = resolved.config;
+			const launcher = mount_launcher(config, this.options.launcher, () =>
+				this.clear_session()
+			);
+			this.launcher = launcher;
+			launcher?.then((ui) => {
+				if (!ui && this.launcher === launcher) this.launcher = null;
+			});
 			if (config.resume_sessions === false && this.options.resume_sessions) {
 				// The app turned resuming off (`launch(resume_sessions=False)`), so
 				// every page load starts a new session, as before Gradio 7

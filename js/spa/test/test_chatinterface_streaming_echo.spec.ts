@@ -81,20 +81,47 @@ for (const test_case of cases) {
 		const submit_button = page.locator(".submit-button");
 		await textbox.fill("hi");
 
-		await page.getByRole("button", { name: "Use via API logo" }).click();
-		await page.locator("#start-api-recorder").click();
+		const launcher = page.locator("gradio-launcher");
+		await launcher
+			.getByRole("button", { name: "Gradio launcher", exact: true })
+			.click();
+		await launcher
+			.getByRole("button", { name: /^Use via API(?: or MCP)?$/, exact: true })
+			.click();
+		await launcher.getByTitle("More API options").click();
+		await launcher.getByRole("button", { name: "Record API calls" }).click();
 		await submit_button.click();
 		await expect(textbox).toHaveValue("");
 		await expect(page.locator(".bot p").first()).toContainText(
 			/\- You typed: hi/
 		);
-		const api_recorder = await page.locator("#api-recorder");
-		await api_recorder.click();
-		await expect(page.locator("#num-recorded-api-calls")).toContainText(
-			`🪄 Recorded API Calls`
+		await launcher.getByRole("button", { name: /Stop recording/ }).click();
+		await expect(launcher.locator(".head")).toContainText("Recorded API calls");
+		await expect(launcher.locator("pre")).toContainText(
+			test_case === "messages"
+				? 'message="hi"'
+				: 'message={"text": "hi", "files": []}'
+		);
+		const endpoint =
+			test_case === "multimodal_group_messages" ? "/slow_echo" : "/chat";
+		await expect(launcher.locator("pre")).toContainText(
+			`api_name="${endpoint}"`
 		);
 	});
 }
+
+test("the chat launcher offers the submitted message through the public chat API", async ({
+	page
+}) => {
+	await page.getByPlaceholder("Type a message...").fill("hello launcher");
+	await page.locator(".submit-button").click();
+	const launcher = page.locator("gradio-launcher");
+	await launcher.getByText("Run /chat from code").click();
+	await expect(launcher.locator("pre")).toContainText(
+		'message="hello launcher"'
+	);
+	await expect(launcher.locator("pre")).toContainText('api_name="/chat"');
+});
 
 test("test stopping generation", async ({ page }) => {
 	const submit_button = page.locator(".submit-button");

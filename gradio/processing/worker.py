@@ -157,7 +157,9 @@ class Worker:
         self.gateway_kwargs = gateway_kwargs
         self.queue_kwargs = queue_kwargs
         self.auth_dependency: Any = launch_kwargs.get("auth_dependency")
-        self.server_routes = protocol.describe_routes(app) if app is not None else []
+        self.server_routes = (
+            protocol.describe_routes(app.router.routes) if app is not None else []
+        )
         self.gateway_routers = list(getattr(app, "gateway", None) or [])
         self.app = App.create_app(
             blocks,
@@ -626,6 +628,11 @@ class Worker:
         demo._process_worker = self
         try:
             description = self.description()
+            if self.app._user_route_count is not None:
+                entries = self.app.router.routes[: self.app._user_route_count]
+                description["server_routes"] = protocol.describe_routes(
+                    entries, reload=True
+                )
         except Exception as err:  # noqa: BLE001
             print(f"executor='process' could not reload the app: {err}")
             self.send(("reload", None, "error", str(err)))

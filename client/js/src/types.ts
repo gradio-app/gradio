@@ -33,6 +33,7 @@ export interface JsApiData {
 }
 
 export interface EndpointInfo<T extends ApiData | JsApiData> {
+	description?: string | null;
 	parameters: T[];
 	returns: T[];
 	type?: DependencyTypes;
@@ -191,7 +192,7 @@ export interface Config {
 	enable_queue: boolean;
 	show_error: boolean;
 	layout: any;
-	mode: "blocks" | "interface" | "chat_interface";
+	mode: "blocks" | "interface" | "chat_interface" | "server";
 	root: string;
 	root_url?: string;
 	theme: string;
@@ -315,13 +316,19 @@ export interface Dependency {
 	like_user_message: boolean;
 	event_specific_args: string[];
 	component_prop_inputs: number[];
+	launcher_hidden?: boolean;
+	launcher_api?: number;
+	launcher_message_output?: number;
 }
 
 /** How a WebRTC stream connects (see .stream(transport=...)). */
 export interface StreamTransport {
 	type: "webrtc";
-	modality: "video" | "audio" | "audio-video";
 	mode: "send-receive" | "send" | "receive";
+	/** The kinds of media the page sends. */
+	input_media: ("video" | "audio")[];
+	/** The kinds of media the page receives. */
+	output_media: ("video" | "audio")[];
 	media_output: number | null;
 	media_input?: number | null;
 	/** Passed to `RTCRtpSender.setParameters` for the tracks the page sends. */
@@ -392,6 +399,22 @@ export interface ClientOptions {
 	 * everyone with `run_history=False` on `launch()`, which takes precedence.
 	 */
 	record_history?: boolean;
+	/**
+	 * Whether to show the Gradio launcher, the tab in the bottom-right corner
+	 * that shows this page's running events and the code for the last run, in
+	 * place of the footer. Defaults to true. It only appears in a browser, on
+	 * the app's own page (the Blocks page, or a gr.Server app's frontend), and
+	 * false opts out just this client. The app can turn it off for everyone
+	 * with `footer_links=[]`.
+	 */
+	launcher?:
+		| boolean
+		| {
+				/** Initial corner, before a visitor chooses one. */
+				position?: "bottom-left" | "bottom-right";
+				/** Public endpoints called in the background, e.g. ["/whoami"]. */
+				exclude?: string[];
+		  };
 }
 
 export interface FileData {

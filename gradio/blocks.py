@@ -1289,6 +1289,14 @@ class BlocksConfig:
         for fn in self.fns.values():
             if renderable is None or fn.rendered_in == renderable:
                 dependency_config = fn.get_config()
+                if fn.launcher_hidden:
+                    dependency_config["launcher_hidden"] = True
+                if fn.launcher_api is not None:
+                    dependency_config["launcher_api"] = fn.launcher_api._id
+                if fn.launcher_message_output is not None:
+                    dependency_config["launcher_message_output"] = (
+                        fn.launcher_message_output
+                    )
                 dependencies.append(dependency_config)
                 config["page"][fn.page]["dependencies"].append(dependency_config["id"])
 
@@ -1610,7 +1618,12 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
                     with block:
                         iterate_over_children(children)
 
-        derived_fields = ["types"]
+        derived_fields = [
+            "types",
+            "launcher_api",
+            "launcher_message_output",
+            "launcher_hidden",
+        ]
 
         with Blocks(theme=config.get("theme", None)) as blocks:
             # ID 0 should be the root Blocks component
@@ -2968,6 +2981,13 @@ Received inputs:
         return {"type": "column"}
 
     def get_config_file(self) -> BlocksConfigDict:
+        footer_links = getattr(self, "footer_links", [])
+        if self.mode == "server" and (
+            not getattr(self, "run_history", True)
+            or not _components_package.is_installed()
+        ):
+            # The Runs page ships with gradio_components.
+            footer_links = [link for link in footer_links if link != "runs"]
         config: BlocksConfigDict = {
             "version": VERSION,
             "api_prefix": API_PREFIX,
@@ -2989,7 +3009,7 @@ Received inputs:
             "oauth_available": self.space_id is not None and self.expects_oauth,
             "enable_queue": True,  # launch attributes
             "show_error": getattr(self, "show_error", False),
-            "footer_links": getattr(self, "footer_links", []),
+            "footer_links": footer_links,
             "run_history": getattr(self, "run_history", True),
             "is_colab": utils.colab_check(),
             "max_file_size": getattr(self, "max_file_size", None),
@@ -3289,7 +3309,7 @@ Received inputs:
             ssl_keyfile_password: If a password is provided, will use this with the ssl certificate for https.
             ssl_verify: If False, skips certificate validation which allows self-signed certificates to be used.
             quiet: If True, suppresses most print statements.
-            footer_links: The links to display in the footer of the app. Accepts a list, where each element of the list must be one of "api", "gradio", "settings", or "runs" corresponding to the API docs, "built with Gradio", the settings page, and the run history page respectively. The "runs" link only appears if `run_history` is True and the browser has at least one saved run for this app. If None, all four links will be shown in the footer. An empty list means that no footer is shown.
+            footer_links: The links to display in the footer of the app. Accepts a list, where each element of the list must be one of "api", "gradio", "settings", or "runs" corresponding to API examples, "built with Gradio", language and session controls, and run history respectively. The footer is a launcher docked in the bottom-right corner of the page, which also shows the session's running events and the code for the last run. If None, all four links will be shown. An empty list means that no footer or launcher is shown.
             run_history: If True, users can review and reload calls from the run history page at /gradio_api/runs. Runs are saved privately in the browser by default; from that page, a user can instead connect a Hugging Face bucket and save future runs there. Browser history is scoped to the logged-in user if the app uses `auth`. If False, nothing is recorded, the run history page is disabled, and any runs previously saved by this app are deleted from the browser. If None, will use the GRADIO_RUN_HISTORY environment variable or default to True.
             allowed_paths: List of complete filepaths or parent directories that gradio is allowed to serve. Must be absolute paths. Warning: if you provide directories, any files in these directories or their subdirectories are accessible to all users of your app. Can be set by comma separated environment variable GRADIO_ALLOWED_PATHS. These files are generally assumed to be secure and will be displayed in the browser when possible.
             blocked_paths: List of complete filepaths or parent directories that gradio is not allowed to serve (i.e. users of your app are not allowed to access). Must be absolute paths. Warning: takes precedence over `allowed_paths` and all other directories exposed by Gradio by default. Can be set by comma separated environment variable GRADIO_BLOCKED_PATHS.

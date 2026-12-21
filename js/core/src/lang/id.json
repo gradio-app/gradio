@@ -86,7 +86,8 @@
 		"runtime_error": "ada error runtime",
 		"space_not_working": "\"Ruang tidak berfungsi karena\" {0}",
 		"space_paused": "ruang sedang dijeda",
-		"use_via_api": "Gunakan melalui API"
+		"use_via_api": "Gunakan melalui API",
+		"use_via_api_or_mcp": "Gunakan melalui API atau MCP"
 	},
 	"file": {
 		"uploading": "Mengunggah..."

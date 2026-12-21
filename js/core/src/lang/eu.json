@@ -86,7 +86,8 @@
 		"runtime_error": "exekuzio errore bat dago",
 		"space_not_working": "\"Space-a ez dabil honako arrazoi honengatik:\" {0}",
 		"space_paused": "space-a pausatuta dago",
-		"use_via_api": "API bidez erabili"
+		"use_via_api": "API bidez erabili",
+		"use_via_api_or_mcp": "API edo MCP bidez erabili"
 	},
 	"file": {
 		"uploading": "Igotzen..."

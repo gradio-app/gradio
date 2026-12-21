@@ -100,6 +100,16 @@ app.launch()
 
 Open `http://localhost:7860` and you get your page, which calls the `hello` endpoint through [the Gradio JavaScript client](/guides/getting-started-with-the-js-client).
 
+Because the page connects with the JavaScript client, it also gets the Gradio launcher (`<gradio-launcher>`): a small tab in the bottom-right corner that shows the page's running and queued calls, and after a call, the code to make the same call from Python, JavaScript, cURL or an MCP client. Users can move the tab to the bottom-left corner from its menu if it overlaps page controls. Pass `footer_links=[]` to `launch()` to turn it off for the app, `Client.connect(location.origin, { launcher: false })` to opt out for that client, or hide it in CSS with `gradio-launcher { display: none; }`.
+
+Choose the default corner and keep background calls out of the launcher when connecting your frontend. A visitor's choice of corner is saved for future visits to the app.
+
+```js
+const client = await Client.connect(location.origin, {
+  launcher: { position: "bottom-left", exclude: ["/whoami"] }
+});
+```
+
 ### Why static files?
 
 By default (outside of notebooks), a Gradio app runs in two processes:
@@ -320,7 +330,24 @@ def track(request: gr.Request) -> Generator[gr.VideoFrame, Inputs, None]:
         inputs = yield model(inputs.frame, inputs.prompt)
 ```
 
-A plain `tuple[...]` works too, with parameters named `input_0`, `input_1`, and so on. For full-duplex audio, decorate a handler class from `gradio.streaming` (such as `AsyncStreamHandler`) instead of a function: the hints on its `receive()` and `emit()` mark the media. An `AudioVideoStreamHandler` streams the camera and microphone together, with the same hints on its audio methods. This needs the `webrtc` extra: `pip install "gradio[webrtc]"`.
+Without a media parameter, the generator only sends media to the page, and it is sent the inputs as they are at each frame it yields, so it follows the page while the page changes them (with `job.send_chunk()`, see below). An interactive world model, for example, turns the keys the visitor holds into its next frames:
+
+```python
+class Controls(NamedTuple):
+    keys: list[str]
+
+
+@app.api(name="world", transport="webrtc")
+def world() -> Generator[gr.VideoFrame, Controls, None]:
+    session = start_world()  # once, when the stream starts
+    controls = yield
+    while True:
+        controls = yield session.next_frame(controls.keys)
+```
+
+Called once without the page (from the Python client, curl or MCP), it is sent the inputs of the call at every step and runs until it returns, so a loop like this one never ends there: give it an end if clients may call it that way.
+
+A plain `tuple[...]` works too, with parameters named `input_0`, `input_1`, and so on. For full-duplex audio, decorate a handler class from `gradio.streaming` (such as `AsyncStreamHandler`) instead of a function: the hints on its `receive()` and `emit()` mark the media. An `AudioVideoStreamHandler` streams audio and video: it takes the media of the receive methods it implements, and when the return hint of its `emit()` or `video_emit()` has a `gr.AudioChunk` or `gr.VideoFrame`, it sends back the media of the emit methods it implements (without one, they update the other outputs only). A talking head implements `receive()` for the microphone and `video_emit()` for the video it sends back, and the page sends only its microphone. The hints go on those methods (on the audio ones when it implements both). This needs the `webrtc` extra: `pip install "gradio[webrtc]"`.
 
 ```python
 import numpy as np
