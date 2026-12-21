@@ -18,11 +18,30 @@ This will install the necessary dependencies, including the `mcp` package. Also,
 
 ## What is an MCP Server?
 
-An MCP (Model Control Protocol) server is a standardized way to expose tools so that they can be used by  LLMs. A tool can provide an LLM functionality that it does not have natively, such as the ability to generate images or calculate the prime factors of a number. 
+An MCP (Model Context Protocol) server makes tools available to applications that use language models. A tool can generate an image, run a calculation, or call another service.
+
+## Serving a tool with `gr.App`
+
+With [`gr.App`](/guides/gr-app), you can expose a tool without building a UI. The MCP client uses the function's docstring and type hints to understand what the tool does and which arguments it accepts.
+
+```python
+import gradio as gr
+
+app = gr.App()
+
+@app.api()
+def letter_counter(word: str, letter: str) -> int:
+    """Count occurrences of a letter in a word."""
+    return word.count(letter)
+
+app.launch(mcp_server=True)
+```
+
+Connect your MCP client to `http://localhost:7860/gradio_api/mcp/`. Ask the client to use `letter_counter` to count the occurrences of “r” in “strawberry”.
 
 ## Example: Counting Letters in a Word
 
-LLMs are famously not great at counting the number of letters in a word (e.g. the number of "r"-s in "strawberry"). But what if we equip them with a tool to help? Let's start by writing a simple Gradio app that counts the number of letters in a word or phrase:
+To give the letter counter a web interface as well, run `pip install "gradio[components,mcp]"` and use `gr.Interface`.
 
 $code_letter_counter
 

@@ -336,6 +336,15 @@ def _load(name: str):
 
 
 def __getattr__(name: str):
+    if name == "Server":
+        import warnings
+
+        warnings.warn(
+            "gr.Server is deprecated. Use gr.App instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return App
     if (
         name in _NEEDS_COMPONENTS or name in _MOVED_SUBMODULES
     ) and not _components_package.is_installed():

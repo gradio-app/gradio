@@ -8,7 +8,7 @@ Gradio 7 and its Python client require Python 3.11 or newer. Python 3.10 is no l
 
 ## `gr.Server` is renamed to `gr.App`
 
-`gr.Server` has been renamed to `gr.App`, and the `gr.Server` alias has been removed. Replace `gr.Server(...)` (or `from gradio import Server`) with `gr.App(...)`:
+`gr.Server` and `from gradio import Server` still work in Gradio 7, but emit a `DeprecationWarning`. Use [`gr.App`](/guides/gr-app) in new code and update existing imports to `from gradio import App`.
 
 ```python
 # Gradio 6
@@ -179,7 +179,7 @@ gradio-launcher {
 }
 ```
 
-On a `gr.Server` page that connects with `@gradio/client`, you can also disable it per client with `Client.connect(location.origin, { launcher: false })`.
+On a `gr.App` page that connects with `@gradio/client`, you can also disable it per client with `Client.connect(location.origin, { launcher: false })`.
 
 ## pandas 2.0 or newer is required
 

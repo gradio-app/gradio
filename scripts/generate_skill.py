@@ -25,7 +25,7 @@ SKILL_DIR = os.path.join(REPO_ROOT, ".agents", "skills", "gradio")
 
 CURATED_GUIDES = [
     "quickstart",
-    "server-mode",
+    "gr-app",
     "the-interface-class",
     "blocks-and-event-listeners",
     "controlling-layout",
@@ -316,7 +316,7 @@ Key rules for `gr.App`:
 - For low-latency webcam/microphone streaming, pass `transport="webrtc"` to `@app.api()` and annotate media with `gr.VideoFrame` / `gr.AudioChunk` (requires `pip install "gradio[webrtc]"`).
 - On ZeroGPU Spaces, browser frontends must call `@app.api()` endpoints through `@gradio/client` so ZeroGPU quota headers are forwarded.
 
-See the [Server Mode guide](https://www.gradio.app/guides/server-mode).
+See the [gr.App guide](https://www.gradio.app/guides/gr-app).
 
 ## Built-in UI Components (`gradio[components]`)
 
@@ -421,7 +421,7 @@ GUIDE_TITLES = {
     "sharing-your-app": "Sharing Your App",
     "custom-HTML-components": "Custom HTML Components",
     "workflows": "Workflows",
-    "server-mode": "Server Mode",
+    "gr-app": "gr.App",
     "building-mcp-server-with-gradio": "Building an MCP Server with Gradio",
     "getting-started-with-the-python-client": "Getting Started with the Python Client",
     "getting-started-with-the-js-client": "Getting Started with the JS Client",

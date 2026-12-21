@@ -1138,7 +1138,7 @@ def build(bootstrap: dict) -> Blocks:
     Context.token = bootstrap["hf_token"]
     if bootstrap["static_paths"]:
         utils.set_static_paths(bootstrap["static_paths"])
-    # mode="server" builds without `gradio_components`, which a `gr.Server` app
+    # mode="server" builds without `gradio_components`, which a `gr.App` app
     # may not have; `configure` then sets the app's own mode
     with Blocks(mode="server") as blocks:
         pass

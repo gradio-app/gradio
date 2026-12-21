@@ -18,7 +18,7 @@ component id: every session's copy of a component has the same id, so the id
 alone could lead to another session's handler.
 
 A `ConnectionManager` is what one stream with `transport=` (an event
-listener's or a `Server.api()` endpoint's) configures: the handler, mode, modality and limits. It admits the
+listener's or a `gr.App.api()` endpoint's) configures: the handler, mode, modality and limits. It admits the
 streams of its queue event and builds each one's peer connection from the
 offer. It is not kept on the component, because Gradio copies components into
 each session and every copy has to see the same streams.

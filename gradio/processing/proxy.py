@@ -3,7 +3,7 @@
 The app's process keeps a real Gradio app, built over its own blocks and
 state, and serves it on a private loopback port. The gateway forwards it the
 requests that need that state or the app's code (component server functions,
-deep links, media streams, a Server's own routes), marked with a token.
+deep links, media streams, custom gr.App routes), marked with a token.
 Every other request that reaches that app, such as one from
 `TestClient(app)` on the app `launch()` returned, is sent on to the gateway,
 which serves it like any client's.
@@ -147,7 +147,7 @@ async def relay(
 
 def dependency_checker(app: Any) -> Any:
     """An app that runs only `app`'s own FastAPI dependencies (such as
-    `gr.Server(dependencies=...)`) for any request, and answers 204 if they
+    `gr.App(dependencies=...)`) for any request, and answers 204 if they
     pass. The gateway asks it before serving Gradio's routes, which run these
     dependencies when the server runs in the app's process."""
     from fastapi import FastAPI, Response

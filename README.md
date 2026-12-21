@@ -33,12 +33,12 @@
 
 Gradio is an open-source Python web framework for building any kind of web app, and it is built for AI apps in particular. Most web servers are optimized for quick requests that return in milliseconds. AI apps are different: their endpoints are heavy, long-running and hungry for memory and GPUs.
 
-With **`gr.App`**, you get a backend made for that workload: a server that stays responsive while your model works, a queue that handles many users at once, and an API, clients and MCP server for every function. Use Gradio's UI components, or bring your own frontend in HTML/JS/CSS, React, Svelte or Vue. When you're ready to share it, `app.launch(share=True)` gives you a temporary public link in seconds, or you can host it permanently on [Hugging Face Spaces](https://huggingface.co/spaces).
+With **`gr.App`**, you get a backend made for that workload: a server that stays responsive while your model works, a queue that handles many users at once, and an API with Python and JavaScript clients and optional MCP tools. Use Gradio's UI components, or bring your own frontend in HTML/JS/CSS, React, Svelte or Vue. When you're ready to share it, `app.launch(share=True)` gives you a temporary public link in seconds, or you can host it permanently on [Hugging Face Spaces](https://huggingface.co/spaces).
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/gradio-app/gradio/blob/7.0-dev/guides/assets/gr_app_quickstart_dark.gif?raw=true">
-  <source media="(prefers-color-scheme: light)" srcset="https://github.com/gradio-app/gradio/blob/7.0-dev/guides/assets/gr_app_quickstart_light.gif?raw=true">
-  <img src="https://github.com/gradio-app/gradio/blob/7.0-dev/guides/assets/gr_app_quickstart_light.gif?raw=true" alt="gr.App quickstart demo" style="padding-bottom: 10px">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/gradio-app/gradio/60ac73f41d60a52afe4fdbb92807c66777cf4138/guides/assets/gr_app_quickstart_dark.gif">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/gradio-app/gradio/60ac73f41d60a52afe4fdbb92807c66777cf4138/guides/assets/gr_app_quickstart_light.gif">
+  <img src="https://raw.githubusercontent.com/gradio-app/gradio/60ac73f41d60a52afe4fdbb92807c66777cf4138/guides/assets/gr_app_quickstart_light.gif" alt="gr.App quickstart demo" style="padding-bottom: 10px">
 </picture>
 
 #### Why Gradio?
@@ -76,7 +76,7 @@ pip install "gradio[components]"
 
 ### Building Your First App with `gr.App`
 
-`gr.App` is the primary way to build Gradio apps. Register Python functions as queued API endpoints with `@app.api()`, mount your frontend as static files at `/`, and call `app.launch()`.
+You’ll create two files. In `app.py`, you’ll register a Python function as a queued API endpoint. In `static/index.html`, you’ll build a form and use JavaScript to call that endpoint. For a Python-only demo, see [the Interface guide](https://www.gradio.app/guides/the-interface-class).
 
 Create `app.py`:
 
@@ -109,7 +109,7 @@ Next, create `static/index.html` to call your endpoint from the browser with the
     <button id="go">Greet</button>
     <p id="out"></p>
     <script type="module">
-      import { Client } from "https://cdn.jsdelivr.net/npm/@gradio/client/dist/index.min.js";
+      import { Client } from "https://cdn.jsdelivr.net/npm/@gradio/client@2.9.0/dist/index.min.js";
 
       const client = await Client.connect(location.origin);
       document.getElementById("go").onclick = async () => {
@@ -130,34 +130,22 @@ Run your app with `python app.py` and open [http://localhost:7860](http://localh
 - A queued Gradio API endpoint at `/gradio_api/call/greet` with automatic SSE streaming for generator functions
 - Programmatic access from both the Python client (`gradio_client`) and JavaScript client (`@gradio/client`)
 - Full FastAPI compatibility (`@app.get()`, `@app.post()`, routers, dependency injection)
-- Optional MCP tool exposure with `@app.mcp.tool()` and `app.launch(mcp_server=True)`
+- Optional [MCP tools](https://www.gradio.app/guides/building-mcp-server-with-gradio) with `pip install "gradio[mcp]"` and `app.launch(mcp_server=True)`
 
 > [!TIP]
  > When developing locally, you can run your Gradio app in <strong>hot reload mode</strong>, which automatically reloads the Gradio app whenever you make changes to the file. To do this, simply type in <code>gradio</code> before the name of the file instead of <code>python</code>: `gradio app.py`. Learn more in the <a href="https://www.gradio.app/guides/developing-faster-with-reload-mode">Hot Reloading Guide</a>.
 
-Read the full [Server mode guide](https://www.gradio.app/guides/server-mode) for custom routes, authentication, streaming, WebRTC, and MCP tools.
+Read the full [`gr.App` guide](https://www.gradio.app/guides/gr-app) for custom routes, authentication, streaming, WebRTC, and MCP tools.
 
 ### Sharing Your App
 
-Gradio lets you easily share your app without having to worry about hosting on a web server. Simply set `share=True` in `launch()`, and a publicly accessible URL will be created for your app:
+To share the greeting form, change the last line of `app.py` and run `python app.py` again. Keep the `app.mount(...)` line so visitors can open `static/index.html` at the public URL.
 
 ```python
-import gradio as gr
-
-app = gr.App()
-
-@app.api(name="greet")
-def greet(name: str) -> str:
-    return f"Hello, {name}!"
-
-app.launch(share=True)  # Share your app with just 1 extra parameter 🚀
+app.launch(share=True)
 ```
 
-When you run this code, a public URL will be generated in a matter of seconds, something like:
-
-👉 &nbsp; `https://a23dsf231adb.gradio.live`
-
-Now, anyone around the world can try your Gradio app from their browser or query it via API, while your model and computation continue to run locally on your computer.
+Gradio prints a temporary public URL such as `https://a23dsf231adb.gradio.live`. Anyone with the link can try the form in their browser or call the API while the app runs on your computer.
 
 To learn more about sharing, read our dedicated guide on [sharing your Gradio application](https://www.gradio.app/guides/sharing-your-app).
 
@@ -201,14 +189,14 @@ Learn more in our guide on [the Interface class](https://www.gradio.app/guides/t
 
 Gradio is an entire ecosystem of Python and JavaScript libraries that let you build machine learning applications, or query them programmatically:
 
-* [Server mode](https://www.gradio.app/guides/server-mode) (`gr.App`, formerly `gr.Server`): build web apps with any frontend powered by Gradio's backend, with queuing, streaming, WebRTC, MCP, ZeroGPU, and Spaces hosting included.
+* [`gr.App`](https://www.gradio.app/guides/gr-app) (formerly `gr.Server`): build web apps with any frontend powered by Gradio's backend, with built-in queuing and streaming, optional WebRTC and MCP support, and deployment on Hugging Face Spaces.
 * [Gradio Python Client](https://www.gradio.app/guides/getting-started-with-the-python-client) (`gradio_client`): query any Gradio app programmatically in Python.
 * [Gradio JavaScript Client](https://www.gradio.app/guides/getting-started-with-the-js-client) (`@gradio/client`): query any Gradio app programmatically in JavaScript.
 * [Hugging Face Spaces](https://huggingface.co/spaces): the most popular place to host Gradio applications — for free!
 
 ### What's Next?
 
-Start by exploring the [Server mode guide](https://www.gradio.app/guides/server-mode) to learn everything `gr.App` can do, or explore [the Interface class](https://www.gradio.app/guides/the-interface-class) and [Blocks](https://www.gradio.app/guides/blocks-and-event-listeners) if you want pre-built Python UI components.
+Start by exploring the [`gr.App` guide](https://www.gradio.app/guides/gr-app) to learn everything `gr.App` can do, or explore [the Interface class](https://www.gradio.app/guides/the-interface-class) and [Blocks](https://www.gradio.app/guides/blocks-and-event-listeners) if you want pre-built Python UI components.
 
 Or, if you already know the basics and are looking for something specific, you can search the more [technical API documentation](https://www.gradio.app/docs/).
 

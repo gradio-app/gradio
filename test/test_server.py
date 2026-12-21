@@ -18,6 +18,10 @@ from gradio.route_utils import API_PREFIX
 
 
 class TestServer:
+    def test_deprecated_server_alias(self):
+        with pytest.warns(DeprecationWarning, match=r"gr\.Server.*gr\.App"):
+            assert gr.Server is gr.App
+
     def test_server_launch_merges_lifespan_into_request_state(self):
         @asynccontextmanager
         async def lifespan(_):
@@ -207,7 +211,7 @@ def test_server_launch_args_match_blocks_launch():
             missing_params.append(param_name)
 
     assert not missing_params, (
-        f"Parameters in Blocks.launch() but missing in Server.launch(): {missing_params}"
+        f"Parameters in Blocks.launch() but missing in App.launch(): {missing_params}"
     )
 
     extra_params = []
@@ -216,7 +220,7 @@ def test_server_launch_args_match_blocks_launch():
             extra_params.append(param_name)
 
     assert not extra_params, (
-        f"Parameters in Server.launch() but not in Blocks.launch(): {extra_params}"
+        f"Parameters in App.launch() but not in Blocks.launch(): {extra_params}"
     )
 
 
@@ -277,7 +281,7 @@ def test_server_pages_are_served_unchanged(tmp_path, executor):
     they are: no <script> tag is added to them."""
     page = "<html><head><title>home</title></head><body><h1>home</h1></body></html>"
     (tmp_path / "index.html").write_text(page)
-    app = gr.Server()
+    app = gr.App()
     app.mount("/", StaticFiles(directory=tmp_path, html=True))
     _, url, _ = app.launch(executor=executor, prevent_thread_lock=True)
     try:
@@ -292,7 +296,7 @@ def test_server_pages_are_served_unchanged(tmp_path, executor):
 
 def test_server_launcher_can_be_turned_off(tmp_path):
     (tmp_path / "index.html").write_text("<body>home</body>")
-    app = gr.Server()
+    app = gr.App()
     app.mount("/", StaticFiles(directory=tmp_path, html=True))
     _, url, _ = app.launch(footer_links=[], prevent_thread_lock=True)
     try:

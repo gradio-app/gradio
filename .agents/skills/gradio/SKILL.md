@@ -23,7 +23,7 @@ Gradio is a Python library for building web apps, APIs, and ML demos. **`gr.App`
 Detailed guides on specific topics (read these when relevant):
 
 - [Quickstart](https://www.gradio.app/guides/quickstart)
-- [Server Mode](https://www.gradio.app/guides/server-mode)
+- [gr.App](https://www.gradio.app/guides/gr-app)
 - [The Interface Class](https://www.gradio.app/guides/the-interface-class)
 - [Blocks and Event Listeners](https://www.gradio.app/guides/blocks-and-event-listeners)
 - [Controlling Layout](https://www.gradio.app/guides/controlling-layout)
@@ -78,7 +78,7 @@ Key rules for `gr.App`:
 - For low-latency webcam/microphone streaming, pass `transport="webrtc"` to `@app.api()` and annotate media with `gr.VideoFrame` / `gr.AudioChunk` (requires `pip install "gradio[webrtc]"`).
 - On ZeroGPU Spaces, browser frontends must call `@app.api()` endpoints through `@gradio/client` so ZeroGPU quota headers are forwarded.
 
-See the [Server Mode guide](https://www.gradio.app/guides/server-mode).
+See the [gr.App guide](https://www.gradio.app/guides/gr-app).
 
 ## Built-in UI Components (`gradio[components]`)
 

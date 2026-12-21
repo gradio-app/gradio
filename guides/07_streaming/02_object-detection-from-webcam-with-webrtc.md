@@ -8,6 +8,8 @@ In this guide, we'll use YOLOv10 to perform real-time object detection in Gradio
 height="600" width="600" style="display: block; margin: auto;" autoplay="true" loop="true">
 </video>
 
+For a custom frontend, use [`gr.App` with WebRTC](/guides/gr-app#webrtc-streams). Install `gradio[webrtc]`, decorate the frame handler with `@app.api(transport="webrtc")`, and annotate its input and output with `gr.VideoFrame`. In the browser, pass the webcam's `MediaStream` to `client.submit()`. The example below uses Gradio's built-in webcam component.
+
 ## Setting up
 
 Start by installing all the dependencies. Add the following lines to a `requirements.txt` file and run `pip install -r requirements.txt`:

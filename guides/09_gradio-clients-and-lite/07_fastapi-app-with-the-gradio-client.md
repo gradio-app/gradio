@@ -2,7 +2,9 @@
 
 Tags: CLIENT, API, WEB APP
 
-In this guide, we will demonstrate how to use the `gradio_client` [Python library](getting-started-with-the-python-client/), which enables developers to make requests to a Gradio app programmatically, by creating an end-to-end example web app using FastAPI. The web app we will be building is called "Acapellify," and it will allow users to upload video files as input and return a version of that video without instrumental music. It will also display a gallery of generated videos.
+In this guide, we will demonstrate how to use the `gradio_client` [Python library](/guides/getting-started-with-the-python-client), which enables developers to make requests to a Gradio app programmatically, by creating an end-to-end example web app using FastAPI. The web app we will be building is called "Acapellify," and it will allow users to upload video files as input and return a version of that video without instrumental music. It will also display a gallery of generated videos.
+
+This example uses FastAPI to call a model hosted in another Gradio app. If you want to serve the model in your own FastAPI application, [`gr.App`](/guides/gr-app) lets you register it with `@app.api()` alongside your existing routes.
 
 **Prerequisites**
 

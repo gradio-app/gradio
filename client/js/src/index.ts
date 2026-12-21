@@ -14,7 +14,7 @@ export {
 	is_console_forward_origin_allowed
 } from "./helpers/console_forward";
 
-// custom pages such as gr.Server ones capture from the moment they import the client
+// Custom frontends for gr.App capture logs as soon as they import the client.
 initialize_console_forwarding_on_space();
 export {
 	apply_run_history_replay,

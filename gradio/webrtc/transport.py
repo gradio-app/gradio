@@ -1,6 +1,6 @@
 """WebRTC as a transport of Gradio streaming: `transport=` of an event listener
 (`.stream()` of gr.Image / gr.Audio / gr.Video, or any event whose outputs show
-live media) and of `gr.Server.api()`.
+live media) and of `gr.App.api()`.
 
 The function keeps Gradio's contract: one value per input, one value per output
 (`gr.skip()` leaves an output as it is). The media input's slot holds no value
@@ -594,7 +594,7 @@ def _return_types(fn: Callable) -> list:
 
 
 def _input_params(fn: Callable, method: bool = False) -> list:
-    """The parameters of a gr.Server endpoint's function, or of a handler's
+    """The parameters of a gr.App endpoint's function, or of a handler's
     receive() (`method`), that are its inputs, as `utils.get_function_params`
     gives them. A function's positional gr.Progress and gr.Cache, known by
     their defaults, are filled in like gr.Request; a handler's method gets its
@@ -640,7 +640,7 @@ def api_stream(
     concurrency_id: str | None,
 ) -> tuple[BlockFunction, int]:
     """
-    The endpoint of `gr.Server.api(transport=...)`. The `gr.VideoFrame` or
+    The endpoint of `gr.App.api(transport=...)`. The `gr.VideoFrame` or
     `gr.AudioChunk` type hint marks the media among the parameters (sent by
     the client) and the return values (sent back).
     """
@@ -883,7 +883,7 @@ class _Carried:
 
 
 def _packed(values: list[Any], pack: Callable | None) -> Any:
-    """What a generator is sent: a NamedTuple of the values (gr.Server, see
+    """What a generator is sent: a NamedTuple of the values (gr.App, see
     `_sent_inputs`), else the value itself for one input, a tuple for
     several."""
     if pack is not None:
@@ -962,7 +962,7 @@ def _media_from_file(value: Any, modality: Modality, blocked_paths: list[str]) -
 
 
 def _media_to_file(value: Any, modality: Modality) -> Any:
-    """A gr.Server endpoint's media output as a file for the client that
+    """A gr.App endpoint's media output as a file for the client that
     called it once (a Blocks component postprocesses its own)."""
     from gradio import processing_utils
     from gradio.data_classes import FileData
@@ -1232,7 +1232,7 @@ def transport_event(
     documented = fn.fn if isinstance(fn, ReplyOnPause) else fn
     token_kind = utils.oauth_token_requirement(fn) if callable_once else None
     if not callable_once and preprocessed_inputs is not None:
-        # Only the page can call a Blocks stream then (a gr.Server endpoint
+        # Only the page can call a Blocks stream then (a gr.App endpoint
         # stays public: its page calls it by name)
         kwargs["api_visibility"] = "private"
 
@@ -1270,7 +1270,7 @@ def transport_event(
         from gradio.blocks import Block, convert_component_dict_to_list
 
         if not outputs and preprocessed_inputs is not None:
-            # A gr.Server endpoint without a return hint fails below instead,
+            # A gr.App endpoint without a return hint fails below instead,
             # where the error says how to give it outputs
             warnings.warn(
                 "The stream function returned a value, but the stream has no "
@@ -1659,7 +1659,7 @@ def transport_event(
     def outputs_once(out: list[Any]) -> Any:
         """The values as an event returns them."""
         if preprocessed_inputs is None and media_out is not None:
-            # A gr.Server endpoint has no component to postprocess its media
+            # A gr.App endpoint has no component to postprocess its media
             out[media_out] = _media_to_file(out[media_out], modality)
         return out[0] if len(out) == 1 else tuple(out)
 
@@ -1855,7 +1855,7 @@ def transport_event(
     # listener of the group ran them
     manager.shutdowns = connection.group_shutdowns(root_block, stream_fn.concurrency_id)
     # What the page sends over the data channel goes through the same checks
-    # as an event's inputs (files must be uploads), for a gr.Server endpoint
+    # as an event's inputs (files must be uploads), for a gr.App endpoint
     # too, whose parameters are Api components; values beyond the inputs are
     # dropped
     inputs_fn["fn"] = copy.copy(stream_fn)

@@ -387,9 +387,9 @@ def restore_request(request, lifespan_state: dict | None = None):
 
 
 def describe_routes(entries, *, reload: bool = False) -> list[tuple]:
-    """The routes of a FastAPI app (a Server's own, before Gradio adds its
-    routes), in order, as the gateway serves them: it forwards them to the
-    app's process, and serves StaticFiles mounts itself."""
+    """Describe the routes registered on gr.App before Gradio adds its own.
+    The gateway preserves their order, serves StaticFiles mounts itself,
+    and forwards the other routes to the app process."""
     from fastapi.routing import APIRoute, APIWebSocketRoute
     from starlette.routing import Mount, WebSocketRoute
     from starlette.staticfiles import StaticFiles

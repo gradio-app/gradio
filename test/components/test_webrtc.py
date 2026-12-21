@@ -7589,7 +7589,7 @@ def test_a_server_receive_generator_called_once_is_sent_its_inputs():
         keys: str
         speed: float
 
-    server = gr.Server()
+    server = gr.App()
 
     @server.api(name="world", transport="webrtc")
     def world() -> Generator[tuple[gr.VideoFrame, str], Controls, None]:
@@ -7615,7 +7615,7 @@ def test_a_server_receive_generator_with_parameters_gets_its_inputs_as_arguments
     import numpy as np
     from gradio_client import Client
 
-    server = gr.Server()
+    server = gr.App()
 
     # Taking its inputs as parameters, it is not sent them, whatever its hint says
     @server.api(name="world", transport="webrtc")

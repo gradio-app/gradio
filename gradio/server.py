@@ -1,4 +1,4 @@
-"""Gradio Server mode — a FastAPI-based server with Gradio's API engine."""
+"""gr.App combines FastAPI with Gradio's API engine."""
 
 from __future__ import annotations
 
@@ -103,7 +103,7 @@ class App(RoutesApp):
 
         app.launch()
     Demos: server_app
-    Guides: server-mode
+    Guides: gr-app
     """
 
     def __init__(
@@ -375,7 +375,7 @@ class App(RoutesApp):
         executor: Literal["thread", "process"] | None = None,
         replicas: int | Literal["auto"] | None = None,
     ) -> tuple[RoutesApp, str, str]:
-        """Launch the Gradio API server (Server mode).
+        """Launch the Gradio app.
 
         Parameters match ``Blocks.launch()``; see that method for full descriptions.
 

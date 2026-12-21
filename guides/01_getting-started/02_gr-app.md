@@ -1,26 +1,23 @@
-# Building Apps with `gr.App` (Server Mode)
+# Building apps with `gr.App`
 
+Sidebar title: gr.App
 Tags: API, MCP, FASTAPI, SERVER
 
-`gr.App` (formerly `gr.Server`) is the primary way to build Gradio applications. It inherits directly from FastAPI and adds the infrastructure AI and ML apps need out of the box, paired with complete flexibility over your frontend (plain HTML/JS/CSS, React, Svelte, Vue, or no UI at all).
+`gr.App` (formerly `gr.Server`) extends FastAPI with a queue for Python functions. Register a function with `@app.api()` and call it from your own frontend, the Gradio Python or JavaScript client, or a REST client.
 
-## Why `gr.App` over plain FastAPI?
+## How requests reach your app
 
-- **10x Faster under heavy ML load:** Two isolated processes (a lightweight gateway + a dedicated model process) keep your frontend responsive while models run. With 50 concurrent CPU-heavy model calls, Gradio 7 stays interactive in **~0.15 s** vs **2.01 s** for plain FastAPI (**>10x faster**).
-- **Omni-queue:** Per-endpoint concurrency limits, batching, live queue ETA, and resumable sessions without any additional setup.
-- **Effortless streaming:** `yield` from Python for SSE token streaming, or pass `transport="webrtc"` for low-latency audio/video.
-- **Instant API, clients & MCP:** One decorator gives you a REST/SSE API, Python and JavaScript clients, and MCP tool support (`mcp_server=True`).
-- **One-line sharing & Spaces:** Instant public URLs with `share=True`, plus native Hugging Face Spaces, OAuth, and ZeroGPU support, while keeping full FastAPI compatibility underneath.
+By default, a gateway process serves static files and manages the queue. A separate process runs your Python functions. This lets the gateway serve a new visitor's page even while a CPU-intensive model call holds the Python interpreter lock in the app process. Custom FastAPI routes run alongside your functions unless you [register them on the gateway](#custom-routes).
 
 ## When to use `gr.App`
 
-Start with `gr.App` by default for Gradio apps, especially when:
+Use `gr.App` when you want to do any of the following.
 
-- You want a **custom UI** (your own HTML/JS/CSS, React, Svelte, Vue, or AI-generated frontend) powered by Gradio's backend
-- You want **full FastAPI control** (custom GET/POST routes, routers, middleware, dependency injection) alongside Gradio API endpoints
-- You're building an **API or MCP service** to host on Hugging Face Spaces (with or without ZeroGPU) with a small install footprint (`pip install gradio`, without needing `gradio[components]`)
+- Build a custom UI with HTML, JavaScript, or a framework like React, Svelte or Vue.
+- Use FastAPI routes, routers and dependency injection alongside queued Gradio endpoints.
+- Host an **API** or **MCP service** on Hugging Face Spaces without installing UI components. For MCP tools, install `gradio[mcp]`.
 
-If you want to prototype quickly with pre-built Python UI components without writing any HTML or JavaScript, install `pip install "gradio[components]"` and use `gr.Interface`, `gr.Blocks`, or `gr.ChatInterface`.
+To build a UI entirely in Python, run `pip install "gradio[components]"` and use `gr.Interface`, `gr.Blocks`, or `gr.ChatInterface`.
 
 ### `gr.App` vs `gr.HTML` and custom CSS
 
@@ -213,14 +210,13 @@ You can also use all standard FastAPI features, such as `app.include_router()`, 
 
 ## MCP Tools
 
-To expose your API endpoints as MCP tools, add the `@app.mcp.tool()` decorator and pass `mcp_server=True` to `launch()`:
+Install `gradio[mcp]` and pass `mcp_server=True` to `launch()`. Gradio exposes public API endpoints as tools.
 
 ```python
 import gradio as gr
 
 app = gr.App()
 
-@app.mcp.tool(name="hello")
 @app.api(name="hello")
 def hello(name: str) -> str:
     """Greet someone by name."""
@@ -229,7 +225,7 @@ def hello(name: str) -> str:
 app.launch(mcp_server=True)
 ```
 
-The `@app.mcp.tool()` and `@app.api()` decorators are independent — you can have API-only endpoints or MCP-only tools. Stack both when you want a function available through both.
+MCP clients can call the `hello` tool at `http://localhost:7860/gradio_api/mcp/`. Gradio clients can call the same function through `/hello`.
 
 ## A Complete Example with the JavaScript Client
 
@@ -282,11 +278,11 @@ python run.py
 
 Then open `http://localhost:7860` in your browser. The custom HTML page uses the `@gradio/client` JavaScript library to call the Gradio API endpoints. Meanwhile, the same endpoints are available as MCP tools and through the REST API at `/gradio_api/call/add` and `/gradio_api/call/multiply`.
 
-Note: if your `Server` app uses ZeroGPU, you _must_ call Gradio API endpoints through `@gradio/client` from the browser. The JavaScript client forwards the Hugging Face iframe auth headers needed for ZeroGPU quota handling.
+Note: if you use ZeroGPU with `gr.App`, you _must_ call Gradio API endpoints through `@gradio/client` from the browser. The JavaScript client forwards the Hugging Face iframe auth headers needed for ZeroGPU quota handling.
 
 ## Resuming Queued Work
 
-Server-mode endpoints use the same resumable queue as `Blocks` apps. For a custom browser frontend, connect with `resume_sessions: true` and call `resume_jobs()` when the page loads. This restores any active submissions saved in the browser session instead of starting them again:
+`gr.App` endpoints use the same resumable queue as `Blocks` apps. For a custom browser frontend, connect with `resume_sessions: true` and call `resume_jobs()` when the page loads. This restores any active submissions saved in the browser session instead of starting them again:
 
 ```js
 const app = await Client.connect(location.origin, {
@@ -322,13 +318,15 @@ When storing the values separately, preserve the original client's `session_hash
 `app.api()` supports all of the same concurrency and streaming options as `gr.api()`:
 
 ```python
+from collections.abc import AsyncIterator
+
 @app.api(name="generate", concurrency_limit=2, stream_every=0.5)
-async def generate(prompt: str):
+async def generate(prompt: str) -> AsyncIterator[str]:
     for token in model.generate(prompt):
         yield token
 ```
 
-Generator functions automatically stream results via SSE, just like in a regular Gradio app. The `concurrency_limit` parameter controls how many concurrent calls to this endpoint are allowed. By default, this is set to 1, since many ML workloads that run on GPU can only support a single user at a time. However, you can increase this, or set to `None` to use FastAPI defaults, if you are e.g. calling an external API.
+Generator functions automatically stream results via SSE, just like in a regular Gradio app. The `concurrency_limit` parameter controls how many concurrent calls to this endpoint are allowed. By default, this is set to 1, since many ML workloads that run on GPU can only support a single user at a time. For a function that calls an external API, you can raise the limit or set it to `None` to remove the per-endpoint limit.
 
 ## WebRTC Streams
 

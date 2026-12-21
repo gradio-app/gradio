@@ -143,7 +143,7 @@ class BlockFunction:
         # a file (see webrtc.transport)
         self.callable_once = False
         # The parameters the API info documents, as get_function_params() gives
-        # them, when `fn` is a wrapper with another signature (a gr.Server
+        # them, when `fn` is a wrapper with another signature (a gr.App
         # endpoint with transport=)
         self.api_params: list[tuple[str, bool, Any, Any]] | None = None
         self.event_specific_args = event_specific_args
