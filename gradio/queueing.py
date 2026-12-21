@@ -659,15 +659,33 @@ class Queue:
         self, session_hash: str, *, run_unload: bool = False
     ) -> None:
         resumable = self.resumable_sessions.get(session_hash)
-        if run_unload or (
-            resumable is not None and resumable.unload_request is not None
+        if run_unload and (resumable is None or resumable.active_streams):
+            # A reader may have reattached before the expiry task started.
+            return
+        unload_request = None
+        app = self.server_app
+        if (
+            app is not None
+            and not app.heartbeat_sessions.get(session_hash)
+            and (
+                run_unload
+                or (resumable is not None and resumable.unload_request is not None)
+            )
+            and app.claim_unload(session_hash)
         ):
-            # The heartbeat already delegated cleanup. An acknowledgement can
-            # release the last event before the expiry timer gets to run.
-            await self._run_unload(session_hash)
+            # Queue history may expire before the page leaves. Only a session
+            # without a live heartbeat should lose its media and cached state.
+            unload_request = self._prepare_unload(session_hash)
+            app.mark_session_closed(session_hash)
+            caching.clear_session_caches(session_hash)
+
+        # Finish all cleanup before awaiting user code. A page can reconnect
+        # and start new work under the same hash while unload is running.
         self.resumable_sessions.pop(session_hash, None)
         self.pending_messages_per_session.pop(session_hash, None)
         await self.clean_events(session_hash=session_hash)
+        if unload_request is not None:
+            await self._run_unload(session_hash, *unload_request)
 
     def remember_unload_request(
         self,
@@ -682,12 +700,9 @@ class Queue:
         resumable = self.resumable_sessions.setdefault(session_hash, ResumableSession())
         resumable.unload_request = (request, username, route_path)
 
-    async def _run_unload(self, session_hash: str) -> None:
-        app = self.server_app
-        if app is None:
-            return
-        # The heartbeat may have ended the session (and run unload) already
-        run_unload_fns = app.claim_unload(session_hash)
+    def _prepare_unload(
+        self, session_hash: str
+    ) -> tuple[fastapi.Request, str | None, str] | None:
         event = next(
             (
                 event
@@ -713,44 +728,48 @@ class Queue:
                 pending_event.run_time = float("inf")
                 pending_event.closed = True
                 pending_event.signal.set()
-        if unload_request is not None and run_unload_fns:
-            request, username, route_path = unload_request
-            body = PredictBodyInternal(
-                session_hash=session_hash, data=[], request=request
-            )
-            gr_request = route_utils.Request(
-                request, username, session_hash=session_hash
-            )
-            root_path = route_utils.get_root_url(
-                request=request,
-                route_path=route_path,
-                root_path=app.root_path,
-            )
-            unload_fns = [
-                fn
-                for fn in app.get_blocks().fns.values()
-                if any(target[1] == "unload" for target in fn.targets)
-            ]
-            results = await asyncio.gather(
-                *(
-                    route_utils.call_process_api(
-                        app=app,
-                        body=body,
-                        gr_request=gr_request,
-                        fn=fn,
-                        root_path=root_path,
-                        run=route_utils.RunStep.alone(),
-                    )
-                    for fn in unload_fns
-                ),
-                return_exceptions=True,
-            )
-            for result in results:
-                if isinstance(result, BaseException):
-                    print(f"An unload event of session {session_hash} failed:")
-                    traceback.print_exception(result)
-        app.mark_session_closed(session_hash)
-        caching.clear_session_caches(session_hash)
+        return unload_request
+
+    async def _run_unload(
+        self,
+        session_hash: str,
+        request: fastapi.Request,
+        username: str | None,
+        route_path: str,
+    ) -> None:
+        app = self.server_app
+        if app is None:
+            return
+        body = PredictBodyInternal(session_hash=session_hash, data=[], request=request)
+        gr_request = route_utils.Request(request, username, session_hash=session_hash)
+        root_path = route_utils.get_root_url(
+            request=request,
+            route_path=route_path,
+            root_path=app.root_path,
+        )
+        unload_fns = [
+            fn
+            for fn in app.get_blocks().fns.values()
+            if any(target[1] == "unload" for target in fn.targets)
+        ]
+        results = await asyncio.gather(
+            *(
+                route_utils.call_process_api(
+                    app=app,
+                    body=body,
+                    gr_request=gr_request,
+                    fn=fn,
+                    root_path=root_path,
+                    run=route_utils.RunStep.alone(),
+                )
+                for fn in unload_fns
+            ),
+            return_exceptions=True,
+        )
+        for result in results:
+            if isinstance(result, BaseException):
+                print(f"An unload event of session {session_hash} failed:")
+                traceback.print_exception(result)
 
     def expire_detached_sessions(self) -> list[asyncio.Task]:
         """Starts ending the detached sessions whose time is up. They end in the

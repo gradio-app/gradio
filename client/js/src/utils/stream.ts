@@ -50,7 +50,19 @@ export async function open_stream(this: Client): Promise<void> {
 		url.searchParams.set("__sign", jwt);
 	}
 
-	stream = this.stream(url);
+	stream = this.stream(url, undefined, (error) => {
+		// A superseded reader can reach EOF without a close_stream message.
+		// Only the current reader may retry, and errors already took this path.
+		if (
+			!error &&
+			stream &&
+			that.stream_instance === stream &&
+			!abort_controller?.signal.aborted &&
+			!that.closed
+		) {
+			stream.onerror?.(new Event("error"));
+		}
+	});
 	const abort_controller = this.abort_controller;
 
 	if (!stream) {

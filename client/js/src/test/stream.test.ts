@@ -58,7 +58,7 @@ describe("open_stream", () => {
 			/https:\/\/hmb-hello-world\.hf\.space\/queue\/data\?session_hash/
 		);
 
-		expect(app.stream).toHaveBeenCalledWith(eventsource_mock_call);
+		expect(app.stream).toHaveBeenCalledTimes(1);
 
 		if (!app.stream_instance?.onmessage || !app.stream_instance?.onerror) {
 			throw new Error("stream instance is not defined");
@@ -183,7 +183,7 @@ describe("open_stream", () => {
 	});
 
 	it.skipIf(typeof document === "undefined")(
-		"keeps a responsive stream across a tab switch",
+		"checks again after a buffered heartbeat on wake and stops checking when hidden",
 		async () => {
 			vi.useFakeTimers();
 			app.options.resume_sessions = true;
@@ -201,6 +201,12 @@ describe("open_stream", () => {
 			} as MessageEvent);
 			vi.advanceTimersByTime(30000);
 			expect(app.stream).toHaveBeenCalledTimes(1);
+			vi.advanceTimersByTime(30000);
+			expect(app.stream).toHaveBeenCalledTimes(2);
+			visibility.mockReturnValue("hidden");
+			document.dispatchEvent(new Event("visibilitychange"));
+			vi.advanceTimersByTime(90000);
+			expect(app.stream).toHaveBeenCalledTimes(2);
 			app.close();
 		}
 	);

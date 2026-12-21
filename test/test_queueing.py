@@ -492,6 +492,88 @@ def test_expired_detached_session_is_fully_cleaned_up():
         demo.close()
 
 
+def _heartbeat_request():
+    return fastapi.Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": f"{API_PREFIX}/heartbeat/finished_session",
+            "headers": [],
+            "query_string": b"",
+            "server": ("testserver", 80),
+            "scheme": "http",
+            "root_path": "",
+            "client": ("127.0.0.1", 1234),
+        }
+    )
+
+
+@pytest.mark.asyncio
+async def test_reconnect_during_deferred_unload_keeps_new_work():
+    unloading = asyncio.Event()
+    release = asyncio.Event()
+
+    async def unload():
+        unloading.set()
+        await release.wait()
+
+    with gr.Blocks() as demo:
+        gr.Button().click(lambda: None)
+        demo.unload(unload)
+
+    app, _, _ = demo.launch(prevent_thread_lock=True, executor="thread")
+    try:
+        queue = demo._queue
+        session = "finished_session"
+        request = _heartbeat_request()
+        queue.pending_event_ids_session[session] = {"old"}
+        queue.remember_unload_request(session, request, None, request.url.path)
+        cleanup = asyncio.create_task(queue.acknowledge_event("old"))
+        try:
+            await asyncio.wait_for(unloading.wait(), timeout=5)
+            app.reopen_session(session)
+            queue.mark_session_attached(session)
+            event = queueing.Event(session, demo.fns[0], request, None)
+            queue.event_ids_to_events[event._id] = event
+            queue.pending_event_ids_session[session] = {event._id}
+            media = Mock()
+            demo.pending_streams[session] = {"new": {0: media}}
+        finally:
+            release.set()
+            await cleanup
+
+        assert event.alive
+        assert event._id in queue.pending_event_ids_session[session]
+        assert queue.resumable_sessions[session].active_streams == 1
+        media.end_stream.assert_not_called()
+    finally:
+        demo.close()
+
+
+def test_expiring_queue_history_keeps_media_while_heartbeat_is_live(monkeypatch):
+    monkeypatch.setenv("GRADIO_QUEUE_SESSION_RESUME_TTL", "0")
+    with gr.Blocks() as demo:
+        gr.Textbox()
+    app, _, _ = demo.launch(prevent_thread_lock=True, executor="thread")
+    try:
+        queue = demo._queue
+        app.heartbeat_sessions["live"] = 1
+        media = Mock()
+        demo.pending_streams["live"] = {"run": {0: media}}
+        queue.mark_session_attached("live")
+        queue.resumable_sessions["live"].history.append(
+            ProcessCompletedMessage(output={}, success=True, event_id="done")
+        )
+        asyncio.run(queue.mark_session_detached("live"))
+        asyncio.run(queue.clean_expired_detached_sessions())
+        assert "live" not in queue.resumable_sessions
+        assert "live" not in app.unloaded_sessions
+        assert demo.pending_streams["live"]["run"][0] is media
+        media.end_stream.assert_not_called()
+    finally:
+        demo.close()
+
+
 @pytest.mark.parametrize("acknowledge", [False, True])
 def test_deferred_session_runs_unload_after_its_events_are_gone(acknowledge):
     # A job that finished while nobody was watching leaves no event to take a
@@ -503,19 +585,7 @@ def test_deferred_session_runs_unload_after_its_events_are_gone(acknowledge):
     app, _, _ = demo.launch(prevent_thread_lock=True, executor="thread")
     try:
         queue = demo._queue
-        request = fastapi.Request(
-            {
-                "type": "http",
-                "method": "GET",
-                "path": f"{API_PREFIX}/heartbeat/finished_session",
-                "headers": [],
-                "query_string": b"",
-                "server": ("testserver", 80),
-                "scheme": "http",
-                "root_path": "",
-                "client": ("127.0.0.1", 1234),
-            }
-        )
+        request = _heartbeat_request()
         segment_stream = Mock()
         demo.pending_streams["finished_session"] = {"run": {0: segment_stream}}
         queue.pending_event_ids_session["finished_session"] = {"done-event"}
@@ -539,7 +609,7 @@ def test_deferred_session_runs_unload_after_its_events_are_gone(acknowledge):
             and time.monotonic() < deadline
         ):
             time.sleep(0.05)
-        assert unloaded.is_set()
+        assert unloaded.wait(timeout=5)
         segment_stream.end_stream.assert_called_once()
         assert "finished_session" not in demo.pending_streams
         assert "finished_session" not in queue.resumable_sessions

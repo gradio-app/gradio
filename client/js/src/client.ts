@@ -119,7 +119,7 @@ export class Client {
 	stream_instance: EventSource | null = null;
 	own_stream_controllers: Set<AbortController> = new Set();
 	own_stream_handovers: Set<(since?: number) => void> = new Set();
-	private wake_timer: ReturnType<typeof setTimeout> | null = null;
+	private wake_timer: ReturnType<typeof setInterval> | null = null;
 	shared_stream_activity = 0;
 	private heartbeat_activity = 0;
 	received_generations = new Map<string, number>();
@@ -466,7 +466,8 @@ export class Client {
 		if (typeof document !== "undefined") {
 			const on_visibility_change = (): void => {
 				if (document.visibilityState === "hidden") {
-					if (this.wake_timer) clearTimeout(this.wake_timer);
+					if (this.wake_timer) clearInterval(this.wake_timer);
+					this.wake_timer = null;
 					if (this.options.resume_sessions) {
 						set_session_in_use(false);
 						void this.session_store.flush();
@@ -477,16 +478,13 @@ export class Client {
 					set_session_in_use(true);
 				}
 				this.recover_connections();
-				// Give a healthy reader time to receive a message or heartbeat.
-				const since = Date.now();
-				if (this.wake_timer) clearTimeout(this.wake_timer);
-				this.wake_timer = setTimeout(
-					() => {
-						this.wake_timer = null;
-						this.recover_connections(true, since);
-					},
-					2 * (this.config?.heartbeat_interval ?? 15) * 1000
-				);
+				// A buffered heartbeat can arrive just after wake even on a dead
+				// connection. Keep checking for activity while the page is visible.
+				const interval = 2 * (this.config?.heartbeat_interval ?? 15) * 1000;
+				if (this.wake_timer) clearInterval(this.wake_timer);
+				this.wake_timer = setInterval(() => {
+					this.recover_connections(true, Date.now() - interval);
+				}, interval);
 			};
 			document.addEventListener("visibilitychange", on_visibility_change);
 			this.lifecycle_cleanups.push(() =>
@@ -524,7 +522,7 @@ export class Client {
 		if (this.closed || !this.config) return;
 
 		if (this.heartbeat_wanted) {
-			if (this.heartbeat_retry_timer) {
+			if (this.heartbeat_retry_timer && inactive_since === undefined) {
 				clearTimeout(this.heartbeat_retry_timer);
 				this.heartbeat_retry_timer = null;
 			}
@@ -538,7 +536,7 @@ export class Client {
 				this.heartbeat_controller = null;
 				this.heartbeat_event = null;
 			}
-			if (!this.heartbeat_event) {
+			if (!this.heartbeat_event && !this.heartbeat_retry_timer) {
 				this.heartbeat_attempts = 0;
 				this.open_heartbeat();
 			}
@@ -558,6 +556,7 @@ export class Client {
 		if (!has_active_events) return;
 
 		if (this.stream_reconnect_timer) {
+			if (inactive_since !== undefined) return;
 			clearTimeout(this.stream_reconnect_timer);
 			this.stream_reconnect_timer = null;
 			this.stream_reconnect_attempts = 0;
@@ -753,7 +752,7 @@ export class Client {
 		this.lifecycle_cleanups.forEach((cleanup) => cleanup());
 		this.lifecycle_cleanups = [];
 		this.own_stream_handovers.clear();
-		if (this.wake_timer) clearTimeout(this.wake_timer);
+		if (this.wake_timer) clearInterval(this.wake_timer);
 		this.received_generations.clear();
 		if (this.stream_reconnect_timer) {
 			clearTimeout(this.stream_reconnect_timer);

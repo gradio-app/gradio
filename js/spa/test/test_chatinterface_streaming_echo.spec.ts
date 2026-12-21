@@ -123,6 +123,50 @@ test("the chat launcher offers the submitted message through the public chat API
 	await expect(launcher.locator("pre")).toContainText('api_name="/chat"');
 });
 
+test("a restored chat accepts another message when its streaming reply expired", async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	const textbox = page.getByTestId("textbox").first();
+	const submit = page.locator(".submit-button");
+	const prompt = "a long message ".repeat(12);
+	await textbox.fill(prompt);
+	await submit.click();
+	await expect(page.locator(".bot.message")).toContainText("You typed:");
+
+	// Drop the old event before the new reader attaches, without waiting for
+	// the server's expiry timer or faking the response to the resumed request.
+	let missing = false;
+	await page.route(
+		/\/queue\/data\?.*resume_event_id=/,
+		async (route) => {
+			const url = new URL(route.request().url());
+			const event_id = url.searchParams.get("resume_event_id");
+			await page.request.post(new URL("../reset", url).href, {
+				data: { event_id }
+			});
+			const response = await route.fetch();
+			missing = (await response.text()).includes("Session event not found");
+			await route.fulfill({ response });
+		},
+		{ times: 1 }
+	);
+	await page.reload();
+	await expect.poll(() => missing).toBe(true);
+	await expect(textbox).toBeEditable();
+	await expect(page.locator(".bot.message")).toContainText("You typed:");
+	await page.getByLabel("retry").first().click();
+	await expect(page.locator(".bot.message")).toContainText(
+		"You typed: a long message"
+	);
+	await expect(textbox).toBeEditable();
+	await textbox.fill("next");
+	await submit.click();
+	await expect(page.locator(".bot.message").last()).toContainText(
+		"You typed: next"
+	);
+});
+
 test("test stopping generation", async ({ page }) => {
 	const submit_button = page.locator(".submit-button");
 	const textbox = page.getByPlaceholder("Type a message...");
