@@ -3,4 +3,4 @@
 "gradio_client": minor
 ---
 
-feat:Scope Space proxy credentials and harden file handling and mounted requests
+feat:Harden remote app loading, proxy credentials, files, and mounted requests
