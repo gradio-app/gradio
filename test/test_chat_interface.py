@@ -383,6 +383,7 @@ class TestInit:
             Message(role="user", content=[TextMessage(text="hello")]),
             Message(role="assistant", content=[TextMessage(text="hello")]),
         ]
+        assert prediction[1] == "extra"
 
     def test_default_accordion_params(self):
         chatbot = gr.ChatInterface(
