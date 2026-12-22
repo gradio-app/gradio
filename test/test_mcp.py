@@ -120,6 +120,10 @@ def test_file_urls_are_converted_wherever_the_schema_has_a_file():
             return ""
 
         @gr.api
+        def model_or_mapping(f: Photo | dict[str, str]) -> str:
+            return ""
+
+        @gr.api
         def no_file(f: str, path: str, meta: str | None = None) -> str:
             return ""
 
@@ -158,6 +162,7 @@ def test_file_urls_are_converted_wherever_the_schema_has_a_file():
         "image": file,
         "undeclared": 1,
     }
+    assert convert("model_or_mapping", {"image": "text"}) == {"image": "text"}
     assert convert("no_file", url, path="a", meta=None) == url
 
     assert convert("file_or_text", url) == file
@@ -165,7 +170,11 @@ def test_file_urls_are_converted_wherever_the_schema_has_a_file():
         assert convert("file_or_text", text) == text
     assert convert("optional", "") is None
     assert convert("optional_file_or_text", "") == ""
-    for tool_name, value in (("optional", "text"), ("gallery", [{"image": "text"}])):
+    for tool_name, value in (
+        ("optional", "text"),
+        ("optional", "data:text/plain,hello"),
+        ("gallery", [{"image": "text"}]),
+    ):
         with pytest.raises(ValueError, match="Invalid file data format"):
             convert(tool_name, value)
 

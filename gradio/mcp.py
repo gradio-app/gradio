@@ -1655,12 +1655,10 @@ class GradioMCPServer:
                 for schema, defs in schemas
                 if not schema.get("type") or "object" in schema["type"]
             ]
-            # The required fields come last, since the schema of a `gr.api` function also
-            # lists the fields that have a default value there.
             for matches in (
                 lambda schema, defs: has_fixed_values(schema, defs, node),
-                lambda schema, _: node.keys() <= schema.get("properties", {}).keys(),
                 lambda schema, _: node.keys() >= set(schema.get("required", [])),
+                lambda schema, _: node.keys() <= schema.get("properties", {}).keys(),
             ):
                 schemas = [s for s in schemas if matches(*s)] or schemas
             return schemas
