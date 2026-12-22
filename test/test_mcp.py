@@ -6,12 +6,15 @@ import json
 import os
 import tempfile
 import time
+from typing import Literal
 
 import httpx2
 import pytest
+from gradio_client import handle_file
 from mcp import Client, ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from PIL import Image
+from pydantic import BaseModel, TypeAdapter
 from starlette.requests import Request
 
 import gradio as gr
@@ -65,15 +68,116 @@ def test_convert_strings_to_filedata(test_mcp_app):
         "text": "test text",
         "image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
     }
-    filedata_positions: list[list[str | int]] = [["image"]]
-    result = server.convert_strings_to_filedata(test_data, filedata_positions)
+    schema, _ = server.simplify_filedata_schema(
+        {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string"},
+                "image": FileData.model_json_schema(),
+            },
+        }
+    )
+    result = server.convert_strings_to_filedata(test_data, schema)
     assert isinstance(result["image"], dict)
     result["image"] = FileData(**result["image"])
     assert os.path.exists(result["image"].path)
 
     test_data = {"image": "invalid_data"}
     with pytest.raises(ValueError):
-        server.convert_strings_to_filedata(test_data, filedata_positions)
+        server.convert_strings_to_filedata(test_data, schema)
+
+
+def test_file_urls_are_converted_wherever_the_schema_has_a_file():
+    url = "https://example.com/a.png"
+    with gr.Blocks() as demo:
+
+        @gr.api
+        def optional(f: FileData | None = None) -> str:
+            return ""
+
+        @gr.api
+        def optional_list(f: list[FileData] | None = None) -> str:
+            return ""
+
+        @gr.api
+        def mapping(f: dict[str, FileData]) -> str:
+            return ""
+
+        @gr.api
+        def file_or_text(f: FileData | str) -> str:
+            return ""
+
+        def gallery(f):
+            return ""
+
+        def slider(f):
+            return ""
+
+        def style(f, name):
+            return ""
+
+        out = gr.Textbox()
+        gr.Button().click(gallery, gr.Gallery(), out)
+        gr.Button().click(slider, gr.ImageSlider(), out)
+        dropdown = gr.Dropdown(["a", "b"], allow_custom_value=True)
+        gr.Button().click(style, [gr.Image(), dropdown], out)
+
+    server = GradioMCPServer(demo)
+
+    def convert(tool_name, value, **other_arguments):
+        schema, _ = server.get_input_schema(tool_name)
+        arguments = {"f": value, **other_arguments}
+        return server.convert_strings_to_filedata(arguments, schema)["f"]
+
+    file = handle_file(url)
+    assert convert("optional", url) == file
+    assert convert("optional_list", [url, url]) == [file, file]
+    assert convert("mapping", {"a": url}) == {"a": file}
+    assert convert("gallery", [{"image": url, "caption": url}]) == [
+        {"image": file, "caption": url}
+    ]
+    assert convert("slider", [url, None]) == [file, None]
+    assert convert("style", url, name="not a choice") == file
+
+    assert convert("file_or_text", url) == file
+    for text in (f"{url} is down", "data: a;base64,b"):
+        assert convert("file_or_text", text) == text
+    assert convert("optional", "") is None
+    for tool_name, value in (("optional", "text"), ("gallery", [{"image": "text"}])):
+        with pytest.raises(ValueError, match="Invalid file data format"):
+            convert(tool_name, value)
+
+
+def test_file_urls_are_converted_only_in_the_matching_model(test_mcp_app):
+    class ImageMessage(BaseModel):
+        type: Literal["image"]
+        content: FileData
+
+    class TextMessage(BaseModel):
+        type: Literal["text"]
+        content: str
+
+    class Quote(BaseModel):
+        author: str
+        content: str
+
+    server = GradioMCPServer(test_mcp_app)
+    schema, _ = server.simplify_filedata_schema(
+        TypeAdapter(list[ImageMessage | TextMessage | Quote]).json_schema()
+    )
+    url = "https://example.com/a.png"
+    assert server.convert_strings_to_filedata(
+        [
+            {"type": "image", "content": url},
+            {"type": "text", "content": url},
+            {"author": "me", "content": url},
+        ],
+        schema,
+    ) == [
+        {"type": "image", "content": handle_file(url)},
+        {"type": "text", "content": url},
+        {"author": "me", "content": url},
+    ]
 
 
 def test_postprocess_output_data(test_mcp_app):
