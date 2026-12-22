@@ -1650,8 +1650,16 @@ class GradioMCPServer:
             schemas: list[tuple[dict, dict]], node: dict[str, Any]
         ) -> list[tuple[dict, dict]]:
             """Narrows a union of models to the ones `node` looks like, or keeps all if none do."""
+            schemas = [
+                (schema, defs)
+                for schema, defs in schemas
+                if not schema.get("type") or "object" in schema["type"]
+            ]
+            # The required fields come last, since the schema of a `gr.api` function also
+            # lists the fields that have a default value there.
             for matches in (
                 lambda schema, defs: has_fixed_values(schema, defs, node),
+                lambda schema, _: node.keys() <= schema.get("properties", {}).keys(),
                 lambda schema, _: node.keys() >= set(schema.get("required", [])),
             ):
                 schemas = [s for s in schemas if matches(*s)] or schemas
@@ -1689,13 +1697,13 @@ class GradioMCPServer:
             ]
             if len(other_types) == len(schemas):
                 return node
-            if not node and "null" in other_types:
-                return None
             # A schema without a type accepts any value.
             accepts_text = any(not t or "string" in t for t in other_types)
+            if not node and not accepts_text and "null" in str(other_types):
+                return None
             # Text can start with a URL without being one, e.g. "https://example.com is down".
             if not (accepts_text and re.search(r"\s", node)):
-                if node.startswith("data:") and ";base64," in node:
+                if re.match("data:[^,]*;base64,", node):
                     # Even though base64 is not officially part of our schema, some MCP clients
                     # might return base64 encoded strings, so try to save it to a temporary file.
                     return handle_file(
