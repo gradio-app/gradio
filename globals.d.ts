@@ -13,6 +13,7 @@ declare global {
 			scrollTo: (x: number, y: number) => void;
 			size: (height: number) => void;
 			autoResize: (auto: boolean) => void;
+			setTargetOrigin: (origin: string) => void;
 			getPageInfo: (
 				callback:
 					| ((info: {
