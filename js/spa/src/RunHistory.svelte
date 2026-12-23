@@ -194,12 +194,18 @@
 
 	// Unlike Blocks, a gr.Server page does not size its own frame. The Hub
 	// stretches a frame of height 0 to fit; on other sites it would disappear.
-	function release_frame(): void {
+	function release_frame(event: PageTransitionEvent): void {
 		const hub_origin = get_zerogpu_origin(window.location.hostname);
-		if (scope.mode !== "server" || !hub_origin || window.parent === window)
-			return;
-		window.parentIFrame?.setTargetOrigin(hub_origin);
-		window.parentIFrame?.size(0);
+		if (event.persisted || scope.mode !== "server" || !hub_origin) return;
+		if (window.parent === window) return;
+		// parentIFrame.size() is throttled, so its message can miss the unload.
+		const frame_id = window.parentIFrame?.getId();
+		if (frame_id) {
+			window.parent.postMessage(
+				`[iFrameSizer]${frame_id}:0:${window.innerWidth}:size`,
+				hub_origin
+			);
+		}
 		window.parent.postMessage(
 			{ type: "SET_SCROLLING", enabled: true },
 			hub_origin

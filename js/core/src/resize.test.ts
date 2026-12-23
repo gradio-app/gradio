@@ -277,7 +277,8 @@ describe("setup_iframe_resizer", () => {
 			autoResize,
 			size: vi.fn(),
 			scrollTo: vi.fn(),
-			getPageInfo: vi.fn()
+			getPageInfo: vi.fn(),
+			getId: vi.fn()
 		};
 		target.dispatchEvent(new Event(IFRAME_RESIZER_READY_EVENT));
 
@@ -296,7 +297,8 @@ describe("setup_iframe_resizer", () => {
 			autoResize,
 			size: vi.fn(),
 			scrollTo: vi.fn(),
-			getPageInfo: vi.fn()
+			getPageInfo: vi.fn(),
+			getId: vi.fn()
 		};
 
 		setup_iframe_resizer(new EventTarget(), () => parent_iframe, handle_resize);
@@ -321,7 +323,8 @@ describe("setup_iframe_resizer", () => {
 			autoResize,
 			size: vi.fn(),
 			scrollTo: vi.fn(),
-			getPageInfo: vi.fn()
+			getPageInfo: vi.fn(),
+			getId: vi.fn()
 		};
 		retry?.(0);
 
