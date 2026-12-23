@@ -162,7 +162,8 @@ def test_file_urls_are_converted_wherever_the_schema_has_a_file():
         "image": file,
         "undeclared": 1,
     }
-    assert convert("model_or_mapping", {"image": "text"}) == {"image": "text"}
+    for texts in ({"image": "text"}, {"image": "text", "caption": "text"}):
+        assert convert("model_or_mapping", texts) == texts
     assert convert("no_file", url, path="a", meta=None) == url
 
     assert convert("file_or_text", url) == file

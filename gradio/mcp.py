@@ -1658,7 +1658,9 @@ class GradioMCPServer:
             for matches in (
                 lambda schema, defs: has_fixed_values(schema, defs, node),
                 lambda schema, _: node.keys() >= set(schema.get("required", [])),
-                lambda schema, _: node.keys() <= schema.get("properties", {}).keys(),
+                # A schema with `additionalProperties`, such as a dict, allows any key.
+                lambda schema, _: schema.get("additionalProperties")
+                or node.keys() <= schema.get("properties", {}).keys(),
             ):
                 schemas = [s for s in schemas if matches(*s)] or schemas
             return schemas
