@@ -79,19 +79,19 @@
 					window.dispatchEvent(new Event("gradio:iframe-resizer-ready"))
 			};
 			// The page of a gr.Server app does not size its own frame, so the pages
-			// here must leave the frame as it is.
-			if (window.gradio_config?.mode !== "server") {
-				window.parent?.postMessage(
-					{ type: "SET_SCROLLING", enabled: false },
-					"*"
-				);
-			}
+			// here scroll inside the frame instead of sizing it.
+			window.parent?.postMessage(
+				{
+					type: "SET_SCROLLING",
+					enabled: window.gradio_config?.mode === "server"
+				},
+				"*"
+			);
 		</script>
 		<script>
 			(() => {
 				const root = {{ root_json }};
 				const rootUrl = new URL(root || "/", window.location.href);
-				const script = document.createElement("script");
 				const rootPath = rootUrl.pathname.replace(/\/$/, "");
 				const isColab =
 					window.gradio_config?.is_colab === true ||
@@ -113,6 +113,7 @@
 					isColab || rootUrl.hostname === window.location.hostname
 						? window.location.origin
 						: rootUrl.origin;
+				const script = document.createElement("script");
 				script.src = new URL(
 					`${rootPath}/static/js/iframeResizer.contentWindow.min.js`,
 					origin

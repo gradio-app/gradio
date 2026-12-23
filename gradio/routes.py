@@ -942,6 +942,8 @@ class App(FastAPI):
             else:
                 config = {
                     "auth_required": True,
+                    "mode": blocks.mode,
+                    "api_prefix": API_PREFIX,
                     "auth_message": blocks.auth_message,
                     "space_id": blocks.space_id,
                     "root": root,

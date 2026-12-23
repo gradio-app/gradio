@@ -300,3 +300,15 @@ def test_server_launcher_can_be_turned_off(tmp_path):
         assert httpx2.get(url + "config").json()["footer_links"] == []
     finally:
         app.get_blocks().close()
+
+
+def test_run_history_login_page_is_marked_as_server_mode():
+    app = gr.Server()
+    _, local_url, _ = app.launch(prevent_thread_lock=True, auth=("user", "pass"))
+    try:
+        page = httpx2.get(urljoin(local_url, f"{API_PREFIX}/runs")).text
+        assert '"auth_required":true' in page
+        assert '"mode":"server"' in page
+        assert f'"api_prefix":"{API_PREFIX}"' in page
+    finally:
+        app.get_blocks().close()
