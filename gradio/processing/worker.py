@@ -205,9 +205,14 @@ class Worker:
         self.server_attributes: dict[str, Any] = {}
         self.failure: str | None = None
         self.replica_fd = replica_fd
+        self.autoscale_group: str | None = launch_kwargs.get(
+            "autoscale_group"
+        ) or os.environ.get("GRADIO_AUTOSCALE_GROUP")
+        # A group is for apps that scale themselves
         setting = str(
             launch_kwargs.get("replicas")
-            or os.environ.get("GRADIO_PROCESS_REPLICAS", "1")
+            or os.environ.get("GRADIO_PROCESS_REPLICAS")
+            or ("auto" if self.autoscale_group else "1")
         )
         self.autoscale = setting.lower() == "auto"
         self.replicas = 1 if self.autoscale else max(int(setting), 1)
@@ -222,6 +227,12 @@ class Worker:
                 "(python app.py or python -m app), so it is off."
             )
             self.autoscale = False
+        if self.autoscale_group and not self.autoscale:
+            print(
+                'autoscale_group needs replicas="auto", so the app is not part of '
+                f'the group "{self.autoscale_group}".'
+            )
+            self.autoscale_group = None
         self.retired: set[int] = set()
         self.reloader: Any = None
         self.replica_processes: list[subprocess.Popen] = []
@@ -350,6 +361,8 @@ class Worker:
                     self.start_replica(restart=False)
                 elif kind == "retire_replica":
                     self.retire_replica(message[1])
+                elif kind == "hand_over":
+                    self.hand_over()
                 elif kind == "ready":
                     self.urls = (message[1], message[2])
                     self.server_attributes = message[3]
@@ -692,6 +705,7 @@ class Worker:
             "session_capacity": self.blocks.state_session_capacity,
             "replicas": self.replicas,
             "autoscale": self.autoscale,
+            "autoscale_group": self.autoscale_group,
             "port": self.ipc_port,
             "token": self.token,
             "http_port": http_port,
@@ -709,6 +723,7 @@ class Worker:
             "hf_token": Context.token,
             "gateway_routers": self.gateway_routers,
             "sys_path": list(sys.path),
+            "argv": [sys.executable, *sys.orig_argv[1:]],
         }
         try:
             data = protocol.dumps(bootstrap)
@@ -822,6 +837,23 @@ class Worker:
             if process.pid == pid and process.poll() is None:
                 self.retired.add(pid)
                 process.terminate()
+
+    def hand_over(self) -> None:
+        """Scale to zero: the gateway has stopped sending this process events
+        and wants its memory back. This is the process that was launched, so
+        it cannot just exit: a terminal, or a container as its PID 1, waits
+        for it. It replaces itself with `keeper.py`, a process that holds
+        nothing and keeps this one's PID until the gateway exits. The gateway
+        starts the app's processes itself from then on."""
+        if self.gateway is None or self.replica_fd is not None:
+            return
+        keeper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "keeper.py")
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.execv(
+            sys.executable,
+            [sys.executable, "-I", "-S", keeper, str(self.gateway.pid)],
+        )
 
     def lifespan_state(self) -> dict:
         """What the app's lifespan yielded, which requests see as `request.state`."""
