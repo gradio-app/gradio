@@ -26,7 +26,7 @@ gradio.VideoFrame
 ```python
 import gradio as gr
 
-app = gr.Server()
+app = gr.App()
 
 @app.api(name="flip", transport="webrtc")
 def flip(frame: gr.VideoFrame) -> gr.VideoFrame:

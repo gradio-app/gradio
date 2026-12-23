@@ -292,7 +292,7 @@ export function submit_over_webrtc(
 	param_names: string[] = [],
 	additional_headers?: Record<string, string>
 ): SubmitIterable<GradioEvent> {
-	// The media comes in its input slot (gr.Server callers) or in the event
+	// The media comes in its input slot (gr.App callers) or in the event
 	// data (Blocks components, whose value stays theirs); -1 in receive mode
 	const in_data = data.findIndex((value) => value instanceof MediaStream);
 	const media_index = in_data >= 0 ? in_data : (transport.media_input ?? -1);
@@ -356,7 +356,7 @@ export function submit_over_webrtc(
 	};
 
 	// The data channel carries JSON, so a file among the other inputs (a Blob,
-	// e.g. from handle_file() in a gr.Server caller) is uploaded first, as
+	// e.g. from handle_file() in a gr.App caller) is uploaded first, as
 	// submit() uploads the event's own data
 	const set_inputs = (values: unknown[]): void => {
 		inputs = values;

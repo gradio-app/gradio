@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 @dataclasses.dataclass
 class WebRTCOptions:
     """
-    Settings of a stream whose media travels over WebRTC. Pass an instance as `transport=` of an event listener (for example `.stream()` of a gr.Image, gr.Audio or gr.Video) or of `gr.Server.api()`; `transport="webrtc"` is the same with all the defaults. Requires the `webrtc` extra: `pip install "gradio[webrtc]"`.
+    Settings of a stream whose media travels over WebRTC. Pass an instance as `transport=` of an event listener (for example `.stream()` of a gr.Image, gr.Audio or gr.Video) or of `gr.App.api()`; `transport="webrtc"` is the same with all the defaults. Requires the `webrtc` extra: `pip install "gradio[webrtc]"`.
 
     Parameters:
         rtc_configuration: the configuration of the browser's RTCPeerConnection, in particular the ICE servers (STUN and TURN) it may use. A dict, or a function (sync or async) that returns one, called for every new connection so that short-lived TURN credentials can be issued. Like an event listener, the function can take `gr.Request`, `gr.OAuthProfile` or `gr.OAuthToken` parameters, e.g. to issue the credentials with the visitor's own Hugging Face account. Required on Hugging Face Spaces and Colab, where the browser often cannot reach the server directly.
@@ -44,12 +44,12 @@ class WebRTCOptions:
 @document()
 class VideoFrame(np.ndarray):
     """
-    Type hint that marks the video of a `gr.Server` endpoint streamed over WebRTC (`@app.api(transport="webrtc")`): as a parameter, each frame from the client; as a return value, the frame sent back. A frame is an RGB numpy array of shape (height, width, 3), like the numpy value of gr.Image.
+    Type hint that marks the video of a `gr.App` endpoint streamed over WebRTC (`@app.api(transport="webrtc")`): as a parameter, each frame from the client; as a return value, the frame sent back. A frame is an RGB numpy array of shape (height, width, 3), like the numpy value of gr.Image.
     """
 
 
 @document()
 class AudioChunk(tuple):
     """
-    Type hint that marks the audio of a `gr.Server` endpoint streamed over WebRTC (`@app.api(transport="webrtc")`): as a parameter, the audio from the client; as a return value, the audio sent back. A chunk is a (sample_rate, numpy array) tuple, like the numpy value of gr.Audio.
+    Type hint that marks the audio of a `gr.App` endpoint streamed over WebRTC (`@app.api(transport="webrtc")`): as a parameter, the audio from the client; as a return value, the audio sent back. A chunk is a (sample_rate, numpy array) tuple, like the numpy value of gr.Audio.
     """

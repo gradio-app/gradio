@@ -1,6 +1,6 @@
 # The `Interface` class
 
-As mentioned in the [Quickstart](/main/guides/quickstart), the `gr.Interface` class is a high-level abstraction in Gradio that allows you to quickly create a demo for any Python function simply by specifying the input types and the output types. Revisiting our first demo:
+`gr.Interface` builds a demo around a Python function. Choose components for the inputs and outputs, and Gradio creates the form for you. Run `pip install "gradio[components]"` to try this example.
 
 $code_hello_world_4
 

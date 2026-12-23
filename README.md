@@ -27,15 +27,31 @@
 
 </div>
 
-# Gradio: Build Machine Learning Web Apps — in Python
+# Gradio: Build Machine Learning Web Apps in Python
 
 
 
-Gradio is an open-source Python package that allows you to quickly **build** a demo or web application for your machine learning model, API, or any arbitrary Python function. You can then **share** a link to your demo or web application in just a few seconds using Gradio's built-in sharing features. *No JavaScript, CSS, or web hosting experience needed!*
+Gradio is an open-source Python web framework for building any kind of web app, and it is built for AI apps in particular. Most web servers are optimized for quick requests that return in milliseconds. AI apps are different: their endpoints are heavy, long-running and hungry for memory and GPUs.
 
-<img src="https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/gradio-guides/gif-version.gif" style="padding-bottom: 10px">
+With **`gr.App`**, you get a backend made for that workload: a server that stays responsive while your model works, a queue that handles many users at once, and an API with Python and JavaScript clients and optional MCP tools. Use Gradio's UI components, or bring your own frontend in HTML/JS/CSS, React, Svelte or Vue. When you're ready to share it, `app.launch(share=True)` gives you a temporary public link in seconds, or you can host it permanently on [Hugging Face Spaces](https://huggingface.co/spaces).
 
-It just takes a few lines of Python to create your own demo, so let's get started 💫
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/gradio-app/gradio/60ac73f41d60a52afe4fdbb92807c66777cf4138/guides/assets/gr_app_quickstart_dark.gif">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/gradio-app/gradio/60ac73f41d60a52afe4fdbb92807c66777cf4138/guides/assets/gr_app_quickstart_light.gif">
+  <img src="https://raw.githubusercontent.com/gradio-app/gradio/60ac73f41d60a52afe4fdbb92807c66777cf4138/guides/assets/gr_app_quickstart_light.gif" alt="gr.App quickstart demo" style="padding-bottom: 10px">
+</picture>
+
+#### Why Gradio?
+
+- **No more UI freezes (>10x faster than FastAPI under load):** `gr.App` runs the web server in its own gateway process that never imports your code, so a function holding the GIL can't block a page load. With 50 concurrent CPU-heavy model calls, Gradio 7 stays interactive in **~0.15 s** vs **2.01 s** for plain FastAPI.
+- **Autoscaling in one argument:** Pass `replicas="auto"` to `launch()` and Gradio starts more copies of your app while requests wait and memory allows, retiring copies that aren't needed.
+- **A queue for every workload:** LLM token streaming (`yield` over SSE), batch jobs, and live audio/video over WebRTC (`transport="webrtc"`) all share the same omni-queue, each with a queue position, ETA, concurrency limit, and time limit, with no additional setup.
+- **Sessions that survive anything:** Outputs, `gr.State`, and running jobs come back after a page refresh, a server restart, or a hop to another replica, with no sticky sessions required.
+- **Your frontend, our backend, with a lightweight core:** `pip install gradio` installs just the core server, queue, API, `gr.App`, MCP, and client (UI components, numpy, pandas, and Pillow are optional in `gradio[components]`). Decorate a function with `@app.api` and keep full FastAPI compatibility underneath.
+- **Every app is an agent tool:** One decorator gives you a REST/SSE API, Python and JavaScript clients, and an MCP server (`mcp_server=True`). Launch with `share=True` for an instant public URL and a link that opens your tools in HuggingChat.
+- **Native ZeroGPU & Spaces:** Free dynamic GPU resources (including Nvidia RTX Pro 6000 Blackwell) with native ZeroGPU support on Hugging Face Spaces, built-in OAuth, and no monkey-patching, so progress bars, info, and warnings work directly from inside the GPU worker.
+
+It just takes a few lines of Python to build your first app, so let's get started 💫
 
 
 ### Installation
@@ -49,14 +65,98 @@ We recommend installing Gradio using `pip`, which is included by default in Pyth
 pip install --upgrade gradio
 ```
 
+This installs core Gradio: `gr.App`, the queue, the API engine, and the Python client. If you also want Gradio's pre-built Python UI components (`gr.Blocks`, `gr.Interface`, `gr.ChatInterface`), install the `components` extra:
+
+```bash
+pip install "gradio[components]"
+```
 
 > [!TIP]
- > It is best to install Gradio in a virtual environment. Detailed installation instructions for all common operating systems <a href="https://www.gradio.app/main/guides/installing-gradio-in-a-virtual-environment">are provided here</a>. 
+ > It is best to install Gradio in a virtual environment. Detailed installation instructions for all common operating systems <a href="https://www.gradio.app/main/guides/installing-gradio-in-a-virtual-environment">are provided here</a>.
 
-### Building Your First Demo
+### Building Your First App with `gr.App`
 
-You can run Gradio in your favorite code editor, Jupyter notebook, Google Colab, or anywhere else you write Python. Let's write your first Gradio app:
+You’ll create two files. In `app.py`, you’ll register a Python function as a queued API endpoint. In `static/index.html`, you’ll build a form and use JavaScript to call that endpoint. For a Python-only demo, see [the Interface guide](https://www.gradio.app/guides/the-interface-class).
 
+Create `app.py`:
+
+```python
+from fastapi.staticfiles import StaticFiles
+import gradio as gr
+
+app = gr.App()
+
+@app.api(name="greet")
+def greet(name: str, intensity: int = 1) -> str:
+    return "Hello, " + name + "!" * int(intensity)
+
+app.mount("/", StaticFiles(directory="static", html=True))
+
+app.launch()
+```
+
+> [!TIP]
+ > We shorten the imported name from <code>gradio</code> to <code>gr</code>. This is a widely adopted convention for better readability of code.
+
+Next, create `static/index.html` to call your endpoint from the browser with the [Gradio JavaScript client](https://www.gradio.app/guides/getting-started-with-the-js-client):
+
+```html
+<!doctype html>
+<html>
+  <body>
+    <input id="name" value="World" />
+    <input id="intensity" type="range" min="1" max="5" value="2" />
+    <button id="go">Greet</button>
+    <p id="out"></p>
+    <script type="module">
+      import { Client } from "https://cdn.jsdelivr.net/npm/@gradio/client@2.9.0/dist/index.min.js";
+
+      const client = await Client.connect(location.origin);
+      document.getElementById("go").onclick = async () => {
+        const result = await client.predict("/greet", {
+          name: document.getElementById("name").value,
+          intensity: Number(document.getElementById("intensity").value),
+        });
+        document.getElementById("out").textContent = result.data[0];
+      };
+    </script>
+  </body>
+</html>
+```
+
+Run your app with `python app.py` and open [http://localhost:7860](http://localhost:7860) in your browser. You get:
+
+- Your custom frontend served at `/` by Gradio's gateway process (so the page stays fast even while models are running)
+- A queued Gradio API endpoint at `/gradio_api/call/greet` with automatic SSE streaming for generator functions
+- Programmatic access from both the Python client (`gradio_client`) and JavaScript client (`@gradio/client`)
+- Full FastAPI compatibility (`@app.get()`, `@app.post()`, routers, dependency injection)
+- Optional [MCP tools](https://www.gradio.app/guides/building-mcp-server-with-gradio) with `pip install "gradio[mcp]"` and `app.launch(mcp_server=True)`
+
+> [!TIP]
+ > When developing locally, you can run your Gradio app in <strong>hot reload mode</strong>, which automatically reloads the Gradio app whenever you make changes to the file. To do this, simply type in <code>gradio</code> before the name of the file instead of <code>python</code>: `gradio app.py`. Learn more in the <a href="https://www.gradio.app/guides/developing-faster-with-reload-mode">Hot Reloading Guide</a>.
+
+Read the full [`gr.App` guide](https://www.gradio.app/guides/gr-app) for custom routes, authentication, streaming, WebRTC, and MCP tools.
+
+### Sharing Your App
+
+To share the greeting form, change the last line of `app.py` and run `python app.py` again. Keep the `app.mount(...)` line so visitors can open `static/index.html` at the public URL.
+
+```python
+app.launch(share=True)
+```
+
+Gradio prints a temporary public URL such as `https://a23dsf231adb.gradio.live`. Anyone with the link can try the form in their browser or call the API while the app runs on your computer.
+
+To learn more about sharing, read our dedicated guide on [sharing your Gradio application](https://www.gradio.app/guides/sharing-your-app).
+
+
+### An Overview of Gradio
+
+`gr.App` gives you complete frontend flexibility with Gradio's backend engine. If you prefer to build quick demos entirely in Python using pre-built UI components, install `pip install "gradio[components]"` to unlock Gradio's component-based APIs:
+
+#### Quick Demos with `gr.Interface`
+
+`gr.Interface` wraps a Python function with pre-built input and output components (such as `gr.Textbox`, `gr.Image`, and `gr.Audio`) in just a few lines of Python:
 
 ```python
 import gradio as gr
@@ -75,100 +175,35 @@ demo.launch()
 ```
 
 
+Learn more in our guide on [the Interface class](https://www.gradio.app/guides/the-interface-class).
 
-> [!TIP]
- > We shorten the imported name from <code>gradio</code> to <code>gr</code>. This is a widely adopted convention for better readability of code. 
+#### Flexible Python Layouts with `gr.Blocks`
 
-Now, run your code. If you've written the Python code in a file named `app.py`, then you would run `python app.py` from the terminal.
-
-The demo below will open in a browser on [http://localhost:7860](http://localhost:7860) if running from a file. If you are running within a notebook, the demo will appear embedded within the notebook.
-
-![`hello_world_4` demo](demo/hello_world_4/screenshot.gif)
-
-Type your name in the textbox on the left, drag the slider, and then press the Submit button. You should see a friendly greeting on the right.
-
-> [!TIP]
- > When developing locally, you can run your Gradio app in <strong>hot reload mode</strong>, which automatically reloads the Gradio app whenever you make changes to the file. To do this, simply type in <code>gradio</code> before the name of the file instead of <code>python</code>. In the example above, you would type: `gradio app.py` in your terminal. Learn more in the <a href="https://www.gradio.app/guides/developing-faster-with-reload-mode">Hot Reloading Guide</a>.
-
-
-**Understanding the `Interface` Class**
-
-You'll notice that in order to make your first demo, you created an instance of the `gr.Interface` class. The `Interface` class is designed to create demos for machine learning models which accept one or more inputs, and return one or more outputs. 
-
-The `Interface` class has three core arguments:
-
-- `fn`: the function to wrap a user interface (UI) around
-- `inputs`: the Gradio component(s) to use for the input. The number of components should match the number of arguments in your function.
-- `outputs`: the Gradio component(s) to use for the output. The number of components should match the number of return values from your function.
-
-The `fn` argument is very flexible -- you can pass *any* Python function that you want to wrap with a UI. In the example above, we saw a relatively simple function, but the function could be anything from a music generator to a tax calculator to the prediction function of a pretrained machine learning model.
-
-The `inputs` and `outputs` arguments take one or more Gradio components. As we'll see, Gradio includes more than [30 built-in components](https://www.gradio.app/docs/gradio/introduction) (such as the `gr.Textbox()`, `gr.Image()`, and `gr.HTML()` components) that are designed for machine learning applications. 
-
-> [!TIP]
- > For the `inputs` and `outputs` arguments, you can pass in the name of these components as a string (`"textbox"`) or an instance of the class (`gr.Textbox()`).
-
-If your function accepts more than one argument, as is the case above, pass a list of input components to `inputs`, with each input component corresponding to one of the arguments of the function, in order. The same holds true if your function returns more than one value: simply pass in a list of components to `outputs`. This flexibility makes the `Interface` class a very powerful way to create demos.
-
-We'll dive deeper into the `gr.Interface` on our series on [building Interfaces](https://www.gradio.app/main/guides/the-interface-class).
-
-### Sharing Your Demo
-
-What good is a beautiful demo if you can't share it? Gradio lets you easily share a machine learning demo without having to worry about the hassle of hosting on a web server. Simply set `share=True` in `launch()`, and a publicly accessible URL will be created for your demo. Let's revisit our example demo,  but change the last line as follows:
-
-```python
-import gradio as gr
-
-def greet(name):
-    return "Hello " + name + "!"
-
-demo = gr.Interface(fn=greet, inputs="textbox", outputs="textbox")
-    
-demo.launch(share=True)  # Share your demo with just 1 extra parameter 🚀
-```
-
-When you run this code, a public URL will be generated for your demo in a matter of seconds, something like:
-
-👉 &nbsp; `https://a23dsf231adb.gradio.live`
-
-Now, anyone around the world can try your Gradio demo from their browser, while the machine learning model and all computation continues to run locally on your computer.
-
-To learn more about sharing your demo, read our dedicated guide on [sharing your Gradio application](https://www.gradio.app/guides/sharing-your-app).
-
-
-### An Overview of Gradio
-
-So far, we've been discussing the `Interface` class, which is a high-level class that lets you build demos quickly with Gradio. But what else does Gradio include?
-
-#### Custom Demos with `gr.Blocks`
-
-Gradio offers a low-level approach for designing web apps with more customizable layouts and data flows with the `gr.Blocks` class. Blocks supports things like controlling where components appear on the page, handling multiple data flows and more complex interactions (e.g. outputs can serve as inputs to other functions), and updating properties/visibility of components based on user interaction — still all in Python. 
-
-You can build very custom and complex applications using `gr.Blocks()`. For example, the popular image generation [Automatic1111 Web UI](https://github.com/AUTOMATIC1111/stable-diffusion-webui) is built using Gradio Blocks. We dive deeper into the `gr.Blocks` on our series on [building with Blocks](https://www.gradio.app/guides/blocks-and-event-listeners).
+`gr.Blocks` offers a Python-only way to compose built-in components with custom layouts and multi-step event flows. Dive deeper in our series on [building with Blocks](https://www.gradio.app/guides/blocks-and-event-listeners).
 
 #### Chatbots with `gr.ChatInterface`
 
-Gradio includes another high-level class, `gr.ChatInterface`, which is specifically designed to create Chatbot UIs. Similar to `Interface`, you supply a function and Gradio creates a fully working Chatbot UI. If you're interested in creating a chatbot, you can jump straight to [our dedicated guide on `gr.ChatInterface`](https://www.gradio.app/guides/creating-a-chatbot-fast).
+`gr.ChatInterface` is a high-level class specifically designed to create Chatbot UIs from a single Python function. See [our dedicated guide on `gr.ChatInterface`](https://www.gradio.app/guides/creating-a-chatbot-fast).
 
 #### The Gradio Python & JavaScript Ecosystem
 
-That's the gist of the core `gradio` Python library, but Gradio is actually so much more! It's an entire ecosystem of Python and JavaScript libraries that let you build machine learning applications, or query them programmatically, in Python or JavaScript. Here are other related parts of the Gradio ecosystem:
+Gradio is an entire ecosystem of Python and JavaScript libraries that let you build machine learning applications, or query them programmatically:
 
+* [`gr.App`](https://www.gradio.app/guides/gr-app) (formerly `gr.Server`): build web apps with any frontend powered by Gradio's backend, with built-in queuing and streaming, optional WebRTC and MCP support, and deployment on Hugging Face Spaces.
 * [Gradio Python Client](https://www.gradio.app/guides/getting-started-with-the-python-client) (`gradio_client`): query any Gradio app programmatically in Python.
 * [Gradio JavaScript Client](https://www.gradio.app/guides/getting-started-with-the-js-client) (`@gradio/client`): query any Gradio app programmatically in JavaScript.
 * [Hugging Face Spaces](https://huggingface.co/spaces): the most popular place to host Gradio applications — for free!
-* [Server mode](https://www.gradio.app/guides/server-mode) (`gradio.Server`): build a custom frontend with Gradio's backend — queue, streaming, MCP, ZeroGPU, and Spaces hosting included.
 
 ### What's Next?
 
-Keep learning about Gradio sequentially using the Gradio Guides, which include explanations as well as example code and embedded interactive demos. Next up: [let's dive deeper into the Interface class](https://www.gradio.app/guides/the-interface-class).
+Start by exploring the [`gr.App` guide](https://www.gradio.app/guides/gr-app) to learn everything `gr.App` can do, or explore [the Interface class](https://www.gradio.app/guides/the-interface-class) and [Blocks](https://www.gradio.app/guides/blocks-and-event-listeners) if you want pre-built Python UI components.
 
 Or, if you already know the basics and are looking for something specific, you can search the more [technical API documentation](https://www.gradio.app/docs/).
 
 
 ### AI Coding Skills
 
-Gradio provides a "skill" that enriches AI coding assistants (like Cursor, Claude Code, Codex, etc.) with Gradio-specific knowledge, so that they can build Gradio apps more effectively. This is especially useful when creating custom Gradio components or styling. Install the Gradio skill for coding assistants with a single command:
+Gradio provides a "skill" that enriches AI coding assistants (like Cursor, Claude Code, Codex, etc.) with Gradio-specific knowledge, so that they can build `gr.App` apps and Gradio UIs more effectively. Install the Gradio skill for coding assistants with a single command:
 
 ```bash
 gradio skills add

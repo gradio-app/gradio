@@ -20,6 +20,20 @@ def trim_words(words, lens):
 The advantage of using batched functions is that if you enable queuing, the Gradio server can automatically _batch_ incoming requests and process them in parallel,
 potentially speeding up your demo. Here's what the Gradio code looks like (notice the `batch=True` and `max_batch_size=16`)
 
+With [`gr.App`](/guides/gr-app), set both options on `@app.api()`. Each caller submits one word and one length. Gradio groups up to 16 calls and passes the function a sequence for each parameter. Return one sequence per output, in the same order as the inputs.
+
+```python
+import gradio as gr
+
+app = gr.App()
+
+@app.api(batch=True, max_batch_size=16)
+def trim_words(words: list[str], lens: list[int]) -> tuple[list[str]]:
+    return ([word[:length] for word, length in zip(words, lens)],)
+
+app.launch()
+```
+
 With the `gr.Interface` class:
 
 ```python

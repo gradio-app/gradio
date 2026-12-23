@@ -17,7 +17,23 @@ In this Guide, we dive more deeply into the various aspects of sharing a Gradio 
 
 ## Sharing Demos
 
-Gradio demos can be easily shared publicly by setting `share=True` in the `launch()` method. Like this:
+To share the [`gr.App` greeting form from the Quickstart](/guides/quickstart), keep the static file mount and change the launch call at the end of `app.py`.
+
+```python
+app.mount("/", StaticFiles(directory="static", html=True))
+app.launch(share=True)
+```
+
+Visitors can open the public link to use the form. If your app only defines API endpoints, share the URL with a client instead. For example, to call the Quickstart endpoint from another computer, replace the sample URL with the one printed by `launch()`.
+
+```python
+from gradio_client import Client
+
+client = Client("https://07ff8706ab.gradio.live")
+print(client.predict("World", 2, api_name="/greet"))
+```
+
+The same `share=True` option works with `gr.Interface` and `gr.Blocks`. Here's a Python-only demo using `gradio[components]`.
 
 ```python
 import gradio as gr
@@ -30,7 +46,7 @@ demo = gr.Interface(fn=greet, inputs="textbox", outputs="textbox")
 demo.launch(share=True)  # Share your demo with just 1 extra parameter 🚀
 ```
 
-This generates a public, shareable link that you can send to anybody! When you send this link, the user on the other side can try out the model in their browser. Because the processing happens on your device (as long as your device stays on), you don't have to worry about any packaging any dependencies.
+Your model runs on your computer. Keep the app running for as long as you want the link to work.
 
 ![sharing](https://github.com/gradio-app/gradio/blob/main/guides/assets/sharing.svg?raw=true)
 

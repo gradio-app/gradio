@@ -1,4 +1,8 @@
 export const redirects = {
+	"/guides/server-mode": "/guides/gr-app",
+	"/docs/gradio/server": "/docs/gradio/app",
+	"/main/guides/server-mode": "/main/guides/gr-app",
+	"/main/docs/gradio/server": "/main/docs/gradio/app",
 	"/guides/creating-a-new-component":
 		"/guides/custom-components-in-five-minutes",
 	"/guides/five-minute-guide": "/guides/custom-components-in-five-minutes",
