@@ -23,7 +23,6 @@
 		"drop_to_upload": "Solte um arquivo de áudio aqui para fazer upload"
 	},
 	"blocks": {
-		"connection_can_break": "No telemóvel, a ligação pode ser interrompida se este separador perder o foco ou o dispositivo entrar em modo de suspensão, perdendo a sua posição na fila.",
 		"long_requests_queue": "Há uma longa fila de solicitações pendentes. Duplique este Space para saltar a fila.",
 		"lost_connection": "Ligação perdida devido à saída da página. A voltar à fila...",
 		"waiting_for_inputs": "A aguardar o término do carregamento do(s) ficheiro(s), por favor, tente novamente."

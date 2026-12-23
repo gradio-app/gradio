@@ -1813,7 +1813,7 @@ describe("DependencyManager.resume", () => {
 		expect(dependency_manager.loading_stati.is_running(0)).toBe(false);
 	});
 
-	test("settles a resumed run the server no longer has, without failure handlers", async () => {
+	test("runs only .then() when the resumed job has expired", async () => {
 		async function* events(): AsyncGenerator<unknown> {
 			yield {
 				type: "status",
@@ -1832,7 +1832,13 @@ describe("DependencyManager.resume", () => {
 			.mockResolvedValue(undefined);
 
 		await dependency_manager.resume([{ event_id: "e", fn_index: 0 }]);
-		expect(dispatch).not.toHaveBeenCalled();
+		expect(dependency_manager.loading_stati.is_running(0)).toBe(false);
+		expect(dispatch).toHaveBeenCalledTimes(1);
+		expect(dispatch).toHaveBeenCalledWith({
+			type: "fn",
+			fn_index: 1,
+			event_data: null
+		});
 	});
 
 	test("ends a stream that was running when the page was reloaded", async () => {

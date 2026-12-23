@@ -23,7 +23,6 @@
 		"drop_to_upload": "Släpp en ljudfil här för att ladda upp"
 	},
 	"blocks": {
-		"connection_can_break": "På mobila enheter kan anslutningen brytas om fliken lämnas eller om enheten går i viloläge, och du förlorar din plats i kön.",
 		"long_requests_queue": "Det är en lång kö med väntande förfrågningar. Duplicera detta Space för att hoppa över kön.",
 		"lost_connection": "Anslutningen bröts eftersom sidan lämnades. Återgår till kön...",
 		"waiting_for_inputs": "Väntar på att fil(er) ska vara klara att ladda upp, vänligen försök igen."

@@ -79,6 +79,43 @@ async function within<T>(promise: Promise<T>, message: string): Promise<T> {
 }
 
 describe("sse_v4: one request per event", () => {
+	test("resumes a shared stream that ended without close_stream", async () => {
+		const app = await connect_v4({ resume_sessions: true });
+		const requests: string[][] = [];
+		server.use(
+			http.get(`${direct_space_url}/queue/data`, ({ request }) => {
+				requests.push(
+					new URL(request.url).searchParams.getAll("resume_event_id")
+				);
+				return requests.length === 1
+					? event_stream([{ msg: "process_starts", event_id: "job" }])
+					: event_stream([
+							{
+								msg: "process_completed",
+								event_id: "job",
+								success: true,
+								output: { data: ["done"], is_generating: false }
+							},
+							{ msg: "close_stream" }
+						]);
+			})
+		);
+		try {
+			const [job] = app.resume_jobs([{ fn_index: 0, event_id: "job" }]);
+			const events = await within(
+				collect(job),
+				"the shared reader did not retry"
+			);
+			expect(requests).toEqual([["job"], ["job"]]);
+			expect(events.at(-1)).toMatchObject({
+				type: "status",
+				stage: "complete"
+			});
+		} finally {
+			app.close();
+		}
+	});
+
 	test("reads the event's messages from the queue/join response", async () => {
 		const app = await connect_v4();
 		const joins: { accept: string | null; body: any }[] = [];
@@ -225,4 +262,80 @@ describe("sse_v4: one request per event", () => {
 			await vi.waitFor(() => expect(app.own_stream_controllers.size).toBe(0));
 		}
 	);
+
+	test("recover_connections(true) hands an active sse_v4 own_stream over to /queue/data", async () => {
+		const app = await connect_v4({
+			with_null_state: true,
+			resume_sessions: true
+		});
+		const resumed_urls: URL[] = [];
+		const generating = (data: unknown) => ({
+			msg: "process_generating",
+			event_id: "ev-mobile",
+			success: true,
+			output: { data: [data], is_generating: true }
+		});
+		const prefix = [generating("a"), generating([["append", [], "b"]])];
+		server.use(
+			http.post(`${direct_space_url}/queue/join`, () =>
+				event_stream(
+					[
+						{
+							msg: "estimation",
+							event_id: "ev-mobile",
+							rank: 0,
+							queue_size: 1
+						},
+						{ msg: "process_starts", event_id: "ev-mobile" },
+						...prefix
+					],
+					true
+				)
+			),
+			http.get(`${direct_space_url}/queue/data`, ({ request }) => {
+				resumed_urls.push(new URL(request.url));
+				return event_stream([
+					{ msg: "process_starts", event_id: "ev-mobile" },
+					...prefix,
+					generating([["append", [], "c"]]),
+					{
+						msg: "process_completed",
+						event_id: "ev-mobile",
+						success: true,
+						output: { data: ["recovered"], is_generating: false }
+					},
+					{ msg: "close_stream" }
+				]);
+			}),
+			http.post(`${direct_space_url}/reset`, () =>
+				HttpResponse.json({ success: true })
+			)
+		);
+
+		const iterator = app.submit("/predict", ["hi"]);
+		expect(await within(iterator.wait_for_id(), "no event id")).toBe(
+			"ev-mobile"
+		);
+		const consumer = collect(iterator);
+
+		// Simulate returning to the tab after mobile backgrounding / network switch
+		await vi.waitFor(() =>
+			expect(app.received_generations.get("ev-mobile")).toBe(2)
+		);
+		app.recover_connections(true);
+
+		const events = await within(
+			consumer,
+			"recovered sse_v4 event never completed"
+		);
+		expect(resumed_urls).toHaveLength(1);
+		expect(resumed_urls[0].searchParams.getAll("resume_event_id")).toEqual([
+			"ev-mobile"
+		]);
+		expect(
+			events.filter((event) => event.type === "data").map((e) => e.data)
+		).toEqual([["a"], ["ab"], ["abc"], ["recovered"]]);
+		expect(events.at(-1)).toMatchObject({ type: "status", stage: "complete" });
+		app.close();
+	});
 });

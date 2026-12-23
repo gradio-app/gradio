@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import fastapi
 import gradio_client as grc
@@ -492,7 +492,90 @@ def test_expired_detached_session_is_fully_cleaned_up():
         demo.close()
 
 
-def test_expired_session_runs_unload_after_its_events_are_gone():
+def _heartbeat_request():
+    return fastapi.Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": f"{API_PREFIX}/heartbeat/finished_session",
+            "headers": [],
+            "query_string": b"",
+            "server": ("testserver", 80),
+            "scheme": "http",
+            "root_path": "",
+            "client": ("127.0.0.1", 1234),
+        }
+    )
+
+
+@pytest.mark.asyncio
+async def test_reconnect_during_deferred_unload_keeps_new_work():
+    unloading = asyncio.Event()
+    release = asyncio.Event()
+
+    async def unload():
+        unloading.set()
+        await release.wait()
+
+    with gr.Blocks() as demo:
+        gr.Button().click(lambda: None)
+        demo.unload(unload)
+
+    app, _, _ = demo.launch(prevent_thread_lock=True, executor="thread")
+    try:
+        queue = demo._queue
+        session = "finished_session"
+        request = _heartbeat_request()
+        queue.pending_event_ids_session[session] = {"old"}
+        queue.remember_unload_request(session, request, None, request.url.path)
+        cleanup = asyncio.create_task(queue.acknowledge_event("old"))
+        try:
+            await asyncio.wait_for(unloading.wait(), timeout=5)
+            app.reopen_session(session)
+            queue.mark_session_attached(session)
+            event = queueing.Event(session, demo.fns[0], request, None)
+            queue.event_ids_to_events[event._id] = event
+            queue.pending_event_ids_session[session] = {event._id}
+            media = Mock()
+            demo.pending_streams[session] = {"new": {0: media}}
+        finally:
+            release.set()
+            await cleanup
+
+        assert event.alive
+        assert event._id in queue.pending_event_ids_session[session]
+        assert queue.resumable_sessions[session].active_streams == 1
+        media.end_stream.assert_not_called()
+    finally:
+        demo.close()
+
+
+def test_expiring_queue_history_keeps_media_while_heartbeat_is_live(monkeypatch):
+    monkeypatch.setenv("GRADIO_QUEUE_SESSION_RESUME_TTL", "0")
+    with gr.Blocks() as demo:
+        gr.Textbox()
+    app, _, _ = demo.launch(prevent_thread_lock=True, executor="thread")
+    try:
+        queue = demo._queue
+        app.heartbeat_sessions["live"] = 1
+        media = Mock()
+        demo.pending_streams["live"] = {"run": {0: media}}
+        queue.mark_session_attached("live")
+        queue.resumable_sessions["live"].history.append(
+            ProcessCompletedMessage(output={}, success=True, event_id="done")
+        )
+        asyncio.run(queue.mark_session_detached("live"))
+        asyncio.run(queue.clean_expired_detached_sessions())
+        assert "live" not in queue.resumable_sessions
+        assert "live" not in app.unloaded_sessions
+        assert demo.pending_streams["live"]["run"][0] is media
+        media.end_stream.assert_not_called()
+    finally:
+        demo.close()
+
+
+@pytest.mark.parametrize("acknowledge", [False, True])
+def test_deferred_session_runs_unload_after_its_events_are_gone(acknowledge):
     # A job that finished while nobody was watching leaves no event to take a
     # request from, so the queue keeps the heartbeat's one for `unload`.
     unloaded = threading.Event()
@@ -502,19 +585,9 @@ def test_expired_session_runs_unload_after_its_events_are_gone():
     app, _, _ = demo.launch(prevent_thread_lock=True, executor="thread")
     try:
         queue = demo._queue
-        request = fastapi.Request(
-            {
-                "type": "http",
-                "method": "GET",
-                "path": f"{API_PREFIX}/heartbeat/finished_session",
-                "headers": [],
-                "query_string": b"",
-                "server": ("testserver", 80),
-                "scheme": "http",
-                "root_path": "",
-                "client": ("127.0.0.1", 1234),
-            }
-        )
+        request = _heartbeat_request()
+        segment_stream = Mock()
+        demo.pending_streams["finished_session"] = {"run": {0: segment_stream}}
         queue.pending_event_ids_session["finished_session"] = {"done-event"}
         queue.remember_unload_request(
             "finished_session",
@@ -522,8 +595,11 @@ def test_expired_session_runs_unload_after_its_events_are_gone():
             None,
             f"{API_PREFIX}/heartbeat/finished_session",
         )
-        queue.resumable_sessions["finished_session"].expires_at = 0
-        asyncio.run(queue.clean_expired_detached_sessions())
+        if acknowledge:
+            asyncio.run(queue.acknowledge_event("done-event"))
+        else:
+            queue.resumable_sessions["finished_session"].expires_at = 0
+            asyncio.run(queue.clean_expired_detached_sessions())
 
         # The server's own queue loop may have picked the session up first, in
         # the background, so wait for it to be done
@@ -533,7 +609,9 @@ def test_expired_session_runs_unload_after_its_events_are_gone():
             and time.monotonic() < deadline
         ):
             time.sleep(0.05)
-        assert unloaded.is_set()
+        assert unloaded.wait(timeout=5)
+        segment_stream.end_stream.assert_called_once()
+        assert "finished_session" not in demo.pending_streams
         assert "finished_session" not in queue.resumable_sessions
     finally:
         demo.close()
@@ -786,6 +864,94 @@ class TestOwnEventStream:
             assert finished == ["kept"]
         finally:
             demo.close()
+
+    @pytest.mark.parametrize("ttl", ["0", "3600"])
+    @pytest.mark.parametrize("own_stream", [True, False])
+    def test_resuming_while_original_stream_still_open(
+        self, monkeypatch, ttl, own_stream
+    ):
+        monkeypatch.setenv("GRADIO_QUEUE_SESSION_RESUME_TTL", ttl)
+        monkeypatch.setenv("GRADIO_HEARTBEAT_INTERVAL", "0.1")
+        gate = threading.Event()
+
+        def slow(x):
+            gate.wait(timeout=10)
+            return f"done:{x}"
+
+        with gr.Blocks() as demo:
+            t, out = gr.Textbox(), gr.Textbox()
+            gr.Button().click(slow, t, out)
+        demo.launch(prevent_thread_lock=True, executor="thread")
+        try:
+            api = f"{demo.local_url.rstrip('/')}{API_PREFIX}"
+            params = {"acknowledgements": "true", "session_hash": "halfopen"}
+            if own_stream:
+                original = self.join(demo, ["mobile"], "halfopen", params=params)
+            else:
+                httpx2.post(
+                    f"{api}/queue/join",
+                    json={
+                        "data": ["mobile"],
+                        "fn_index": 0,
+                        "session_hash": "halfopen",
+                    },
+                ).raise_for_status()
+                original = httpx2.stream(
+                    "GET", f"{api}/queue/data", params=params, timeout=10
+                )
+            # Keep the iterator alive while the replacement request takes over.
+            with original as stale:
+                stale_lines = stale.iter_lines()
+                started = self.read(stale_lines, until="process_starts")
+                event_id = started[-1]["event_id"]
+                with httpx2.stream(
+                    "GET",
+                    f"{demo.local_url}{API_PREFIX.lstrip('/')}/queue/data",
+                    params={
+                        "session_hash": "halfopen",
+                        "resume_event_id": event_id,
+                        "acknowledgements": "true",
+                    },
+                    timeout=10,
+                ) as resumed:
+                    # The superseded reader exits before the job completes.
+                    assert all("process_completed" not in line for line in stale_lines)
+                    gate.set()
+                    messages = self.read(
+                        resumed.iter_lines(), until="process_completed"
+                    )
+            assert messages[-1]["event_id"] == event_id
+            assert messages[-1]["output"]["data"] == ["done:mobile"]
+        finally:
+            gate.set()
+            demo.close()
+
+
+def test_has_resumable_events_tracks_own_stream_and_unacknowledged_history():
+    with gr.Blocks() as demo:
+        gr.Textbox()
+    queue = demo._queue
+    assert not queue.has_resumable_events("s")
+
+    # Active sse_v4 own_stream event (not in pending_event_ids_session yet)
+    queue.event_ids_to_events["e1"] = type(
+        "E", (), {"session_hash": "s", "own_stream": True}
+    )()
+    assert not queue.has_resumable_events("s")  # non-acknowledging client
+    queue.mark_session_attached("s")
+    assert queue.has_resumable_events("s")
+    queue.event_ids_to_events.pop("e1")
+    asyncio.run(queue.mark_session_detached("s"))
+    assert not queue.has_resumable_events("s")
+
+    # Finished-but-unacknowledged event waiting in resumable history
+    resumable = queue.resumable_sessions.setdefault(
+        "s", queueing.ResumableSession(acknowledges=True)
+    )
+    resumable.history.append(
+        ProcessCompletedMessage(output={"data": ["ok"]}, success=True, event_id="e1")
+    )
+    assert queue.has_resumable_events("s")
 
 
 def test_resuming_one_event_keeps_messages_waiting_for_another():
