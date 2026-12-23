@@ -1,5 +1,20 @@
 # @gradio/statustracker
 
+## 0.17.0-dev.0
+
+### Features
+
+- [#13965](https://github.com/gradio-app/gradio/pull/13965) [`13250d5`](https://github.com/gradio-app/gradio/commit/13250d53bf71ef3077b9b6e318d2295de1bb8f87) - Stream audio and video over WebRTC with `transport=`, each stream waiting its turn in the queue.  Thanks @hysts!
+
+### Fixes
+
+- [#13993](https://github.com/gradio-app/gradio/pull/13993) [`5adee78`](https://github.com/gradio-app/gradio/commit/5adee78e80a1c3cf4b0750b066b83c17cc36dd7b) - Start all listeners of an event at once.  Thanks @hysts!
+
+### Dependency updates
+
+- @gradio/utils@0.16.0-dev.0
+- @gradio/atoms@0.27.0-dev.0
+
 ## 0.16.0
 
 ### Features
