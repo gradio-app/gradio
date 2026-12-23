@@ -1333,7 +1333,7 @@ def is_file_obj_with_meta(d) -> bool:
         isinstance(d, dict)
         and "path" in d
         and isinstance(d["path"], str)
-        and "meta" in d
+        and isinstance(d.get("meta"), dict)
         and d["meta"].get("_type", "") == "gradio.FileData"
     )
 
