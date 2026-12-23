@@ -61,9 +61,32 @@ _NON_CREDENTIAL_HEADERS = _NON_FORWARDED_HEADERS | {
     "transfer-encoding",
 }
 
+FILEDATA_FORMAT = "Gradio File Input - a http or https url to a file"
+
 DEFAULT_TEMP_DIR = os.environ.get("GRADIO_TEMP_DIR") or str(
     Path(tempfile.gettempdir()) / "gradio"
 )
+
+
+# The Python types that values of each JSON schema type can have.
+_JSON_TYPES: dict[str, Any] = {
+    "object": dict,
+    "array": list,
+    "string": str,
+    "integer": (int, float),
+    "number": (int, float),
+    "boolean": int,
+    "null": type(None),
+}
+
+# The strings that Pydantic converts to a boolean.
+_BOOLEAN_STRINGS = {
+    *("true", "yes", "on", "t", "y", "1"),
+    *("false", "no", "off", "f", "n", "0"),
+}
+
+# A URL or a base64 data URI and nothing else.
+_FILE_STRING = re.compile(r"(https?://|data:[^,\s]*;base64,)\S*")
 
 
 # Landing page served on a plain browser GET to the MCP endpoint. The
@@ -727,10 +750,8 @@ class GradioMCPServer:
             A tuple of (endpoint_name, processed_args, request_headers, block_fn)
         """
         selected_tools = self.get_selected_tools_from_request(context_request)
-        _, filedata_positions = self.get_input_schema(name)
-        processed_kwargs = self.convert_strings_to_filedata(
-            arguments, filedata_positions
-        )
+        schema, _ = self.get_input_schema(name)
+        processed_kwargs = self.convert_strings_to_filedata(arguments, schema)
         endpoint_name = self.tool_to_endpoint.get(name)
         if endpoint_name is None:
             raise ValueError(f"Unknown tool for this Gradio app: {name}")
@@ -1500,9 +1521,9 @@ class GradioMCPServer:
         self, schema: dict[str, Any]
     ) -> tuple[dict[str, Any], list[list[str | int]]]:
         """
-        Parses a schema of a Gradio app API to identify positions of FileData objects. Replaces them with base64
-        strings while keeping track of their positions so that they can be converted back to FileData objects
-        later.
+        Parses a schema of a Gradio app API to identify positions of FileData objects. Replaces them with strings
+        whose format is `FILEDATA_FORMAT`, which `convert_strings_to_filedata()` uses to convert the values back
+        to FileData objects later.
 
         Parameters:
             schema: The original schema of the Gradio app API.
@@ -1562,7 +1583,7 @@ class GradioMCPServer:
                     for key in ["properties", "additional_description", "$defs"]:
                         node.pop(key, None)
                     node["type"] = "string"
-                    node["format"] = "Gradio File Input - a http or https url to a file"
+                    node["format"] = FILEDATA_FORMAT
 
                 result = {}
                 is_schema_root = "type" in node and "properties" in node
@@ -1589,57 +1610,215 @@ class GradioMCPServer:
         simplified_schema = traverse(schema)
         return simplified_schema, filedata_positions
 
-    def convert_strings_to_filedata(
-        self, value: Any, filedata_positions: list[list[str | int]]
-    ) -> Any:
+    def convert_strings_to_filedata(self, value: Any, schema: dict[str, Any]) -> Any:
         """
-        Convert specific string values back to FileData objects based on their positions.
-        This is used to convert string values (as base64 encoded strings) to FileData
-        dictionaries so that they can be passed into .preprocess() logic of a Gradio app.
+        Convert the strings in `value` that the schema describes as files to FileData objects,
+        including files in optional parameters, lists, dictionaries and nested models. This is
+        needed so that they can be passed into .preprocess() logic of a Gradio app.
 
         Parameters:
             value: The input data to process, which can be an arbitrary nested data structure
                 that may or may not contain strings that should be converted to FileData objects.
-            filedata_positions: List of paths to positions in the input data that should be converted to FileData objects.
+            schema: The schema of `value`, as returned by `simplify_filedata_schema()`.
 
         Returns:
             The processed data with strings converted to FileData objects where appropriate. Base64
             encoded strings are first saved to a temporary file and then converted to a FileData object.
 
         Example:
-            >>> convert_strings_to_filedata(
-                {"image": "data:image/jpeg;base64,..."},
-                [["image"]]
-            )
+            >>> schema, _ = simplify_filedata_schema(...)
+            >>> convert_strings_to_filedata({"image": "data:image/jpeg;base64,..."}, schema)
             >>> {'image': FileData(path='<temporary file path>')},
         """
 
-        def traverse(node: Any, path: list[str | int] | None = None) -> Any:
-            if path is None:
-                path = []
+        def expand(schemas: list[tuple[Any, dict]]) -> list[tuple[dict, dict]]:
+            """Resolves references and unions to the schemas a value can match, each with its $defs."""
+            matches, seen = [], set()
+            pending = list(schemas)
+            while pending:
+                schema, defs = pending.pop()
+                if not isinstance(schema, dict) or id(schema) in seen:
+                    continue
+                seen.add(id(schema))
+                defs = {**defs, **schema.get("$defs", {})}
+                options = []
+                if schema.get("format") != FILEDATA_FORMAT:
+                    for key in ("anyOf", "oneOf", "allOf"):
+                        options += schema.get(key, [])
+                    if "$ref" in schema:
+                        options.append(defs.get(schema["$ref"].split("/")[-1]))
+                pending += [(option, defs) for option in options]
+                if not options or "properties" in schema:
+                    matches.append((schema, defs))
+            return matches
 
-            if isinstance(node, dict):
-                return {
-                    key: traverse(value, path + [key]) for key, value in node.items()
-                }
-            elif isinstance(node, list):
-                return [traverse(item, path + [i]) for i, item in enumerate(node)]
-            elif isinstance(node, str) and path in filedata_positions:
-                if node.startswith("data:"):
+        def allows_value(schema: dict[str, Any], value: Any) -> bool:
+            """Whether a fixed value, such as the `type` of a message, matches."""
+            if schema.get("type") == "null":
+                # Some clients send an empty string for no file.
+                return value is None or value == ""
+            choices = [schema["const"]] if "const" in schema else schema.get("enum")
+            return choices is None or value in choices
+
+        def allows_type(schema: dict[str, Any], value: Any) -> bool:
+            """Whether the type of a value matches, as loosely as Pydantic converts them."""
+            types = schema.get("type")
+            if not types or value is None:
+                return True
+            if schema.get("format") == FILEDATA_FORMAT:
+                return client_utils.is_file_obj_with_meta(value) or (
+                    isinstance(value, str) and bool(_FILE_STRING.fullmatch(value))
+                )
+            types = types if isinstance(types, list) else [types]
+            if isinstance(value, str) and "string" not in types:
+                if "null" in types and not value:
+                    return True
+                if "boolean" in types and value.lower() in _BOOLEAN_STRINGS:
+                    return True
+                try:
+                    float(value)
+                except ValueError:
+                    return False
+                return "number" in types or "integer" in types
+            return any(isinstance(value, _JSON_TYPES.get(t, object)) for t in types)
+
+        def closest_schemas(
+            schemas: list[tuple[dict, dict]], node: dict[str, Any] | list[Any]
+        ) -> list[tuple[dict, dict]]:
+            """
+            Narrows a union to the schemas `node` looks like, or keeps all if none do. Only
+            looks at the direct items of `node`, since checking everything below them at each
+            level can take exponential time for a deeply nested value.
+            """
+            container = "object" if isinstance(node, dict) else "array"
+            schemas = [
+                (schema, defs)
+                for schema, defs in schemas
+                if not schema.get("type") or container in schema["type"]
+            ]
+            if len(schemas) < 2:
+                return schemas
+            items = list(node.items() if isinstance(node, dict) else enumerate(node))
+
+            def all_items(schema: dict, defs: dict, allows: Any) -> bool:
+                return all(
+                    any(allows(s, v) for s, _ in child_schemas([(schema, defs)], k))
+                    for k, v in items
+                )
+
+            def declares(schema: dict, key: Any) -> bool:
+                if isinstance(node, dict):
+                    return key in schema.get("properties", {})
+                return key < len(schema.get("prefixItems", []))
+
+            def allows_types(schema: dict, defs: dict) -> bool:
+                other_items = (
+                    "additionalProperties" if container == "object" else "items"
+                )
+                # A key that only another schema declares speaks against this one.
+                return all_items(
+                    schema, defs, lambda s, v: allows_type(s, v) and allows_value(s, v)
+                ) and all(
+                    other_items in schema
+                    or declares(schema, key)
+                    or not any(declares(other, key) for other, _ in schemas)
+                    for key, _ in items
+                )
+
+            def allows_keys(schema: dict, _defs: dict) -> bool:
+                if isinstance(node, list):
+                    fewest, most = schema.get("minItems", 0), schema.get("maxItems")
+                    return fewest <= len(node) and (most is None or len(node) <= most)
+                return node.keys() >= set(schema.get("required", []))
+
+            for matches in (
+                lambda *schema: all_items(*schema, allows_value),
+                allows_types,
+                allows_keys,
+                # A schema with `additionalProperties`, such as a dict, allows any key.
+                lambda schema, _: isinstance(node, list)
+                or schema.get("additionalProperties")
+                or node.keys() <= schema.get("properties", {}).keys(),
+            ):
+                schemas = [s for s in schemas if matches(*s)] or schemas
+            return schemas
+
+        # What a child schema of `True` means. `expand()` drops duplicates by identity.
+        any_value: dict[str, Any] = {}
+
+        def child_schemas(
+            schemas: list[tuple[dict, dict]], key: str | int
+        ) -> list[tuple[dict, dict]]:
+            """Returns the schemas that the property or item at `key` can match."""
+            container = "object" if isinstance(key, str) else "array"
+            children = []
+            for parent, defs in schemas:
+                if parent.get("type") and container not in parent["type"]:
+                    continue
+                if isinstance(key, str):
+                    child = parent.get("properties", {}).get(
+                        key, parent.get("additionalProperties", True)
+                    )
+                else:
+                    prefix_items = parent.get("prefixItems", [])
+                    child = (
+                        prefix_items[key]
+                        if key < len(prefix_items)
+                        else parent.get("items", True)
+                    )
+                children.append((any_value if child is True else child, defs))
+            return expand(children)
+
+        def convert_string(node: str, schemas: list[tuple[dict, dict]]) -> Any:
+            other_types = [
+                schema.get("type")
+                for schema, _ in schemas
+                if schema.get("format") != FILEDATA_FORMAT
+            ]
+            if len(other_types) == len(schemas):
+                return node
+            # A schema without a type accepts any value.
+            accepts_text = any(not t or "string" in t for t in other_types)
+            if not node and not accepts_text and "null" in str(other_types):
+                return None
+            # Text can start with a URL without being one, e.g. "https://example.com is down".
+            if not (accepts_text and re.search(r"\s", node)):
+                if re.match("data:[^,]*;base64,", node):
                     # Even though base64 is not officially part of our schema, some MCP clients
                     # might return base64 encoded strings, so try to save it to a temporary file.
                     return handle_file(
                         processing_utils.save_base64_to_cache(node, DEFAULT_TEMP_DIR)
                     )
-                elif node.startswith(("http://", "https://")):
+                if node.startswith(("http://", "https://")):
                     return handle_file(node)
-                else:
-                    raise ValueError(
-                        f"Invalid file data format, provide a url ('http://...' or 'https://...'). Received: {node}"
-                    )
+            if accepts_text:
+                return node
+            raise ValueError(
+                f"Invalid file data format, provide a url ('http://...' or 'https://...'). Received: {node}"
+            )
+
+        def traverse(node: Any, schemas: list[tuple[dict, dict]]) -> Any:
+            if client_utils.is_file_obj_with_meta(node) and any(
+                schema.get("format") == FILEDATA_FORMAT for schema, _ in schemas
+            ):
+                return node
+            if isinstance(node, (dict, list)):
+                schemas = closest_schemas(schemas, node)
+            if isinstance(node, dict):
+                return {
+                    key: traverse(value, child_schemas(schemas, key))
+                    for key, value in node.items()
+                }
+            elif isinstance(node, list):
+                return [
+                    traverse(item, child_schemas(schemas, i))
+                    for i, item in enumerate(node)
+                ]
+            elif isinstance(node, str):
+                return convert_string(node, schemas)
             return node
 
-        return traverse(value)
+        return traverse(value, expand([(schema, {})]))
 
     @staticmethod
     def get_image(file_path: str) -> "Image.Image | None":
