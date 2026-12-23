@@ -68,6 +68,27 @@ DEFAULT_TEMP_DIR = os.environ.get("GRADIO_TEMP_DIR") or str(
 )
 
 
+# The Python types that values of each JSON schema type can have.
+_JSON_TYPES: dict[str, Any] = {
+    "object": dict,
+    "array": list,
+    "string": str,
+    "integer": (int, float),
+    "number": (int, float),
+    "boolean": int,
+    "null": type(None),
+}
+
+# The strings that Pydantic converts to a boolean.
+_BOOLEAN_STRINGS = {
+    *("true", "yes", "on", "t", "y", "1"),
+    *("false", "no", "off", "f", "n", "0"),
+}
+
+# A URL or a base64 data URI and nothing else.
+_FILE_STRING = re.compile(r"(https?://|data:[^,\s]*;base64,)\S*")
+
+
 # Landing page served on a plain browser GET to the MCP endpoint. The
 # `__SERVER_URL__` / `__DOCS_URL__` (JSON-encoded, for the inline <script>) and
 # `__SERVER_URL_TEXT__` (HTML-escaped, for display) placeholders are filled in
@@ -1631,39 +1652,99 @@ class GradioMCPServer:
                     matches.append((schema, defs))
             return matches
 
-        def has_fixed_values(schema: dict, defs: dict, node: dict[str, Any]) -> bool:
-            """Whether fields with fixed values, such as the `type` of a message, match."""
+        def allows_value(schema: dict[str, Any], value: Any) -> bool:
+            """Whether a fixed value, such as the `type` of a message, matches."""
+            if schema.get("type") == "null":
+                # Some clients send an empty string for no file.
+                return value is None or value == ""
+            choices = [schema["const"]] if "const" in schema else schema.get("enum")
+            return choices is None or value in choices
 
-            def allows(option: dict[str, Any], value: Any) -> bool:
-                if option.get("type") == "null":
-                    return value is None
-                choices = [option["const"]] if "const" in option else option.get("enum")
-                return choices is None or value in choices
-
-            return all(
-                any(allows(option, node[key]) for option, _ in expand([(prop, defs)]))
-                for key, prop in schema.get("properties", {}).items()
-                if key in node and isinstance(prop, dict)
-            )
+        def allows_type(schema: dict[str, Any], value: Any) -> bool:
+            """Whether the type of a value matches, as loosely as Pydantic converts them."""
+            types = schema.get("type")
+            if not types or value is None:
+                return True
+            if schema.get("format") == FILEDATA_FORMAT:
+                return client_utils.is_file_obj_with_meta(value) or (
+                    isinstance(value, str) and bool(_FILE_STRING.fullmatch(value))
+                )
+            types = types if isinstance(types, list) else [types]
+            if isinstance(value, str) and "string" not in types:
+                if "null" in types and not value:
+                    return True
+                if "boolean" in types and value.lower() in _BOOLEAN_STRINGS:
+                    return True
+                try:
+                    float(value)
+                except ValueError:
+                    return False
+                return "number" in types or "integer" in types
+            return any(isinstance(value, _JSON_TYPES.get(t, object)) for t in types)
 
         def closest_schemas(
-            schemas: list[tuple[dict, dict]], node: dict[str, Any]
+            schemas: list[tuple[dict, dict]], node: dict[str, Any] | list[Any]
         ) -> list[tuple[dict, dict]]:
-            """Narrows a union of models to the ones `node` looks like, or keeps all if none do."""
+            """
+            Narrows a union to the schemas `node` looks like, or keeps all if none do. Only
+            looks at the direct items of `node`, since checking everything below them at each
+            level can take exponential time for a deeply nested value.
+            """
+            container = "object" if isinstance(node, dict) else "array"
             schemas = [
                 (schema, defs)
                 for schema, defs in schemas
-                if not schema.get("type") or "object" in schema["type"]
+                if not schema.get("type") or container in schema["type"]
             ]
+            if len(schemas) < 2:
+                return schemas
+            items = list(node.items() if isinstance(node, dict) else enumerate(node))
+
+            def all_items(schema: dict, defs: dict, allows: Any) -> bool:
+                return all(
+                    any(allows(s, v) for s, _ in child_schemas([(schema, defs)], k))
+                    for k, v in items
+                )
+
+            def declares(schema: dict, key: Any) -> bool:
+                if isinstance(node, dict):
+                    return key in schema.get("properties", {})
+                return key < len(schema.get("prefixItems", []))
+
+            def allows_types(schema: dict, defs: dict) -> bool:
+                other_items = (
+                    "additionalProperties" if container == "object" else "items"
+                )
+                # A key that only another schema declares speaks against this one.
+                return all_items(
+                    schema, defs, lambda s, v: allows_type(s, v) and allows_value(s, v)
+                ) and all(
+                    other_items in schema
+                    or declares(schema, key)
+                    or not any(declares(other, key) for other, _ in schemas)
+                    for key, _ in items
+                )
+
+            def allows_keys(schema: dict, _defs: dict) -> bool:
+                if isinstance(node, list):
+                    fewest, most = schema.get("minItems", 0), schema.get("maxItems")
+                    return fewest <= len(node) and (most is None or len(node) <= most)
+                return node.keys() >= set(schema.get("required", []))
+
             for matches in (
-                lambda schema, defs: has_fixed_values(schema, defs, node),
-                lambda schema, _: node.keys() >= set(schema.get("required", [])),
+                lambda *schema: all_items(*schema, allows_value),
+                allows_types,
+                allows_keys,
                 # A schema with `additionalProperties`, such as a dict, allows any key.
-                lambda schema, _: schema.get("additionalProperties")
+                lambda schema, _: isinstance(node, list)
+                or schema.get("additionalProperties")
                 or node.keys() <= schema.get("properties", {}).keys(),
             ):
                 schemas = [s for s in schemas if matches(*s)] or schemas
             return schemas
+
+        # What a child schema of `True` means. `expand()` drops duplicates by identity.
+        any_value: dict[str, Any] = {}
 
         def child_schemas(
             schemas: list[tuple[dict, dict]], key: str | int
@@ -1685,8 +1766,7 @@ class GradioMCPServer:
                         if key < len(prefix_items)
                         else parent.get("items", True)
                     )
-                # `True` accepts any value, like an empty schema.
-                children.append(({} if child is True else child, defs))
+                children.append((any_value if child is True else child, defs))
             return expand(children)
 
         def convert_string(node: str, schemas: list[tuple[dict, dict]]) -> Any:
@@ -1718,8 +1798,13 @@ class GradioMCPServer:
             )
 
         def traverse(node: Any, schemas: list[tuple[dict, dict]]) -> Any:
-            if isinstance(node, dict) and not client_utils.is_file_obj_with_meta(node):
+            if client_utils.is_file_obj_with_meta(node) and any(
+                schema.get("format") == FILEDATA_FORMAT for schema, _ in schemas
+            ):
+                return node
+            if isinstance(node, (dict, list)):
                 schemas = closest_schemas(schemas, node)
+            if isinstance(node, dict):
                 return {
                     key: traverse(value, child_schemas(schemas, key))
                     for key, value in node.items()

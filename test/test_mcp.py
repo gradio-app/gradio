@@ -92,6 +92,9 @@ def test_file_urls_are_converted_wherever_the_schema_has_a_file():
         image: FileData
         caption: str = ""
 
+    class Note(BaseModel):
+        text: str
+
     url = "https://example.com/a.png"
     with gr.Blocks() as demo:
 
@@ -121,6 +124,30 @@ def test_file_urls_are_converted_wherever_the_schema_has_a_file():
 
         @gr.api
         def model_or_mapping(f: Photo | dict[str, str]) -> str:
+            return ""
+
+        @gr.api
+        def model_or_number_mapping(f: Photo | dict[str, int | bool]) -> str:
+            return ""
+
+        @gr.api
+        def model_or_file_mapping(f: Photo | dict[str, FileData]) -> str:
+            return ""
+
+        @gr.api
+        def model_or_note(f: Photo | Note) -> str:
+            return ""
+
+        @gr.api
+        def tagged_tuple(
+            f: tuple[Literal["file"], FileData]
+            | tuple[Literal["text"], str]
+            | tuple[str, str, str],
+        ) -> str:
+            return ""
+
+        @gr.api
+        def file_next_to_meta(f: FileData, path: str, meta: dict) -> str:
             return ""
 
         @gr.api
@@ -164,6 +191,20 @@ def test_file_urls_are_converted_wherever_the_schema_has_a_file():
     }
     for texts in ({"image": "text"}, {"image": "text", "caption": "text"}):
         assert convert("model_or_mapping", texts) == texts
+    for tool_name, extra in (
+        ("model_or_number_mapping", 1),
+        ("model_or_file_mapping", "text"),
+    ):
+        value = {"image": url, "caption": "", "extra": extra}
+        assert convert(tool_name, value) == {**value, "image": file}
+    assert convert("model_or_note", {"image": url, "caption": 1}) == {
+        "image": file,
+        "caption": 1,
+    }
+    assert convert("tagged_tuple", ["file", url]) == ["file", file]
+    assert convert("tagged_tuple", ["text", url]) == ["text", url]
+    assert convert("tagged_tuple", ["file", url, url]) == ["file", url, url]
+    assert convert("file_next_to_meta", url, path="a", meta=file["meta"]) == file
     assert convert("no_file", url, path="a", meta=None) == url
 
     assert convert("file_or_text", url) == file
@@ -175,6 +216,7 @@ def test_file_urls_are_converted_wherever_the_schema_has_a_file():
         ("optional", "text"),
         ("optional", "data:text/plain,hello"),
         ("gallery", [{"image": "text"}]),
+        ("model_or_note", {"image": "cat.png", "caption": ""}),
     ):
         with pytest.raises(ValueError, match="Invalid file data format"):
             convert(tool_name, value)
@@ -196,9 +238,27 @@ def test_file_urls_are_converted_only_in_the_matching_model(test_mcp_app):
         author: str
         content: str
 
+    class NumberedFile(BaseModel):
+        number: int
+        content: FileData
+
+    class NumberedText(BaseModel):
+        number: str
+        content: str
+
     server = GradioMCPServer(test_mcp_app)
     schema, _ = server.simplify_filedata_schema(
-        TypeAdapter(list[ImageMessage | TextMessage | Attachment | Quote]).json_schema()
+        TypeAdapter(
+            list[
+                ImageMessage
+                | TextMessage
+                | Attachment
+                | Quote
+                | NumberedFile
+                | NumberedText
+            ]
+            | list[int]
+        ).json_schema()
     )
     url = "https://example.com/a.png"
     assert server.convert_strings_to_filedata(
@@ -207,6 +267,9 @@ def test_file_urls_are_converted_only_in_the_matching_model(test_mcp_app):
             {"type": "text", "content": url},
             {"content": url},
             {"author": "me", "content": url},
+            {"author": 1, "content": url},
+            {"number": 1, "content": url},
+            {"number": "one", "content": url},
         ],
         schema,
     ) == [
@@ -214,7 +277,14 @@ def test_file_urls_are_converted_only_in_the_matching_model(test_mcp_app):
         {"type": "text", "content": url},
         {"content": handle_file(url)},
         {"author": "me", "content": url},
+        {"author": 1, "content": url},
+        {"number": 1, "content": handle_file(url)},
+        {"number": "one", "content": url},
     ]
+    with pytest.raises(ValueError, match="Invalid file data format"):
+        server.convert_strings_to_filedata(
+            [{"type": "image", "content": "text"}], schema
+        )
 
 
 def test_postprocess_output_data(test_mcp_app):
