@@ -78,10 +78,14 @@
 				onReady: () =>
 					window.dispatchEvent(new Event("gradio:iframe-resizer-ready"))
 			};
-			window.parent?.postMessage(
-				{ type: "SET_SCROLLING", enabled: false },
-				"*"
-			);
+			// The page of a gr.Server app does not size its own frame, so the pages
+			// here must leave the frame as it is.
+			if (window.gradio_config?.mode !== "server") {
+				window.parent?.postMessage(
+					{ type: "SET_SCROLLING", enabled: false },
+					"*"
+				);
+			}
 		</script>
 		<script>
 			(() => {
@@ -98,6 +102,7 @@
 						.toString()
 						.replace(/\/$/, "");
 				}
+				if (window.gradio_config?.mode === "server") return;
 				// Same-hostname check as resolve_current_origin_url in
 				// @gradio/utils: this page is served by the gradio server, so
 				// when the hostnames match, the page's origin (which reflects
@@ -108,12 +113,8 @@
 					isColab || rootUrl.hostname === window.location.hostname
 						? window.location.origin
 						: rootUrl.origin;
-				const prefix =
-					window.gradio_config?.mode === "server"
-						? window.gradio_config.api_prefix
-						: "";
 				script.src = new URL(
-					`${rootPath}${prefix}/static/js/iframeResizer.contentWindow.min.js`,
+					`${rootPath}/static/js/iframeResizer.contentWindow.min.js`,
 					origin
 				).toString();
 				script.async = true;

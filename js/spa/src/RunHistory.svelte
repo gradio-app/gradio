@@ -4,7 +4,6 @@
 		asset_url,
 		clear_run_history,
 		delete_run_history,
-		get_zerogpu_origin,
 		list_bucket_records,
 		on_run_history_change,
 		read_run_history,
@@ -24,7 +23,6 @@
 
 	interface HistoryConfig extends RunHistoryScope {
 		title?: string;
-		mode?: string;
 		oauth_available?: boolean;
 		components: {
 			id: number;
@@ -192,26 +190,6 @@
 		});
 	});
 
-	// Unlike Blocks, a gr.Server page does not size its own frame. The Hub
-	// stretches a frame of height 0 to fit; on other sites it would disappear.
-	function release_frame(event: PageTransitionEvent): void {
-		const hub_origin = get_zerogpu_origin(window.location.hostname);
-		if (event.persisted || scope.mode !== "server" || !hub_origin) return;
-		if (window.parent === window) return;
-		// parentIFrame.size() is throttled, so its message can miss the unload.
-		const frame_id = window.parentIFrame?.getId();
-		if (frame_id) {
-			window.parent.postMessage(
-				`[iFrameSizer]${frame_id}:0:${window.innerWidth}:size`,
-				hub_origin
-			);
-		}
-		window.parent.postMessage(
-			{ type: "SET_SCROLLING", enabled: true },
-			hub_origin
-		);
-	}
-
 	function values(value: unknown): unknown[] {
 		if (Array.isArray(value)) return value;
 		if (value && typeof value === "object") {
@@ -322,7 +300,7 @@
 	}
 </script>
 
-<svelte:window onkeydown={close_error} onpagehide={release_frame} />
+<svelte:window onkeydown={close_error} />
 
 <main class="history-page" data-testid="run-history">
 	<header class="page-header">
