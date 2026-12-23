@@ -757,6 +757,9 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 .root.left .move { transform: scaleX(-1); }
 
 @media (max-width: 640px) {
+  /* Blocks reserves room at the end of the page. Follow it when the page scrolls. */
+  .root.blocks { position: relative; }
+  .root.blocks .tab { position: absolute; bottom: env(safe-area-inset-bottom, 0px); }
   .scrim.show { display: block; }
   .tabs button { font-size: 12px; padding-inline: 3px; }
   .pop, .pop.wide, .root.left .pop, .root.left .pop.wide { left: 0; right: 0; bottom: 0; width: auto; border-radius: 16px 16px 0 0; border-width: 1px 0 0; max-height: 80vh; }
@@ -773,6 +776,7 @@ pre { margin: 0; padding: 12px 14px; max-height: 300px; overflow: auto; backgrou
 	announcement.setAttribute("role", "status");
 	shadow.appendChild(announcement);
 	const root_el = shadow.querySelector<HTMLElement>(".root")!;
+	root_el.classList.toggle("blocks", BLOCKS);
 	const mount = () => {
 		if (!host.isConnected) document.body.appendChild(host);
 		apply_theme();
