@@ -1,5 +1,21 @@
 # @gradio/upload
 
+## 0.20.0-dev.1
+
+### Features
+
+- [#14079](https://github.com/gradio-app/gradio/pull/14079) [`d5d75b1`](https://github.com/gradio-app/gradio/commit/d5d75b13c8264fffeb25edc1b2f5932aeb1aa20d) - Add a fullscreen button to ImageEditor, Sketchpad and Paint.  Thanks @dawoodkhan82!
+
+### Fixes
+
+- [#14106](https://github.com/gradio-app/gradio/pull/14106) [`2f710e5`](https://github.com/gradio-app/gradio/commit/2f710e59e7608cfbe13717f63a234a9cb4d9ea84) - Fix dropping an image onto an existing Image clearing it instead of replacing it.  Thanks @hysts!
+
+### Dependency updates
+
+- @gradio/client@2.8.0-dev.1
+- @gradio/utils@0.16.0-dev.0
+- @gradio/atoms@0.27.0-dev.0
+
 ## 0.19.2-dev.0
 
 ### Dependency updates

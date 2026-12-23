@@ -1,5 +1,13 @@
 # @gradio/colorpicker
 
+## 0.5.17-dev.0
+
+### Dependency updates
+
+- @gradio/statustracker@0.17.0-dev.0
+- @gradio/utils@0.16.0-dev.0
+- @gradio/atoms@0.27.0-dev.0
+
 ## 0.5.16
 
 ### Dependency updates

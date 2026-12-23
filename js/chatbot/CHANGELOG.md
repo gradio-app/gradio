@@ -1,5 +1,25 @@
 # @gradio/chatbot
 
+## 0.32.4-dev.1
+
+### Fixes
+
+- [#14153](https://github.com/gradio-app/gradio/pull/14153) [`3dbd3ca`](https://github.com/gradio-app/gradio/commit/3dbd3ca57c0b9d3d9027ab8137c496d453353107) - Show Retry and Undo under a chat message that got no reply.  Thanks @hysts!
+
+### Dependency updates
+
+- @gradio/theme@0.8.0-dev.0
+- @gradio/client@2.8.0-dev.1
+- @gradio/statustracker@0.17.0-dev.0
+- @gradio/utils@0.16.0-dev.0
+- @gradio/atoms@0.27.0-dev.0
+- @gradio/upload@0.20.0-dev.1
+- @gradio/gallery@0.20.0-dev.1
+- @gradio/plot@0.12.4-dev.0
+- @gradio/image@0.29.0-dev.1
+- @gradio/video@0.24.0-dev.1
+- @gradio/audio@0.25.0-dev.1
+
 ## 0.32.4-dev.0
 
 ### Dependency updates
