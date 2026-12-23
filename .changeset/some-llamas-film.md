@@ -1,6 +1,6 @@
 ---
-"@self/spa": minor
-"gradio": minor
+"@self/spa": patch
+"gradio": patch
 ---
 
-feat:Fix the empty space below a `gr.Server` page after visiting its run history on Spaces
+fix:Fix the empty space below a `gr.Server` page after visiting its run history on Spaces
