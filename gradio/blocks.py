@@ -1403,6 +1403,9 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
         """
 
         self._process_worker: Worker | None = None
+        # With executor="process": whether the system confines the files the
+        # gateway process can read (`gradio.processing.sandbox.Status.as_dict`)
+        self.gateway_sandbox: dict[str, Any] | None = None
         self.limiter = None
         self.encrypt = False
         self.mcp_server_obj: None | GradioMCPServer = None
@@ -3519,6 +3522,7 @@ Received inputs:
                         self.share_url,
                         app_processes=worker.replicas,
                         gateway_pid=worker.gateway.pid,
+                        gateway_sandbox=self.gateway_sandbox,
                     )
                 if self.mcp_server_obj:
                     self.mcp_server_obj._local_url = self.local_url
@@ -4217,6 +4221,7 @@ Received inputs:
         share_url: str | None,
         app_processes: int = 1,
         gateway_pid: int | None = None,
+        gateway_sandbox: dict[str, Any] | None = None,
     ) -> None:
         """What `launch()` prints once the app is up, under its "starting"
         line: where it runs, a public link or one tip picked from how it was
@@ -4235,19 +4240,38 @@ Received inputs:
             lines.append(f"* 1 app & gateway process (PID {pid})")
         elif app_processes == 1:
             lines.append(f"* 1 app process (PID {pid})")
-            lines.append(f"* 1 gateway process (PID {gateway_pid})")
+            lines += self._gateway_lines(gateway_pid, gateway_sandbox)
         else:
             replicas = app_processes - 1
             lines.append(
                 f"* {app_processes} app processes (PID {pid} + {replicas} "
                 f"replica{'s' if replicas > 1 else ''})"
             )
-            lines.append(f"* 1 gateway process (PID {gateway_pid})")
+            lines += self._gateway_lines(gateway_pid, gateway_sandbox)
         print("\n".join(lines), flush=True)
         if share_url:
             print(
                 "\nThis share link is temporary and will last for up to 1 week (best effort). For free permanent hosting and GPU upgrades, run `gradio deploy` from the terminal in the working directory to deploy to Hugging Face Spaces (https://huggingface.co/spaces)"
             )
+
+    @staticmethod
+    def _gateway_lines(pid: int, state: dict[str, Any] | None) -> list[str]:
+        """The gateway's line of the launch message, with whether the system
+        confines the files it can read (see `gradio.processing.sandbox`)."""
+        if state is None:
+            return [f"* 1 gateway process (PID {pid})"]
+        from gradio.processing.sandbox import Status
+
+        status = Status(**state)
+        lines = [f"* 1 gateway process (PID {pid}), file sandbox {status.describe()}"]
+        if status.missing:
+            lines.append(
+                "  Not served until they exist and the app restarts: "
+                + ", ".join(status.missing)
+            )
+        if status.warning:
+            lines.append(f"  {status.warning}")
+        return lines
 
     def _print_mcp_server(self) -> None:
         mcp_url = (

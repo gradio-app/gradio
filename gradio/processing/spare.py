@@ -6,8 +6,9 @@ Gradio once and forks a gateway for this launch and each later one in
 milliseconds (tests, notebooks and reloads launch many times). An idle
 zygote exits after ZYGOTE_IDLE_SECONDS. Elsewhere each launch spawns a gateway.
 
-Each gateway takes the app's environment and working directory when it
-starts (see `gateway.adopt_environment`). The zygote is used only if the
+Each gateway takes the app's working directory and the part of its
+environment that a gateway needs when it starts (see
+`gateway.adopt_environment` and `sandbox.gateway_environment`). The zygote is used only if the
 variables Gradio reads at import time and does not refresh there are
 unchanged since it started; otherwise the launch spawns a gateway as usual.
 """
@@ -54,8 +55,15 @@ def _context() -> tuple:
     return (sys.executable, *(os.environ.get(k) for k in IMPORT_TIME_VARIABLES))
 
 
-def _gateway_env() -> dict[str, str]:
-    return {**os.environ, "GRADIO_PROCESS_GATEWAY": "1"}
+def _gateway_env(oauth: bool = False) -> dict[str, str]:
+    """What a gateway starts with: not the app's whole environment, whose
+    secrets it has no use for (see `sandbox.gateway_environment`)."""
+    from gradio.processing import sandbox
+
+    return {
+        **sandbox.gateway_environment(oauth=oauth),
+        "GRADIO_PROCESS_GATEWAY": "1",
+    }
 
 
 def _gateway_command(*args: str) -> list[str]:
@@ -137,14 +145,20 @@ class ForkedGateway:
         return 0
 
 
-def start_gateway(bootstrap_path: str):
-    """A gateway process serving the app described in `bootstrap_path`."""
-    if _state.zygote is None or _state.zygote.poll() is not None:
+def start_gateway(bootstrap_path: str, oauth: bool = False):
+    """A gateway process serving the app described in `bootstrap_path`. One
+    for an app that uses OAuth is spawned rather than forked: it needs the
+    OAuth variables when it imports Gradio, and the zygote was not given them."""
+    from gradio.processing import sandbox
+
+    forkable = not oauth or sandbox.mode() == "off"
+    if forkable and (_state.zygote is None or _state.zygote.poll() is not None):
         prewarm()
     with _state.lock:
         zygote, replies, context = _state.zygote, _state.replies, _state.context
         usable = (
-            zygote is not None
+            forkable
+            and zygote is not None
             and zygote.poll() is None
             and zygote.stdin is not None
             and replies is not None
@@ -166,7 +180,7 @@ def start_gateway(bootstrap_path: str):
     discard()
     return subprocess.Popen(
         _gateway_command(bootstrap_path),
-        env=_gateway_env(),
+        env=_gateway_env(oauth),
     )
 
 

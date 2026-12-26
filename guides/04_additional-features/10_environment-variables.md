@@ -276,6 +276,35 @@ Environment variables in Gradio provide a way to customize your applications and
   export GRADIO_BROWSER_STREAMS=per_event
   ```
 
+### 30. `GRADIO_GATEWAY_SANDBOX`
+
+- **Description**: With `executor="process"` (the default), whether the operating system confines the gateway process, which serves HTTP and files, to the app's public directories (the upload and cache folders, static paths, `allowed_paths` and static mounts) and what Gradio needs to run. `auto` turns it on where the system supports it: Linux with Landlock (kernel 5.13 or later) and macOS. `strict` also refuses to launch where it cannot be turned on. `off` turns it off, and also gives the gateway the app's whole environment. The launch message says whether it is on. See [File Access](/guides/file-access).
+- **Default**: `auto`
+- **Options**: `auto`, `off`, `strict`
+- **Example**:
+  ```sh
+  export GRADIO_GATEWAY_SANDBOX=off
+  ```
+
+### 31. `GRADIO_GATEWAY_ENV`
+
+- **Description**: Extra environment variables to pass to the gateway process, as a comma-separated list of names. The gateway gets only the variables that Gradio, Python and the system read, so that the app's tokens and keys stay in the app's process. Set this when a router or middleware of `gr.App(gateway=...)` reads a variable of its own.
+- **Default**: `""`
+- **Example**:
+  ```sh
+  export GRADIO_GATEWAY_ENV="SESSION_SECRET,ADMIN_EMAIL"
+  ```
+
+### 32. `GRADIO_GATEWAY_READ_PATHS` and `GRADIO_GATEWAY_WRITE_PATHS`
+
+- **Description**: Comma-separated files or directories that code in the gateway process (a router or middleware of `gr.App(gateway=...)`) may read, or read and write, when `GRADIO_GATEWAY_SANDBOX` is on. Unlike `allowed_paths`, they are not served to users.
+- **Default**: `""`
+- **Example**:
+  ```sh
+  export GRADIO_GATEWAY_READ_PATHS="/app/templates"
+  export GRADIO_GATEWAY_WRITE_PATHS="/data/sessions.db"
+  ```
+
 ## How to Set Environment Variables
 
 To set environment variables in your terminal, use the `export` command followed by the variable name and its value. For example:
