@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from starlette.requests import Request
 
-from gradio.processing import protocol
+from gradio.processing import protocol, sandbox
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -688,6 +688,7 @@ class Pool:
 
                 description = protocol.unpack_files(description, get_upload_folder())
             if "server_routes" in description and self.replace_server_routes:
+                warn_outside_sandbox(description["server_routes"])
                 self.replace_server_routes(description["server_routes"])
             configure(self.blocks, description)
             reassign_pending_event_fns(self.blocks)
@@ -1169,6 +1170,10 @@ def shutdown(blocks: Blocks) -> None:
     for tunnel in list(CURRENT_TUNNELS):
         with contextlib.suppress(Exception):
             tunnel.kill()
+    if SANDBOX.scratch:
+        import shutil
+
+        shutil.rmtree(SANDBOX.scratch, ignore_errors=True)
     sys.stdout.flush()
     sys.stderr.flush()
     os._exit(0)
@@ -1298,7 +1303,19 @@ def add_forwarded_routes(
         await relay(websocket, f"ws://127.0.0.1:{port}", token)
 
     async def processes():
-        return pool.status()
+        return {
+            **pool.status(),
+            # Not the paths: this route is public unless the app has a login
+            "gateway": {
+                "pid": os.getpid(),
+                "sandbox": {
+                    "enabled": SANDBOX.enabled,
+                    "os_enforced": SANDBOX.os_enforced,
+                    "backend": SANDBOX.backend,
+                    "detail": SANDBOX.detail,
+                },
+            },
+        }
 
     async def login_check(request: Request) -> None:
         if app.auth is None and app.auth_dependency is None:
@@ -1398,8 +1415,191 @@ def add_forwarded_routes(
     app.router.routes.append(WebSocketRoute("/{path:path}", websocket_to_app))
 
 
+# What `confine` did to this process, for the launch message and /processes
+SANDBOX = sandbox.Status(False, None, "not started")
+# The public paths the sandbox was given, which cannot grow after launch
+SANDBOX_PUBLIC: list[str] = []
+
+
+def static_directories(entries: list) -> list[str]:
+    """The directories that the app's static mounts serve."""
+    from starlette.staticfiles import StaticFiles
+
+    directories: list[str] = []
+    for kind, _path, data in entries:
+        if kind == "static":
+            files = data[0]
+        elif kind == "static_config":
+            try:
+                files = StaticFiles(
+                    directory=data["directory"],
+                    packages=[
+                        tuple(p) if isinstance(p, list) else p
+                        for p in data["packages"] or []
+                    ],
+                    check_dir=False,
+                )
+            except Exception:  # noqa: BLE001 -- a package that is not installed
+                continue
+        else:
+            continue
+        directories += [str(d) for d in getattr(files, "all_directories", [])]
+    return directories
+
+
+def _listed(name: str) -> list[str]:
+    return [
+        item.strip() for item in os.environ.get(name, "").split(",") if item.strip()
+    ]
+
+
+def sandbox_policy(
+    bootstrap: dict, launch_kwargs: dict, scratch: str
+) -> tuple[sandbox.Policy, list[str]]:
+    """What the gateway may read and write once it serves requests, and the
+    part of it that is the app's public directories.
+
+    Public (read only, except the upload folder): the upload and cache
+    folders, the static paths, `allowed_paths`, the directories of static
+    mounts and of custom components. Besides those, what the gateway and the
+    programs it starts need to run: Python and its packages, Gradio's
+    frontend, the system's libraries, certificates and name resolution, Node
+    (SSR), ffmpeg (screen recordings), the share tunnel's program, and a
+    folder of its own for temporary files."""
+    import shutil
+
+    from gradio import _components_package, route_utils, utils
+
+    upload = utils.get_upload_folder()
+    os.makedirs(upload, exist_ok=True)
+    public = [str(utils.abspath(utils.get_cache_folder()))]
+    public += [str(p) for p in bootstrap["static_paths"]]
+    public += [
+        str(utils.abspath(p))
+        for p in launch_kwargs.get("allowed_paths") or _listed("GRADIO_ALLOWED_PATHS")
+    ]
+    public += static_directories(bootstrap["server_routes"])
+    public += [module_dir for _, module_dir in bootstrap["custom_components"].values()]
+
+    policy = sandbox.system_paths()
+    policy.write += [upload, scratch, *_listed("GRADIO_GATEWAY_WRITE_PATHS")]
+    policy.read += public + _listed("GRADIO_GATEWAY_READ_PATHS")
+    policy.read += [
+        str(launch_kwargs[name])
+        for name in (
+            "favicon_path",
+            "ssl_keyfile",
+            "ssl_certfile",
+            "share_server_tls_certificate",
+        )
+        if launch_kwargs.get(name)
+    ]
+    policy.read += [
+        str(_components_package.frontend_dir()),
+        route_utils.STATIC_TEMPLATE_LIB,
+    ]
+    policy.execute += sandbox.python_paths()
+    policy.execute += sandbox.program_paths(
+        os.environ.get("GRADIO_NODE_PATH") or utils.get_node_path(),
+        shutil.which("ffmpeg"),
+    )
+    share = launch_kwargs.get("share")
+    if share is None:
+        share = os.environ.get("GRADIO_SHARE", "").lower() == "true"
+    if share:
+        from gradio.tunneling import BINARY_FOLDER, CERTIFICATE_PATH
+
+        # The tunnel's program is downloaded on first use, and the share
+        # server's certificate is written beside the app
+        with contextlib.suppress(OSError):
+            os.makedirs(BINARY_FOLDER, exist_ok=True)
+            os.makedirs(os.path.dirname(CERTIFICATE_PATH), exist_ok=True)
+            open(CERTIFICATE_PATH, "a").close()
+        policy.write += [str(BINARY_FOLDER), os.path.abspath(CERTIFICATE_PATH)]
+        policy.execute.append(str(BINARY_FOLDER))
+    if bootstrap["expects_oauth"] and not utils.get_space():
+        # Off a Space, the login button signs in as the developer
+        with contextlib.suppress(Exception):
+            from huggingface_hub import constants
+
+            policy.read.append(constants.HF_TOKEN_PATH)
+    policy.listing.append(os.getcwd())
+    policy.deny += [
+        str(utils.abspath(p))
+        for p in launch_kwargs.get("blocked_paths") or _listed("GRADIO_BLOCKED_PATHS")
+    ]
+    return policy, [upload, *public]
+
+
+def confine(bootstrap: dict, launch_kwargs: dict) -> sandbox.Status:
+    """Applies the file sandbox to this process: the system's (Landlock,
+    Seatbelt), or where there is none, the guard inside Python. Called once the app's own
+    code for the gateway (its routers and middleware) is imported, and before
+    the first thread starts, so that the server's threads and the programs it
+    starts (the Node server of SSR, static file workers, the share tunnel,
+    ffmpeg) are all inside it."""
+    import mimetypes
+    import tempfile
+
+    global SANDBOX, SANDBOX_PUBLIC  # noqa: PLW0603
+    setting = sandbox.mode()
+    if setting == "off":
+        SANDBOX = sandbox.Status(False, None, f"{sandbox.SETTING}=off")
+        return SANDBOX
+    backend, reason = sandbox.os_backend()
+    if setting == "strict" and backend is None:
+        raise SystemExit(
+            f"{sandbox.SETTING}=strict, but the system cannot sandbox the "
+            f"gateway process: {reason}."
+        )
+    from gradio import utils
+
+    # Read now what later reads would look for outside the sandbox
+    mimetypes.init()
+    os.environ["GRADIO_TEMP_DIR"] = utils.get_upload_folder()
+    scratch = tempfile.mkdtemp(prefix="gradio-gateway-")
+    policy, public = sandbox_policy(bootstrap, launch_kwargs, scratch)
+    # Where the system has no sandbox, a guard inside Python stands in for it
+    SANDBOX = sandbox.apply(policy, python_only=setting == "python")
+    if setting == "strict" and not SANDBOX.os_enforced:
+        raise SystemExit(
+            f"{sandbox.SETTING}=strict, but the system did not sandbox the "
+            f"gateway process: {SANDBOX.detail}."
+        )
+    # Temporary files go to the gateway's own folder, not the shared one
+    tempfile.tempdir = scratch
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        os.environ[name] = scratch
+    os.environ.setdefault("HF_XET_CACHE", os.path.join(scratch, "xet"))
+    SANDBOX_PUBLIC = [os.path.realpath(p) for p in public]
+    SANDBOX.scratch = scratch
+    # The cache folder is only there if the app caches examples
+    missing = set(SANDBOX.missing) - {SANDBOX_PUBLIC[1]}
+    SANDBOX.missing = [p for p in SANDBOX_PUBLIC if p in missing]
+    return SANDBOX
+
+
+def warn_outside_sandbox(entries: list) -> None:
+    """A reload brought static mounts: says which of them the sandbox, fixed
+    at launch, does not let the gateway serve."""
+    if not SANDBOX.enabled:
+        return
+    for directory in static_directories(entries):
+        real = os.path.realpath(directory)
+        if not any(
+            real == public or real.startswith(public + os.sep)
+            for public in SANDBOX_PUBLIC
+        ):
+            print(
+                f"The gateway's file sandbox was set at launch and does not "
+                f"include {directory}. Restart the app to serve it.",
+                flush=True,
+            )
+
+
 def adopt_environment(env: dict[str, str], cwd: str) -> None:
-    """Takes the app's environment and working directory, and recomputes the
+    """Takes the part of the app's environment that the app's process sent
+    (see `sandbox.gateway_environment`) and its working directory, and recomputes the
     settings that Gradio's modules read from the environment at import time
     (a forked gateway imported them earlier, for another app)."""
     import tempfile
@@ -1444,30 +1644,12 @@ def main(path: str) -> None:
     adopt_environment(bootstrap["env"], bootstrap["cwd"])
     blocks = build(bootstrap)
     signal.signal(signal.SIGTERM, lambda *_: shutdown(blocks))
-    threading.Thread(
-        target=watch_app_process,
-        args=(bootstrap["worker_pid"], blocks),
-        daemon=True,
-    ).start()
     blocks.queue(**bootstrap["queue_kwargs"])
     blocks._queue.can_start = blocks._process_pool.can_start  # ty: ignore[missing-attribute]
     blocks._queue.could_start = blocks._process_pool.could_start  # ty: ignore[missing-attribute]
     blocks._queue.frees_slot_for = blocks._process_pool.frees_slot_for  # ty: ignore[missing-attribute]
     blocks._queue.end_event = blocks._process_pool.end_event  # ty: ignore[missing-attribute]
     pool: Pool = blocks._process_pool  # ty: ignore[missing-attribute]
-    pool.add(
-        Link(
-            {
-                "port": bootstrap["port"],
-                "token": bootstrap["token"],
-                "pid": bootstrap["worker_pid"],
-                "http_port": bootstrap["http_port"],
-                "http_token": bootstrap["http_token"],
-            },
-            pool,
-            primary=True,
-        )
-    )
     sys.path[:0] = [p for p in bootstrap["sys_path"] if p not in sys.path]
     launch_kwargs = dict(pickle.loads(bootstrap["launch_kwargs"]))
     if launch_kwargs.get("auth") == protocol.FORWARDED:
@@ -1517,6 +1699,28 @@ def main(path: str) -> None:
         app_kwargs = dict(launch_kwargs.get("app_kwargs") or {})
         app_kwargs["dependencies"] = [Depends(app_dependencies)]
         launch_kwargs["app_kwargs"] = app_kwargs
+    # From here on the process reads and writes only what `sandbox_policy`
+    # lists. Nothing above starts a thread: a thread that is already running
+    # would stay outside the sandbox on Linux.
+    confine(bootstrap, launch_kwargs)
+    threading.Thread(
+        target=watch_app_process,
+        args=(bootstrap["worker_pid"], blocks),
+        daemon=True,
+    ).start()
+    pool.add(
+        Link(
+            {
+                "port": bootstrap["port"],
+                "token": bootstrap["token"],
+                "pid": bootstrap["worker_pid"],
+                "http_port": bootstrap["http_port"],
+                "http_token": bootstrap["http_token"],
+            },
+            pool,
+            primary=True,
+        )
+    )
     app, local_url, share_url = blocks.launch(prevent_thread_lock=True, **launch_kwargs)
     serve_as_is(blocks, bootstrap)
     pool.scale_limits()
@@ -1542,7 +1746,8 @@ def main(path: str) -> None:
                     "ssr_mode",
                     "share",
                 )
-            },
+            }
+            | {"gateway_sandbox": SANDBOX.as_dict()},
         )
     )
     blocks.block_thread()

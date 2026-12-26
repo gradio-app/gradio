@@ -24,7 +24,7 @@ import time
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
-from gradio.processing import protocol
+from gradio.processing import protocol, sandbox
 
 if TYPE_CHECKING:
     from gradio.blocks import BlockFunction, Blocks
@@ -229,6 +229,7 @@ class Worker:
         self.shutting_down = False
         self.replica_failures = 0
         self.files = protocol.FileCopies()
+        self.memory: Any = None
 
     def forward_message(self, event_id: str, message: EventMessage):
         data = message.model_dump(exclude={"msg", "event_id"})
@@ -318,7 +319,14 @@ class Worker:
             while True:
                 message = await protocol.read(reader)
                 kind = message[0]
-                if kind in ("event", "auth", "auth_dependency", "close_stream", "eta"):
+                if kind in (
+                    "event",
+                    "auth",
+                    "auth_dependency",
+                    "close_stream",
+                    "eta",
+                    "memory",
+                ):
                     _, rid, payload = message
                     run = {
                         "event": self.run_event,
@@ -326,6 +334,7 @@ class Worker:
                         "auth_dependency": self.run_auth_dependency,
                         "close_stream": self.run_close_stream,
                         "eta": self.run_eta,
+                        "memory": self.run_memory,
                     }[kind]
                     self.tasks[rid] = asyncio.create_task(
                         self.respond(rid, run, payload)
@@ -527,6 +536,15 @@ class Worker:
             fns[p["fn_index"]], p["data"], self.blocks.blocked_paths, ETA_TIMEOUT
         )
 
+    async def run_memory(self, p: dict) -> dict:
+        """The memory of the app's processes, for the autoscaler of a
+        sandboxed gateway, which cannot read other processes' memory."""
+        from gradio.processing.memory import Memory
+
+        if self.memory is None:
+            self.memory = Memory()
+        return await asyncio.to_thread(self.memory.sample, p["pids"])
+
     async def run_auth(self, p: dict) -> bool:
         """`launch(auth=fn)`: the gateway's login route asks here."""
         import anyio
@@ -697,7 +715,7 @@ class Worker:
             "http_port": http_port,
             "http_token": self.http_token,
             "worker_pid": os.getpid(),
-            "env": dict(os.environ),
+            "env": sandbox.gateway_environment(oauth=self.blocks.expects_oauth),
             "cwd": os.getcwd(),
             "state_secret": client_state._process_secret,
             "static_paths": [str(p) for p in _StaticFiles.all_paths],
@@ -706,7 +724,8 @@ class Worker:
             "proxy_urls": sorted(self.blocks.proxy_urls),
             "expects_oauth": self.blocks.expects_oauth,
             "check_dependencies": self.checker is not None,
-            "hf_token": Context.token,
+            # Sent with requests the gateway proxies to a loaded Space
+            "hf_token": Context.token if self.blocks.proxy_urls else None,
             "gateway_routers": self.gateway_routers,
             "sys_path": list(sys.path),
         }
@@ -723,7 +742,7 @@ class Worker:
             f.write(data)
         from gradio.processing import spare
 
-        self.gateway = spare.start_gateway(path)
+        self.gateway = spare.start_gateway(path, oauth=self.blocks.expects_oauth)
         self.gateway_started.set()
         for _ in range(self.replicas - 1):
             self.start_replica()
