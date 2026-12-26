@@ -14,7 +14,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hmac
+import weakref
 from collections.abc import Sequence
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import Any
 
 import httpx2
@@ -46,11 +48,38 @@ def _upstream(
     return httpx2.URL(target.rstrip("/")).copy_with(raw_path=raw_path), headers
 
 
+_clients: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx2.AsyncClient] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def shared_client() -> httpx2.AsyncClient:
+    """This event loop's one client for the other side, so that forwarded
+    requests reuse connections instead of opening one each. Idle connections
+    are dropped before the server on the other side would close them (uvicorn
+    keeps them for 5 seconds). It keeps no cookies: it carries the requests of
+    every user, and a cookie one reply set must not go out with the next
+    request. Each request's own Cookie header is forwarded as it came."""
+    loop = asyncio.get_running_loop()
+    client = _clients.get(loop)
+    if client is None or client.is_closed:
+        client = _clients[loop] = httpx2.AsyncClient(
+            timeout=None,
+            cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
+            limits=httpx2.Limits(
+                max_connections=None,
+                max_keepalive_connections=100,
+                keepalive_expiry=2.0,
+            ),
+        )
+    return client
+
+
 async def forward(
     request: Request, target: str, extra_headers: Sequence[tuple[bytes, bytes]] = ()
 ) -> StreamingResponse:
     """Streams `request` to `target` (an origin) and its response back."""
-    client = httpx2.AsyncClient(timeout=None)
+    client = shared_client()
     url, headers = _upstream(request, target)
     upstream = client.build_request(
         request.method,
@@ -58,11 +87,7 @@ async def forward(
         headers=[*headers, *extra_headers],
         content=request.stream(),
     )
-    try:
-        response = await client.send(upstream, stream=True)
-    except BaseException:
-        await client.aclose()
-        raise
+    response = await client.send(upstream, stream=True)
 
     async def body():
         try:
@@ -70,7 +95,6 @@ async def forward(
                 yield chunk
         finally:
             await response.aclose()
-            await client.aclose()
 
     forwarded = StreamingResponse(body(), status_code=response.status_code)
     forwarded.raw_headers = [
@@ -178,13 +202,12 @@ async def check_dependencies(
     content_type = request.headers.get("content-type", "")
     body = b"" if content_type.startswith("multipart/") else await request.body()
     headers = [(k, v) for k, v in headers if k.lower() != b"content-length"]
-    async with httpx2.AsyncClient(timeout=None) as client:
-        response = await client.request(
-            request.method,
-            url,
-            headers=[*headers, *extra_headers, (CHECK_HEADER, b"1")],
-            content=body,
-        )
+    response = await shared_client().request(
+        request.method,
+        url,
+        headers=[*headers, *extra_headers, (CHECK_HEADER, b"1")],
+        content=body,
+    )
     if response.is_success:
         return
     try:

@@ -240,6 +240,11 @@ class OwnEventStreamResponse(StreamingResponse):
 
     Cleanup runs in `__call__`, which Starlette always awaits, rather than in the
     generator: that never starts if the client has left before the response.
+
+    The generator does not ask whether the client has left: Starlette cancels it
+    when the client does (or, with a server that reports it on send, the next
+    message or heartbeat fails). Asking after every message cost more than
+    sending it.
     """
 
     def __init__(
@@ -281,8 +286,6 @@ class OwnEventStreamResponse(StreamingResponse):
                 yield text
             if isinstance(message, (ProcessCompletedMessage, UnexpectedErrorMessage)):
                 self.finished = True
-                return
-            if await self.request.is_disconnected():
                 return
 
     async def __call__(self, scope, receive, send) -> None:
@@ -2762,7 +2765,9 @@ class App(FastAPI):
                 raise HTTPException(
                     status_code=403, detail="Monitoring is not enabled."
                 )
-            return app.get_blocks()._queue.cached_event_analytics_summary
+            return await anyio.to_thread.run_sync(
+                app.get_blocks()._queue.analytics_summary
+            )
 
         @app.get("/monitoring/{key}")
         async def analytics_dashboard(key: str):

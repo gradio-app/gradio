@@ -10,6 +10,7 @@ from contextlib import closing, contextmanager
 import httpx2
 import pytest
 from fastapi import Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from gradio_client import Client
 
 import gradio as gr
@@ -508,6 +509,28 @@ def test_forwarded_routes_see_the_gateway_login(tmp_path):
         assert "a.txt" in response.text
     finally:
         demo.close()
+
+
+def test_forwarded_routes_do_not_share_cookies_between_requests():
+    app = gr.Server()
+
+    @app.get("/set")
+    def set_cookie():
+        response = JSONResponse({})
+        response.set_cookie("secret", "of-one-user")
+        return response
+
+    @app.get("/show")
+    def show(request: Request):
+        return dict(request.cookies)
+
+    _, url, _ = app.launch(executor="process", prevent_thread_lock=True)
+    try:
+        assert "secret" in httpx2.get(f"{url}set").cookies
+        assert httpx2.get(f"{url}show").json() == {}
+        assert httpx2.get(f"{url}show", cookies={"mine": "1"}).json() == {"mine": "1"}
+    finally:
+        app.get_blocks().close()
 
 
 def test_server_routes_come_before_gradio_routes():
