@@ -278,9 +278,9 @@ Environment variables in Gradio provide a way to customize your applications and
 
 ### 30. `GRADIO_GATEWAY_SANDBOX`
 
-- **Description**: With `executor="process"` (the default), whether the operating system confines the gateway process, which serves HTTP and files, to the app's public directories (the upload and cache folders, static paths, `allowed_paths` and static mounts) and what Gradio needs to run. `auto` turns it on where the system supports it: Linux with Landlock (kernel 5.13 or later) and macOS. `strict` also refuses to launch where it cannot be turned on. `off` turns it off, and also gives the gateway the app's whole environment. The launch message says whether it is on. See [File Access](/guides/file-access).
+- **Description**: With `executor="process"` (the default), whether the operating system confines the gateway process, which serves HTTP and files, to the app's public directories (the upload and cache folders, static paths, `allowed_paths` and static mounts) and what Gradio needs to run. `auto` turns it on where the system supports it: Linux with Landlock (kernel 5.13 or later) and macOS. Elsewhere (Windows, Linux without Landlock), `auto` falls back to a guard inside Python, an audit hook that refuses the same file operations but that the system does not enforce. `strict` refuses to launch unless the system enforces the sandbox. `python` uses only the guard. `off` turns both off, and also gives the gateway the app's whole environment. The launch message says which of these is in effect. See [File Access](/guides/file-access).
 - **Default**: `auto`
-- **Options**: `auto`, `off`, `strict`
+- **Options**: `auto`, `off`, `strict`, `python`
 - **Example**:
   ```sh
   export GRADIO_GATEWAY_SANDBOX=off
@@ -297,7 +297,7 @@ Environment variables in Gradio provide a way to customize your applications and
 
 ### 32. `GRADIO_GATEWAY_READ_PATHS` and `GRADIO_GATEWAY_WRITE_PATHS`
 
-- **Description**: Comma-separated files or directories that code in the gateway process (a router or middleware of `gr.App(gateway=...)`) may read, or read and write, when `GRADIO_GATEWAY_SANDBOX` is on. Unlike `allowed_paths`, they are not served to users.
+- **Description**: Comma-separated files or directories that code in the gateway process (a router or middleware of `gr.App(gateway=...)`) may read, or read and write, when `GRADIO_GATEWAY_SANDBOX` is not `off`. Unlike `allowed_paths`, they are not served to users.
 - **Default**: `""`
 - **Example**:
   ```sh

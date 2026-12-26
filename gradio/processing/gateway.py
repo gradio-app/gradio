@@ -1310,6 +1310,7 @@ def add_forwarded_routes(
                 "pid": os.getpid(),
                 "sandbox": {
                     "enabled": SANDBOX.enabled,
+                    "os_enforced": SANDBOX.os_enforced,
                     "backend": SANDBOX.backend,
                     "detail": SANDBOX.detail,
                 },
@@ -1531,7 +1532,8 @@ def sandbox_policy(
 
 
 def confine(bootstrap: dict, launch_kwargs: dict) -> sandbox.Status:
-    """Applies the file sandbox to this process. Called once the app's own
+    """Applies the file sandbox to this process: the system's (Landlock,
+    Seatbelt), or where there is none, the guard inside Python. Called once the app's own
     code for the gateway (its routers and middleware) is imported, and before
     the first thread starts, so that the server's threads and the programs it
     starts (the Node server of SSR, static file workers, the share tunnel,
@@ -1544,37 +1546,36 @@ def confine(bootstrap: dict, launch_kwargs: dict) -> sandbox.Status:
     if setting == "off":
         SANDBOX = sandbox.Status(False, None, f"{sandbox.SETTING}=off")
         return SANDBOX
-    backend, reason = sandbox.backend()
-    if backend is None:
-        SANDBOX = sandbox.Status(False, None, reason)
-    else:
-        from gradio import utils
-
-        # Read now what later reads would look for outside the sandbox
-        mimetypes.init()
-        os.environ["GRADIO_TEMP_DIR"] = utils.get_upload_folder()
-        scratch = tempfile.mkdtemp(prefix="gradio-gateway-")
-        policy, public = sandbox_policy(bootstrap, launch_kwargs, scratch)
-        SANDBOX = sandbox.apply(policy)
-        if SANDBOX.enabled:
-            # Temporary files go to the gateway's own folder, not the shared one
-            tempfile.tempdir = scratch
-            for name in ("TMPDIR", "TEMP", "TMP"):
-                os.environ[name] = scratch
-            os.environ.setdefault("HF_XET_CACHE", os.path.join(scratch, "xet"))
-            SANDBOX_PUBLIC = [os.path.realpath(p) for p in public]
-            SANDBOX.scratch = scratch
-            # The cache folder is only there if the app caches examples
-            missing = set(SANDBOX.missing) - {SANDBOX_PUBLIC[1]}
-            SANDBOX.missing = [p for p in SANDBOX_PUBLIC if p in missing]
-        else:
-            with contextlib.suppress(OSError):
-                os.rmdir(scratch)
-    if setting == "strict" and not SANDBOX.enabled:
+    backend, reason = sandbox.os_backend()
+    if setting == "strict" and backend is None:
         raise SystemExit(
-            f"{sandbox.SETTING}=strict, but the gateway process cannot be "
-            f"sandboxed: {SANDBOX.detail}."
+            f"{sandbox.SETTING}=strict, but the system cannot sandbox the "
+            f"gateway process: {reason}."
         )
+    from gradio import utils
+
+    # Read now what later reads would look for outside the sandbox
+    mimetypes.init()
+    os.environ["GRADIO_TEMP_DIR"] = utils.get_upload_folder()
+    scratch = tempfile.mkdtemp(prefix="gradio-gateway-")
+    policy, public = sandbox_policy(bootstrap, launch_kwargs, scratch)
+    # Where the system has no sandbox, a guard inside Python stands in for it
+    SANDBOX = sandbox.apply(policy, python_only=setting == "python")
+    if setting == "strict" and not SANDBOX.os_enforced:
+        raise SystemExit(
+            f"{sandbox.SETTING}=strict, but the system did not sandbox the "
+            f"gateway process: {SANDBOX.detail}."
+        )
+    # Temporary files go to the gateway's own folder, not the shared one
+    tempfile.tempdir = scratch
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        os.environ[name] = scratch
+    os.environ.setdefault("HF_XET_CACHE", os.path.join(scratch, "xet"))
+    SANDBOX_PUBLIC = [os.path.realpath(p) for p in public]
+    SANDBOX.scratch = scratch
+    # The cache folder is only there if the app caches examples
+    missing = set(SANDBOX.missing) - {SANDBOX_PUBLIC[1]}
+    SANDBOX.missing = [p for p in SANDBOX_PUBLIC if p in missing]
     return SANDBOX
 
 

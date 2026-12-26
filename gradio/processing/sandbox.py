@@ -10,7 +10,12 @@ Backends:
 - Linux: Landlock (kernel 5.13+), called with `ctypes`. Its rules can only be
   tightened once applied, so the set of paths is fixed at launch.
 - macOS: Seatbelt (`sandbox_init` with a generated profile).
-- Elsewhere (Windows): none; `apply` reports that and changes nothing.
+- Elsewhere (Windows, or a Linux kernel without Landlock): a guard inside
+  Python, not the operating system. An audit hook (`sys.addaudithook`) refuses
+  the file opens Python code makes outside the same set of paths. It does not
+  see what native code opens, does not reach the helper processes, and does
+  not hold against code running in the gateway. It is reported as a
+  Python-level guard, never as a sandbox that is on.
 
 What neither backend restricts: looking a path up (`stat`, `access`,
 `readlink`), so whether a file exists is still visible; and files opened
@@ -33,13 +38,17 @@ SETTING = "GRADIO_GATEWAY_SANDBOX"
 
 def mode() -> str:
     """How the gateway is isolated, from GRADIO_GATEWAY_SANDBOX: "auto" (the
-    default: isolated where the system can), "off", or "strict" (the gateway
-    refuses to start where the system cannot isolate it)."""
+    default: by the system where it can, else by the Python-level guard),
+    "off", "strict" (the gateway refuses to start where the system cannot
+    isolate it), or "python" (the Python-level guard even where the system
+    could do it)."""
     value = os.environ.get(SETTING, "auto").strip().lower()
     if value in ("off", "false", "0", "no"):
         return "off"
     if value in ("strict", "required"):
         return "strict"
+    if value == "python":
+        return "python"
     return "auto"
 
 
@@ -74,9 +83,16 @@ class Status:
     # The folder the process keeps its temporary files in, if it was given one
     scratch: str | None = None
 
+    @property
+    def os_enforced(self) -> bool:
+        return self.enabled and self.backend != "python"
+
     def describe(self) -> str:
         if not self.enabled:
             return f"off ({self.detail})" if self.detail else "off"
+        if self.backend == "python":
+            why = f": {self.detail}" if self.detail else ""
+            return f"not enforced by the system (Python-level guard only{why})"
         name = {"landlock": "Landlock", "seatbelt": "Seatbelt"}.get(
             self.backend or "", self.backend or ""
         )
@@ -85,6 +101,7 @@ class Status:
     def as_dict(self) -> dict[str, Any]:
         return {
             "enabled": self.enabled,
+            "os_enforced": self.os_enforced,
             "backend": self.backend,
             "detail": self.detail,
             "missing": list(self.missing),
@@ -345,25 +362,164 @@ def _apply_seatbelt(policy: Policy) -> Status:
     return Status(True, "seatbelt")
 
 
-def backend() -> tuple[str | None, str]:
-    """The backend `apply` would use here, or None and why there is none."""
+# ---------------------------------------------------------------------------
+# Anywhere: a guard inside Python
+# ---------------------------------------------------------------------------
+
+_WRITE_FLAGS = (
+    os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND | os.O_EXCL
+)
+# Audit events that change the path they name, and those that list it
+_CHANGE_EVENTS = frozenset(
+    {
+        "os.remove",
+        "os.rmdir",
+        "os.mkdir",
+        "os.rename",
+        "os.link",
+        "os.symlink",
+        "os.truncate",
+        "os.chmod",
+        "os.chown",
+        "os.utime",
+        "shutil.rmtree",
+    }
+)
+_LIST_EVENTS = frozenset({"os.listdir", "os.scandir"})
+
+
+class PythonGuard:
+    """The policy as a Python audit hook. It refuses, with PermissionError,
+    the file operations of Python code outside the policy's paths: `open`
+    (and so `pathlib`, `shutil` copies and the file responses of the web
+    framework), listing a directory, and creating, renaming and deleting.
+
+    A path is judged by where it really is, so a symlink out of an allowed
+    directory is refused. What it cannot see: files that native code or
+    `ctypes` opens, and anything a child process does. An audit hook cannot be
+    removed, but code running in the process can work around it."""
+
+    def __init__(self, policy: Policy):
+        fold = os.path.normcase
+        self.read = tuple(
+            fold(p) for p in _unique(policy.read + policy.execute + policy.write)
+        )
+        self.write = tuple(fold(p) for p in _unique(policy.write))
+        self.deny = tuple(fold(p) for p in _unique(policy.deny))
+        self.listing = frozenset(fold(p) for p in _unique(policy.listing))
+        self.devnull = fold(os.path.realpath(os.devnull))
+
+    @staticmethod
+    def _within(path: str, roots: tuple[str, ...]) -> bool:
+        return any(
+            path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+            for root in roots
+        )
+
+    def allows(self, path: Any, write: bool, listing: bool = False) -> bool:
+        if isinstance(path, int):
+            # A file descriptor: what it names was checked when it was opened
+            return True
+        try:
+            real = os.path.normcase(os.path.realpath(os.fsdecode(path)))
+        except (TypeError, ValueError, OSError):
+            return False
+        if real == self.devnull:
+            return True
+        if self._within(real, self.deny):
+            return False
+        if listing and real in self.listing:
+            return True
+        return self._within(real, self.write if write else self.read)
+
+    def __call__(self, event: str, args: tuple) -> None:
+        if event == "open":
+            path, mode, flags = args[0], args[1], args[2]
+            if mode is not None:
+                write = any(c in str(mode) for c in "wax+")
+            else:
+                write = bool((flags or 0) & _WRITE_FLAGS)
+            if not self.allows(path, write):
+                self._refuse(path)
+        elif event in _LIST_EVENTS:
+            if args and args[0] is not None and not self.allows(args[0], False, True):
+                self._refuse(args[0])
+        elif event in _CHANGE_EVENTS:
+            # The first argument, and for a rename or link the second too
+            targets = args[:2] if event in ("os.rename", "os.link") else args[:1]
+            if event == "os.symlink":
+                targets = args[1:2]
+            for target in targets:
+                if target is not None and not self.allows(target, True):
+                    self._refuse(target)
+        elif event == "subprocess.Popen":
+            # Nothing that was uploaded or written by the process is run
+            executable = args[0]
+            if executable and os.path.isabs(os.fsdecode(executable)):
+                real = os.path.normcase(os.path.realpath(os.fsdecode(executable)))
+                if self._within(real, self.write):
+                    self._refuse(executable)
+
+    @staticmethod
+    def _refuse(path: Any) -> None:
+        import errno
+
+        raise PermissionError(
+            errno.EACCES, "Outside the gateway's file sandbox", str(path)
+        )
+
+
+def _apply_python(policy: Policy, reason: str) -> Status:
+    guard = PythonGuard(policy)
+    watched = _CHANGE_EVENTS | _LIST_EVENTS | {"open", "subprocess.Popen"}
+
+    # Python calls the hook for every audit event, which a request raises by
+    # the thousand (`id()` is one), so all it does for the others is one
+    # set lookup
+    def hook(event: str, args: tuple, watched=watched, guard=guard) -> None:
+        if event in watched:
+            guard(event, args)
+
+    sys.addaudithook(hook)
+    return Status(True, "python", reason)
+
+
+def os_backend() -> tuple[str | None, str]:
+    """The backend with which the system itself can confine this process, or
+    None and why there is none."""
     if sys.platform.startswith("linux"):
         abi, reason = landlock_abi()
         return ("landlock", f"ABI {abi}") if abi else (None, reason)
     if sys.platform == "darwin":
         return "seatbelt", ""
-    return None, f"not supported on {sys.platform}"
+    return None, f"no system sandbox on {sys.platform}"
 
 
-def apply(policy: Policy) -> Status:
-    """Confines this process to `policy`, for good. Returns what was done:
-    either the sandbox is on, or nothing changed and the status says why."""
-    name, reason = backend()
+def backend(python_only: bool = False) -> tuple[str, str]:
+    """The backend `apply` would use here: the system's, or else the guard
+    inside Python, with why the system's is not used."""
+    name, detail = os_backend()
+    if python_only:
+        return "python", f"{SETTING}=python"
+    return (name, detail) if name else ("python", detail)
+
+
+def apply(policy: Policy, python_only: bool = False) -> Status:
+    """Confines this process to `policy`, for good, and returns what was
+    done. Where the system cannot do it (or `python_only`), the guard inside
+    Python is installed instead, and the status says that the system does not
+    enforce it."""
+    name, detail = backend(python_only)
     if name == "landlock":
-        return _apply_landlock(policy)
-    if name == "seatbelt":
-        return _apply_seatbelt(policy)
-    return Status(False, None, reason)
+        status = _apply_landlock(policy)
+    elif name == "seatbelt":
+        status = _apply_seatbelt(policy)
+    else:
+        return _apply_python(policy, detail)
+    if not status.enabled:
+        # The system refused: better the guard than nothing
+        return _apply_python(policy, status.detail)
+    return status
 
 
 # ---------------------------------------------------------------------------
@@ -424,6 +580,11 @@ def system_paths() -> Policy:
     """What any program needs from the system: its libraries and programs,
     name resolution, certificates and time zones, and a few devices."""
     policy = Policy()
+    if sys.platform == "win32":
+        # Only the guard inside Python runs here, and native code (DLLs,
+        # certificates, name resolution) is outside it anyway
+        policy.read.append(os.environ.get("SYSTEMROOT", r"C:\Windows"))
+        return policy
     if sys.platform == "darwin":
         policy.execute += [
             "/usr",

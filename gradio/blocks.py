@@ -4262,6 +4262,7 @@ Received inputs:
             return [f"* 1 gateway process (PID {pid})"]
         from gradio.processing.sandbox import Status
 
+        state = {k: v for k, v in state.items() if k != "os_enforced"}
         status = Status(**state)
         lines = [f"* 1 gateway process (PID {pid}), file sandbox {status.describe()}"]
         if status.missing:

@@ -60,11 +60,19 @@ The rules above are checks in Gradio's code. With `executor="process"` (the defa
 
 If a bug in a path check ever let a request name another file, opening it would fail in the kernel. The gateway also starts without your app's secrets: it is given only the environment variables that Gradio, Python and the system read.
 
-The sandbox uses Landlock on Linux (kernel 5.13 or later) and Seatbelt on macOS. It is not available on Windows or with `executor="thread"`. The launch message says whether it is on:
+The sandbox uses Landlock on Linux (kernel 5.13 or later) and Seatbelt on macOS. It does not apply with `executor="thread"`. The launch message says whether it is on:
 
 ```
 * 1 gateway process (PID 4242), file sandbox on (Landlock, ABI 6)
 ```
+
+Where the system has no sandbox Gradio can use (Windows, and Linux without Landlock), the gateway falls back to a guard inside Python, and the launch message says so:
+
+```
+* 1 gateway process (PID 4242), file sandbox not enforced by the system (Python-level guard only: no system sandbox on win32)
+```
+
+The guard is a Python audit hook that refuses the same file operations outside the same directories: opening a file, listing a directory, and creating, renaming or deleting. It catches a path check that went wrong in Python code, which is what the file routes are. It is weaker than the system's sandbox: it does not see files opened by native code or through `ctypes`, it does not extend to the programs the gateway starts (Node for server-side rendering, the share tunnel, ffmpeg), and code running inside the gateway can get around it.
 
 Things to know:
 
@@ -72,7 +80,7 @@ Things to know:
 - It covers the gateway, not your app's process. Your functions, and the routes that run in your app's process (custom routes, `/component_server`, MCP), can read whatever your user can. A function that copies a private file into the cache makes it public, as before.
 - On Linux, `blocked_paths` inside an allowed directory is enforced by Gradio's checks only.
 - Routers and middleware of `gr.App(gateway=...)` run inside the sandbox. Give them more with the `GRADIO_GATEWAY_READ_PATHS`, `GRADIO_GATEWAY_WRITE_PATHS` and `GRADIO_GATEWAY_ENV` [environment variables](/guides/environment-variables).
-- Set `GRADIO_GATEWAY_SANDBOX=off` to turn it off, or `strict` to refuse to launch without it.
+- Set `GRADIO_GATEWAY_SANDBOX=off` to turn it off, `strict` to refuse to launch unless the system enforces it, or `python` to use only the guard inside Python.
 
 ## Uploading Files
 
