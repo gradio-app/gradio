@@ -133,7 +133,8 @@ jobs:
           path: components-dist/
       - name: install dependencies
         id: install_deps
-        uses: "gradio-app/gradio/.github/actions/install-all-deps@7.0-dev"
+        # TEMPORARY, to run the Windows tests with the unzip fix: restore @7.0-dev before merging
+        uses: "gradio-app/gradio/.github/actions/install-all-deps@claude/gateway-sandbox-437e7a"
         with:
           python_version: "3.11"
           os: ${{ matrix.os }}
