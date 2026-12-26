@@ -80,7 +80,7 @@ Things to know:
 - It covers the gateway, not your app's process. Your functions, and the routes that run in your app's process (custom routes, `/component_server`, MCP), can read whatever your user can. A function that copies a private file into the cache makes it public, as before.
 - On Linux, `blocked_paths` inside an allowed directory is enforced by Gradio's checks only.
 - Routers and middleware of `gr.App(gateway=...)` run inside the sandbox. Give them more with the `GRADIO_GATEWAY_READ_PATHS`, `GRADIO_GATEWAY_WRITE_PATHS` and `GRADIO_GATEWAY_ENV` [environment variables](/guides/environment-variables).
-- Set `GRADIO_GATEWAY_SANDBOX=off` to turn it off, `strict` to refuse to launch unless the system enforces it, or `python` to use only the guard inside Python.
+- Set `GRADIO_GATEWAY_SANDBOX=off` to turn it off, `strict` to refuse to launch unless the system enforces it, `system` to use the system's sandbox where there is one and no guard elsewhere (the guard slows small requests by a few percent, the system's sandbox does not), or `python` to use only the guard inside Python.
 
 ## Uploading Files
 

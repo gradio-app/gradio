@@ -40,13 +40,16 @@ def mode() -> str:
     """How the gateway is isolated, from GRADIO_GATEWAY_SANDBOX: "auto" (the
     default: by the system where it can, else by the Python-level guard),
     "off", "strict" (the gateway refuses to start where the system cannot
-    isolate it), or "python" (the Python-level guard even where the system
-    could do it)."""
+    isolate it), "system" (by the system where it can, else not at all: the
+    guard has a cost on every request), or "python" (the Python-level guard
+    even where the system could do it)."""
     value = os.environ.get(SETTING, "auto").strip().lower()
     if value in ("off", "false", "0", "no"):
         return "off"
     if value in ("strict", "required"):
         return "strict"
+    if value in ("system", "os"):
+        return "system"
     if value == "python":
         return "python"
     return "auto"
@@ -504,19 +507,23 @@ def backend(python_only: bool = False) -> tuple[str, str]:
     return (name, detail) if name else ("python", detail)
 
 
-def apply(policy: Policy, python_only: bool = False) -> Status:
+def apply(policy: Policy, python_only: bool = False, guard: bool = True) -> Status:
     """Confines this process to `policy`, for good, and returns what was
     done. Where the system cannot do it (or `python_only`), the guard inside
     Python is installed instead, and the status says that the system does not
-    enforce it."""
+    enforce it. Without `guard`, nothing is done there."""
     name, detail = backend(python_only)
+    if not guard and not python_only:
+        os_name, reason = os_backend()
+        if os_name is None:
+            return Status(False, None, reason)
     if name == "landlock":
         status = _apply_landlock(policy)
     elif name == "seatbelt":
         status = _apply_seatbelt(policy)
     else:
         return _apply_python(policy, detail)
-    if not status.enabled:
+    if not status.enabled and guard:
         # The system refused: better the guard than nothing
         return _apply_python(policy, status.detail)
     return status

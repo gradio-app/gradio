@@ -1560,7 +1560,13 @@ def confine(bootstrap: dict, launch_kwargs: dict) -> sandbox.Status:
     scratch = tempfile.mkdtemp(prefix="gradio-gateway-")
     policy, public = sandbox_policy(bootstrap, launch_kwargs, scratch)
     # Where the system has no sandbox, a guard inside Python stands in for it
-    SANDBOX = sandbox.apply(policy, python_only=setting == "python")
+    SANDBOX = sandbox.apply(
+        policy, python_only=setting == "python", guard=setting != "system"
+    )
+    if not SANDBOX.enabled:
+        SANDBOX.detail = f"{SANDBOX.detail}; {sandbox.SETTING}={setting}"
+        os.rmdir(scratch)
+        return SANDBOX
     if setting == "strict" and not SANDBOX.os_enforced:
         raise SystemExit(
             f"{sandbox.SETTING}=strict, but the system did not sandbox the "

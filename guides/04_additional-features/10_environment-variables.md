@@ -278,9 +278,9 @@ Environment variables in Gradio provide a way to customize your applications and
 
 ### 30. `GRADIO_GATEWAY_SANDBOX`
 
-- **Description**: With `executor="process"` (the default), whether the operating system confines the gateway process, which serves HTTP and files, to the app's public directories (the upload and cache folders, static paths, `allowed_paths` and static mounts) and what Gradio needs to run. `auto` turns it on where the system supports it: Linux with Landlock (kernel 5.13 or later) and macOS. Elsewhere (Windows, Linux without Landlock), `auto` falls back to a guard inside Python, an audit hook that refuses the same file operations but that the system does not enforce. `strict` refuses to launch unless the system enforces the sandbox. `python` uses only the guard. `off` turns both off, and also gives the gateway the app's whole environment. The launch message says which of these is in effect. See [File Access](/guides/file-access).
+- **Description**: With `executor="process"` (the default), whether the operating system confines the gateway process, which serves HTTP and files, to the app's public directories (the upload and cache folders, static paths, `allowed_paths` and static mounts) and what Gradio needs to run. `auto` turns it on where the system supports it: Linux with Landlock (kernel 5.13 or later) and macOS. Elsewhere (Windows, Linux without Landlock), `auto` falls back to a guard inside Python, an audit hook that refuses the same file operations but that the system does not enforce. `strict` refuses to launch unless the system enforces the sandbox. `system` uses the system's sandbox where there is one and leaves the guard off elsewhere, for apps that would rather not pay the guard's cost on each request (a few percent on small requests; the system's sandbox costs nothing). `python` uses only the guard. `off` turns both off, and also gives the gateway the app's whole environment. The launch message says which of these is in effect. See [File Access](/guides/file-access).
 - **Default**: `auto`
-- **Options**: `auto`, `off`, `strict`, `python`
+- **Options**: `auto`, `off`, `strict`, `system`, `python`
 - **Example**:
   ```sh
   export GRADIO_GATEWAY_SANDBOX=off

@@ -39,6 +39,8 @@ MODES = ["python", *(["auto"] if BACKEND else [])]
         ("0", "off"),
         ("strict", "strict"),
         ("python", "python"),
+        ("system", "system"),
+        ("OS", "system"),
         ("REQUIRED", "strict"),
     ],
 )
@@ -679,6 +681,36 @@ def test_launch_message_says_whether_the_gateway_is_sandboxed(
         assert line in capsys.readouterr().out
     finally:
         demo.close()
+
+
+def test_system_setting_leaves_the_python_guard_off(monkeypatch):
+    """The way out of the guard's cost: the system's sandbox where there is
+    one, and nothing where there is not."""
+    monkeypatch.setenv(sandbox.SETTING, "system")
+    code = textwrap.dedent(
+        """
+        import sys
+        from gradio.processing import gateway, sandbox
+        hooks = []
+        sys.addaudithook = hooks.append
+        sandbox.os_backend = lambda: (None, "no sandbox here")
+        gateway.sandbox_policy = lambda *args: (sandbox.Policy(), [])
+        status = gateway.confine({}, {})
+        print(status.enabled, status.backend, len(hooks), status.describe())
+        """
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=Path(gr.__file__).parent.parent,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip().splitlines()[-1] == (
+        f"False None 0 off (no sandbox here; {sandbox.SETTING}=system)"
+    )
 
 
 def test_strict_does_not_accept_the_python_guard(monkeypatch):
