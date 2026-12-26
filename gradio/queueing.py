@@ -308,7 +308,9 @@ class Queue:
         self.live_updates = live_updates
         self.sleep_when_free = 0.05 if platform.system() == "Windows" else 0.001
         # Set when an event joins the queue, so that start_processing wakes at
-        # once instead of polling an empty queue
+        # once instead of polling an empty queue. Each run of start_processing
+        # makes its own: an app that is closed and launched again runs on a new
+        # event loop, and an asyncio.Event belongs to the loop that waited on it.
         self.work_arrived = asyncio.Event()
         self.progress_update_sleep_when_free = (
             0.1 if platform.system() == "Windows" else 0.01
@@ -325,7 +327,7 @@ class Queue:
         )
         self.events_recorded_per_fn: defaultdict[str | None, int] = defaultdict(int)
         self.cached_event_analytics_summary = {"functions": {}}
-        self.analytics_summary_stale = False
+        self.events_finished = 0
         self.events_recorded = 0
         self.event_count_at_last_cache = 0
         self.resume_ttl = float(os.getenv("GRADIO_QUEUE_SESSION_RESUME_TTL", "3600"))
@@ -337,49 +339,46 @@ class Queue:
 
     def analytics_summary(self) -> dict:
         """The summary that the monitoring page shows. It is computed when it is
-        asked for, not after every event: it reads every recorded event."""
-        if self.analytics_summary_stale:
-            self.analytics_summary_stale = False
-            self.compute_analytics_summary(list(self.event_analytics.values()))
+        asked for, not after every event, as it reads every recorded event. It
+        is computed again once GRADIO_ANALYTICS_CACHE_FREQUENCY events have
+        finished since the last time."""
+        finished = self.events_finished
+        if finished - self.event_count_at_last_cache >= self.ANAYLTICS_CACHE_FREQUENCY:
+            self.event_count_at_last_cache = finished
+            self.cached_event_analytics_summary = self.compute_analytics_summary(
+                list(self.event_analytics.values())
+            )
         return self.cached_event_analytics_summary
 
-    def compute_analytics_summary(self, records):
-        if not records:
-            return self.cached_event_analytics_summary
-        if (
-            self.events_recorded - self.event_count_at_last_cache
-            >= self.ANAYLTICS_CACHE_FREQUENCY
-        ):
-            self.event_count_at_last_cache = self.events_recorded
-            # Plain Python rather than numpy or pandas: core Gradio does not require
-            # either, and this runs after every event.
-            by_function: dict[str, list[dict]] = defaultdict(list)
-            for record in records:
-                if record.get("function") is not None:
-                    by_function[record["function"]].append(record)
-            metrics = {"functions": {}}
-            for fn_name in sorted(by_function):
-                fn_records = by_function[fn_name]
-                success = sum(r["status"] == "success" for r in fn_records)
-                failure = sum(r["status"] == "failed" for r in fn_records)
-                total = success + failure
-                success_rate = success / total if total > 0 else None
-                percentiles = _percentiles(
-                    [r["process_time"] for r in fn_records], [50, 90, 99]
-                )
-                metrics["functions"][fn_name] = {
-                    "success_rate": success_rate,
-                    "process_time_percentiles": {
-                        "50th": percentiles[0],
-                        "90th": percentiles[1],
-                        "99th": percentiles[2],
-                    },
-                    "total_requests": self.events_recorded_per_fn.get(
-                        fn_name, len(fn_records)
-                    ),
-                }
-            self.cached_event_analytics_summary = metrics
-        return self.cached_event_analytics_summary
+    def compute_analytics_summary(self, records) -> dict:
+        # Plain Python rather than numpy or pandas: core Gradio does not require
+        # either.
+        by_function: dict[str, list[dict]] = defaultdict(list)
+        for record in records:
+            if record.get("function") is not None:
+                by_function[record["function"]].append(record)
+        metrics = {"functions": {}}
+        for fn_name in sorted(by_function):
+            fn_records = by_function[fn_name]
+            success = sum(r["status"] == "success" for r in fn_records)
+            failure = sum(r["status"] == "failed" for r in fn_records)
+            total = success + failure
+            success_rate = success / total if total > 0 else None
+            percentiles = _percentiles(
+                [r["process_time"] for r in fn_records], [50, 90, 99]
+            )
+            metrics["functions"][fn_name] = {
+                "success_rate": success_rate,
+                "process_time_percentiles": {
+                    "50th": percentiles[0],
+                    "90th": percentiles[1],
+                    "99th": percentiles[2],
+                },
+                "total_requests": self.events_recorded_per_fn.get(
+                    fn_name, len(fn_records)
+                ),
+            }
+        return metrics
 
     def start(self):
         self.active_jobs = [None] * self.max_thread_count
@@ -1041,6 +1040,7 @@ class Queue:
                 return events, batch, concurrency_id
 
     async def start_processing(self) -> None:
+        self.work_arrived = asyncio.Event()
         try:
             while not self.stopped:
                 self.expire_detached_sessions()
@@ -1618,7 +1618,6 @@ class Queue:
                             stream_ended=self._stream_ended(fn, event, False),
                         ),
                     )
-                    self.analytics_summary_stale = True
             if response and response.get("is_generating", False):
                 old_response = response
                 old_err = err
@@ -1914,7 +1913,7 @@ class Queue:
                         if event in awake_events
                         else "cancelled"
                     )
-                self.analytics_summary_stale = True
+                self.events_finished += 1
 
                 self.event_ids_to_events.pop(event._id, None)
 

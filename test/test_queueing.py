@@ -48,6 +48,15 @@ class TestQueueing:
                 assert client.predict("a", api_name="/lambda") == "a"
                 assert time.monotonic() - start < 5
 
+    def test_events_run_after_the_app_is_closed_and_launched_again(self, connect):
+        with gr.Blocks() as demo:
+            box = gr.Textbox()
+            box.submit(lambda x: x, box, box)
+
+        for _ in range(2):
+            with connect(demo, executor="thread") as client:
+                assert client.predict("a", api_name="/lambda") == "a"
+
     def test_all_status_messages(self, connect):
         with gr.Blocks() as demo:
             name = gr.Textbox()
@@ -685,6 +694,38 @@ class TestQueueDoesNotAccumulate:
             demo._queue.analytics_summary()["functions"]["lambda"]["total_requests"]
             == 8
         )
+
+    def test_analytics_summary_asked_for_during_an_event_includes_it_once_it_ends(
+        self, connect
+    ):
+        started, release = threading.Event(), threading.Event()
+
+        def wait(x):
+            if x == "hold":
+                started.set()
+                release.wait(10)
+            return x
+
+        with gr.Blocks() as demo:
+            box = gr.Textbox()
+            box.submit(wait, box, box)
+
+        def percentiles():
+            summary = httpx2.get(f"{demo.local_url}monitoring/summary").json()
+            return summary["functions"]["wait"]["process_time_percentiles"]
+
+        with connect(demo, executor="thread") as client:
+            client.predict("a", api_name="/wait")
+            job = client.submit("hold", api_name="/wait")
+            assert started.wait(10)
+            assert percentiles()["50th"] is None
+            release.set()
+            assert job.result() == "hold"
+            for _ in range(50):
+                if percentiles()["50th"] is not None:
+                    break
+                time.sleep(0.1)
+            assert percentiles()["50th"] is not None
 
 
 class TestOwnEventStream:

@@ -16,6 +16,7 @@ import contextlib
 import hmac
 import weakref
 from collections.abc import Sequence
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import Any
 
 import httpx2
@@ -56,12 +57,15 @@ def shared_client() -> httpx2.AsyncClient:
     """This event loop's one client for the other side, so that forwarded
     requests reuse connections instead of opening one each. Idle connections
     are dropped before the server on the other side would close them (uvicorn
-    keeps them for 5 seconds)."""
+    keeps them for 5 seconds). It keeps no cookies: it carries the requests of
+    every user, and a cookie one reply set must not go out with the next
+    request. Each request's own Cookie header is forwarded as it came."""
     loop = asyncio.get_running_loop()
     client = _clients.get(loop)
     if client is None or client.is_closed:
         client = _clients[loop] = httpx2.AsyncClient(
             timeout=None,
+            cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
             limits=httpx2.Limits(
                 max_connections=None,
                 max_keepalive_connections=100,
