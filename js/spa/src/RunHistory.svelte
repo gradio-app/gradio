@@ -52,6 +52,7 @@
 	let loading = $state(false);
 	let error: string | null = $state(null);
 	let refresh_version = 0;
+	let page_header: HTMLElement | undefined = $state();
 
 	const bucket_id = $derived(storage.bucket_id ?? "");
 	const using_bucket = $derived(storage.type === "bucket");
@@ -180,8 +181,8 @@
 		storage = read_run_history_storage(scope);
 		// Embedded on Spaces this page loads inside an iframe the parent has
 		// already scrolled past, so it opens mid-list unless we ask for the top.
-		if ("parentIFrame" in window) {
-			window.parentIFrame?.scrollTo(0, 0);
+		if (window.parent !== window) {
+			page_header?.scrollIntoView({ block: "nearest" });
 		}
 		void refresh();
 		return on_run_history_change(() => {
@@ -303,7 +304,7 @@
 <svelte:window onkeydown={close_error} />
 
 <main class="history-page" data-testid="run-history">
-	<header class="page-header">
+	<header class="page-header" bind:this={page_header}>
 		<div class="title-block">
 			<h1>Run history ({runs.length})</h1>
 			<HistoryStorageControl {root} {scope} bind:storage />

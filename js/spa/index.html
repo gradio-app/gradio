@@ -48,6 +48,17 @@
 				font-family: Arial, Helvetica, sans-serif;
 			}
 
+			:root.scrolls-itself {
+				overflow: hidden;
+			}
+
+			:root.scrolls-itself body {
+				box-sizing: border-box;
+				flex: none !important;
+				height: 100vh;
+				overflow: auto;
+			}
+
 			@media (prefers-color-scheme: dark) {
 				body {
 					background: var(--bg-dark);
@@ -78,20 +89,25 @@
 				onReady: () =>
 					window.dispatchEvent(new Event("gradio:iframe-resizer-ready"))
 			};
-			// The page of a gr.Server app does not size its own frame, so the pages
-			// here scroll inside the frame instead of sizing it.
-			window.parent?.postMessage(
-				{
-					type: "SET_SCROLLING",
-					enabled: window.gradio_config?.mode === "server"
-				},
-				"*"
-			);
+			// The frame keeps its height and scrolling when it moves on to another
+			// page, so the run history leaves both alone and scrolls by itself.
+			window.__gradio_scrolls_itself__ =
+				window.parent !== window &&
+				/\/gradio_api\/runs\/?$/.test(window.location.pathname);
+			if (window.__gradio_scrolls_itself__) {
+				document.documentElement.classList.add("scrolls-itself");
+			} else {
+				window.parent?.postMessage(
+					{ type: "SET_SCROLLING", enabled: false },
+					"*"
+				);
+			}
 		</script>
 		<script>
 			(() => {
 				const root = {{ root_json }};
 				const rootUrl = new URL(root || "/", window.location.href);
+				const script = document.createElement("script");
 				const rootPath = rootUrl.pathname.replace(/\/$/, "");
 				const isColab =
 					window.gradio_config?.is_colab === true ||
@@ -102,7 +118,6 @@
 						.toString()
 						.replace(/\/$/, "");
 				}
-				if (window.gradio_config?.mode === "server") return;
 				// Same-hostname check as resolve_current_origin_url in
 				// @gradio/utils: this page is served by the gradio server, so
 				// when the hostnames match, the page's origin (which reflects
@@ -113,13 +128,16 @@
 					isColab || rootUrl.hostname === window.location.hostname
 						? window.location.origin
 						: rootUrl.origin;
-				const script = document.createElement("script");
+				const prefix =
+					window.gradio_config?.mode === "server"
+						? window.gradio_config.api_prefix
+						: "";
 				script.src = new URL(
-					`${rootPath}/static/js/iframeResizer.contentWindow.min.js`,
+					`${rootPath}${prefix}/static/js/iframeResizer.contentWindow.min.js`,
 					origin
 				).toString();
 				script.async = true;
-				document.head.appendChild(script);
+				if (!window.__gradio_scrolls_itself__) document.head.appendChild(script);
 			})();
 		</script>
 		<link rel="manifest" href="/manifest.json" />
