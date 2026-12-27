@@ -117,6 +117,7 @@ def test_handled_access_follows_the_abi():
     assert sandbox.handled_access(99) == sandbox.handled_access(5)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="A file name Windows refuses")
 def test_seatbelt_profile(tmp_path):
     public = tmp_path / "public"
     public.mkdir()
@@ -260,6 +261,12 @@ def test_python_guard_other_operations(guard):
     uploaded = str(base / "uploads" / "run.sh")
     assert refused(guard, "subprocess.Popen", uploaded, [uploaded], None, None)
     assert not refused(guard, "subprocess.Popen", sys.executable, [], None, None)
+    # On Windows the event names the program in its command line only
+    assert refused(guard, "subprocess.Popen", None, f'"{uploaded}" --flag', None, None)
+    assert refused(guard, "subprocess.Popen", None, [uploaded, "--flag"], None, None)
+    assert not refused(
+        guard, "subprocess.Popen", None, f'"{sys.executable}" -V', None, None
+    )
     # Events that name no file are left alone
     assert not refused(guard, "socket.connect", object(), ("127.0.0.1", 80))
 
@@ -518,7 +525,10 @@ def test_broken_path_check_in_the_file_route(mode, launch_probe, files, monkeypa
         if sandboxed:
             assert response.status_code != 200
             assert "the secret" not in response.text
-        else:
+        elif sys.platform != "win32":
+            # On Windows the route refuses these with its path check off too,
+            # so there this test does not show what the guard adds; the
+            # probe's unchecked read in the test above does
             assert response.text == "the secret"
 
 
@@ -580,7 +590,7 @@ def test_uploads_work_and_cannot_be_run(mode, launch_probe, tmp_path, monkeypatc
     )
     uploaded.chmod(0o755)
     ran = httpx2.get(f"{url}probe/run", params={"path": str(uploaded)}).json()
-    assert ran == {"ok": False, "value": "PermissionError"}
+    assert ran == {"ok": False, "value": "PermissionError"}, ran
 
 
 @pytest.mark.parametrize("mode", MODES)

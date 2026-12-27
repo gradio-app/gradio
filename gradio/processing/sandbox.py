@@ -458,6 +458,17 @@ class PythonGuard:
         elif event == "subprocess.Popen":
             # Nothing that was uploaded or written by the process is run
             executable = args[0]
+            if executable is None and len(args) > 1 and args[1]:
+                # Windows names the program in the command line only
+                command = args[1]
+                if isinstance(command, (str, bytes)):
+                    import shlex
+
+                    try:
+                        command = shlex.split(os.fsdecode(command), posix=False)
+                    except ValueError:
+                        command = []
+                executable = str(command[0]).strip('"') if command else None
             if executable and os.path.isabs(os.fsdecode(executable)):
                 real = os.path.normcase(os.path.realpath(os.fsdecode(executable)))
                 if self._within(real, self.write):
