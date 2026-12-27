@@ -99,23 +99,14 @@ jobs:
   test:
     permissions:
       contents: read
-    name: "test-${{ matrix.os }}-${{ matrix.test-type == 'flaky' && 'flaky' || 'not-flaky'}}${{ matrix.sandbox == 'off' && '-sandbox-off' || '' }}"
-    # TEMPORARY (with the sandbox matrix entry, fail-fast, the env and -v below):
-    # a Windows baseline with the gateway sandbox off, next to the default
-    timeout-minutes: 45
-    env:
-      GRADIO_GATEWAY_SANDBOX: ${{ matrix.sandbox }}
+    name: "test-${{ matrix.os }}-${{ matrix.test-type == 'flaky' && 'flaky' || 'not-flaky'}}"
     needs: [changes, build]
     if: needs.changes.outputs.should_run == 'true'
     strategy:
-      fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
         test-type: ["not flaky", "flaky"]
-        sandbox: ["auto"]
         exclude:
-          - os: ubuntu-latest
-            sandbox: "off"
           - os: ${{ github.event_name == 'pull_request' && contains( github.event.pull_request.labels.*.name, 'windows-tests') && 'dummy' || 'windows-latest' }}
           - test-type: ${{ github.event_name == 'pull_request' && contains( github.event.pull_request.labels.*.name, 'flaky-tests') && 'dummy' || 'flaky' }}
     runs-on: ${{ matrix.os }}
@@ -142,8 +133,7 @@ jobs:
           path: components-dist/
       - name: install dependencies
         id: install_deps
-        # TEMPORARY, to run the Windows tests with the unzip fix: restore @7.0-dev before merging
-        uses: "gradio-app/gradio/.github/actions/install-all-deps@claude/gateway-sandbox-437e7a"
+        uses: "gradio-app/gradio/.github/actions/install-all-deps@7.0-dev"
         with:
           python_version: "3.11"
           os: ${{ matrix.os }}
@@ -199,7 +189,7 @@ jobs:
         shell: bash
         run: |
           . ${{steps.install_deps.outputs.venv_activate}}
-          python -m pytest -n logical --durations=25 ${{ runner.os == 'Windows' && '-v test/test_gateway_sandbox.py' || '' }} -m "${{ matrix.test-type }} and not serial"
+          python -m pytest -n logical --durations=25 -m "${{ matrix.test-type }} and not serial"
       - name: Run non-flaky serial tests
         if: matrix.test-type == 'not flaky'
         shell: bash
