@@ -1,5 +1,11 @@
 # @gradio/theme
 
+## 0.8.0-dev.0
+
+### Features
+
+- [#14016](https://github.com/gradio-app/gradio/pull/14016) [`37d538e`](https://github.com/gradio-app/gradio/commit/37d538efb3e6089dad184009ab47c71ce80a93a3) - Make SSR mode the default when a patched Node is installed.  Thanks @dawoodkhan82!
+
 ## 0.7.0
 
 ### Features

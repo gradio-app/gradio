@@ -1,5 +1,13 @@
 # @gradio/tabitem
 
+## 0.10.2-dev.1
+
+### Dependency updates
+
+- @gradio/utils@0.16.0-dev.0
+- @gradio/tabs@0.11.3-dev.0
+- @gradio/column@0.5.0-dev.0
+
 ## 0.10.2-dev.0
 
 ### Dependency updates

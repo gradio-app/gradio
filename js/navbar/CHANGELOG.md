@@ -1,5 +1,14 @@
 # @gradio/navbar
 
+## 0.3.4-dev.1
+
+### Dependency updates
+
+- @gradio/statustracker@0.17.0-dev.0
+- @gradio/utils@0.16.0-dev.0
+- @gradio/atoms@0.27.0-dev.0
+- @gradio/core@1.14.0-dev.1
+
 ## 0.3.4-dev.0
 
 ### Dependency updates

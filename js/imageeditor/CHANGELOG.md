@@ -1,5 +1,20 @@
 # @gradio/imageeditor
 
+## 0.22.0-dev.1
+
+### Features
+
+- [#14079](https://github.com/gradio-app/gradio/pull/14079) [`d5d75b1`](https://github.com/gradio-app/gradio/commit/d5d75b13c8264fffeb25edc1b2f5932aeb1aa20d) - Add a fullscreen button to ImageEditor, Sketchpad and Paint.  Thanks @dawoodkhan82!
+
+### Dependency updates
+
+- @gradio/client@2.8.0-dev.1
+- @gradio/statustracker@0.17.0-dev.0
+- @gradio/utils@0.16.0-dev.0
+- @gradio/atoms@0.27.0-dev.0
+- @gradio/upload@0.20.0-dev.1
+- @gradio/image@0.29.0-dev.1
+
 ## 0.22.0-dev.0
 
 ### Features

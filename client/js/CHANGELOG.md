@@ -1,5 +1,21 @@
 # @gradio/client
 
+## 2.8.0-dev.1
+
+### Features
+
+- [#14076](https://github.com/gradio-app/gradio/pull/14076) [`46762e2`](https://github.com/gradio-app/gradio/commit/46762e2c6c43495be3271f08b8d7ae46496e4177) - Reduce Gradio's third-party dependencies.  Thanks @abidlabs!
+- [#14000](https://github.com/gradio-app/gradio/pull/14000) [`c9a6433`](https://github.com/gradio-app/gradio/commit/c9a643357c1fc43946adc57afb4d204ded5ed60e) - redact password field in run history.  Thanks @hannahblair!
+- [#13965](https://github.com/gradio-app/gradio/pull/13965) [`13250d5`](https://github.com/gradio-app/gradio/commit/13250d53bf71ef3077b9b6e318d2295de1bb8f87) - Stream audio and video over WebRTC with `transport=`, each stream waiting its turn in the queue.  Thanks @hysts!
+- [#14037](https://github.com/gradio-app/gradio/pull/14037) [`ec06278`](https://github.com/gradio-app/gradio/commit/ec06278ed72e5eb73494a9d171ca851d553dc82a) - workflow: add embedded inference token.  Thanks @hannahblair!
+- [#14094](https://github.com/gradio-app/gradio/pull/14094) [`4857a78`](https://github.com/gradio-app/gradio/commit/4857a783326c87c5e8efe92f7ffbe5dce7626f25) - Reopen the heartbeat when its connection drops.  Thanks @hysts!
+- [#14123](https://github.com/gradio-app/gradio/pull/14123) [`4b7a532`](https://github.com/gradio-app/gradio/commit/4b7a532801976019fa9045ac96fcbeddfbbccd6e) - Let WebRTC streams take one kind of media and send back another.  Thanks @hysts!
+- [#14088](https://github.com/gradio-app/gradio/pull/14088) [`e50bf71`](https://github.com/gradio-app/gradio/commit/e50bf71b58d00917affd92822de7341ddfb5fe12) - Replace the footer with a corner launcher on Blocks and gr.Server apps.  Thanks @dawoodkhan82!
+
+### Fixes
+
+- [#14128](https://github.com/gradio-app/gradio/pull/14128) [`95b6a72`](https://github.com/gradio-app/gradio/commit/95b6a7257e512cbc5dfa26bb04bb577d301cf19d) - Show WebRTC streams as starting until their first output, with their progress.  Thanks @hysts!
+
 ## 2.8.0-dev.0
 
 ### Features

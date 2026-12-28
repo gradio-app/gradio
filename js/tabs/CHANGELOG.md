@@ -1,5 +1,11 @@
 # @gradio/tabs
 
+## 0.11.3-dev.0
+
+### Dependency updates
+
+- @gradio/utils@0.16.0-dev.0
+
 ## 0.11.2
 
 ### Dependency updates
