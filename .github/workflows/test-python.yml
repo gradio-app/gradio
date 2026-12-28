@@ -103,6 +103,7 @@ jobs:
     needs: [changes, build]
     if: needs.changes.outputs.should_run == 'true'
     strategy:
+      fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
         test-type: ["not flaky", "flaky"]
@@ -193,8 +194,7 @@ jobs:
         run: |
           . ${{steps.install_deps.outputs.venv_activate}}
           uv pip install pytest-timeout
-          python -m pytest test/test_tmp_diag.py -p no:xdist -s --timeout=120 || true
-          python -m pytest test/components/test_webrtc.py -p no:xdist -s -k "test_offers_racing_for_one_turn_get_one_connection" --timeout=60 2>&1 | cut -c1-300 || true
+          DIAG_TASKS=1 python -m pytest test/components/test_webrtc.py -p no:xdist -s -k "test_offers_racing_for_one_turn_get_one_connection" --timeout=60 2>&1 | cut -c1-300 || true
           python -m pytest -n logical --timeout=180 -rfE --tb=short -m "not flaky and not serial" || true
           python -m pytest --timeout=240 -rfE --tb=short -m "not flaky and serial" || true
       - name: Run parallel tests

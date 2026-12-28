@@ -205,3 +205,40 @@ def stateful_mcp_app():
             queue=False,
         )
     return demo
+
+
+@pytest.fixture(autouse=True)
+def tmp_dump_tasks():
+    """TEMPORARY: where every task of every event loop is, after 25 seconds."""
+    import asyncio
+    import gc
+    import os
+    import sys
+    import threading
+
+    if not os.environ.get("DIAG_TASKS"):
+        yield
+        return
+    done = threading.Event()
+
+    def dump():
+        if done.wait(25):
+            return
+        for loop in [
+            o for o in gc.get_objects() if isinstance(o, asyncio.AbstractEventLoop)
+        ]:
+            print("LOOP", loop, file=sys.stderr)
+            try:
+                tasks = list(asyncio.all_tasks(loop))
+            except Exception as e:
+                print("  could not list", e, file=sys.stderr)
+                continue
+            for task in tasks:
+                print("  TASK", task.get_name(), file=sys.stderr)
+                task.print_stack(limit=12, file=sys.stderr)
+        sys.stderr.flush()
+
+    thread = threading.Thread(target=dump, daemon=True)
+    thread.start()
+    yield
+    done.set()
