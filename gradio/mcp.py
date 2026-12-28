@@ -876,6 +876,8 @@ class GradioMCPServer:
         Returns:
             The MCP server.
         """
+        from mcp.shared.exceptions import MCPError
+
         types = self.types
 
         async def call_tool(
@@ -1075,7 +1077,7 @@ class GradioMCPServer:
                             )
                         return types.ReadResourceResult(contents=[contents])
 
-            raise ValueError(f"Resource not found: {uri}")
+            raise MCPError(types.INVALID_PARAMS, f"Resource not found: {uri}")
 
         async def list_prompts(
             ctx: "ServerRequestContext",
@@ -1132,7 +1134,9 @@ class GradioMCPServer:
                 else None
             )
             if block_fn is None or getattr(block_fn.fn, "_mcp_type", None) != "prompt":
-                raise ValueError(f"Prompt not found: {name}")
+                # A plain exception reaches the client as "Internal server
+                # error" from mcp 2.4 on
+                raise MCPError(types.INVALID_PARAMS, f"Prompt not found: {name}")
             assert endpoint_name is not None  # noqa: S101
 
             arguments = params.arguments or {}

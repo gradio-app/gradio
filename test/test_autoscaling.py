@@ -13,6 +13,10 @@ import httpx2
 import pytest
 from gradio_client import Client
 
+from .process_tree import needs_replicas
+
+pytestmark = needs_replicas
+
 APP = """
 import os, time
 import gradio as gr

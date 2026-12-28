@@ -3,6 +3,7 @@ process, which built the app, runs its events."""
 
 import json
 import os
+import re
 import threading
 import time
 from contextlib import closing, contextmanager
@@ -13,6 +14,9 @@ from fastapi import Depends, HTTPException, Request
 from gradio_client import Client
 
 import gradio as gr
+
+from . import process_tree
+from .process_tree import is_or_runs_under, needs_replicas, own_group, signal_tree
 
 COUNTER = {"n": 0}
 
@@ -701,6 +705,7 @@ demo.launch(server_port=int(os.environ["PORT"]))
 """
 
 
+@needs_replicas
 def test_replicas_keep_concurrency_limit_per_process(tmp_path):
     import subprocess
     import sys
@@ -751,6 +756,7 @@ demo.launch(server_port=int(os.environ["PORT"]))
 """
 
 
+@needs_replicas
 def test_replicas_keep_a_running_stream_to_its_process(tmp_path):
     import subprocess
     import sys
@@ -1016,7 +1022,9 @@ def test_gateway_module_serves_routes_and_middleware(executor, tmp_path, monkeyp
         else:
             landing_pid = os.getpid()
         landing = httpx2.get(url)
-        assert landing.text == f"<p>welcome {landing_pid}</p>"
+        served_by = re.fullmatch(r"<p>welcome (\d+)</p>", landing.text)
+        assert served_by, landing.text
+        assert is_or_runs_under(int(served_by[1]), landing_pid)
         for path in ("", "config", "here", "routed/pid"):
             assert httpx2.get(f"{url}{path}").headers["x-tag"] == "t"
         assert httpx2.get(f"{url}here").json() == os.getpid()
@@ -1213,7 +1221,6 @@ def test_an_ended_stream_lets_the_next_one_run(end):
 
 
 def test_app_process_exits_when_the_gateway_dies(tmp_path):
-    import signal
     import subprocess
     import sys
 
@@ -1232,7 +1239,7 @@ def test_app_process_exits_when_the_gateway_dies(tmp_path):
     try:
         assert proc.stdout is not None
         line = next(line for line in proc.stdout if line.startswith("gateway"))
-        os.kill(int(line.split()[1]), signal.SIGKILL)
+        process_tree.kill(int(line.split()[1]))
         assert proc.wait(timeout=20) == 0
         assert "exited" in proc.stdout.read()
     finally:
@@ -1256,6 +1263,7 @@ demo.launch(server_port=int(os.environ["PORT"]), app_kwargs={"lifespan": lifespa
 """
 
 
+@needs_replicas
 def test_replicas_run_their_lifespan_teardown(tmp_path):
     import signal
     import subprocess
@@ -1448,7 +1456,6 @@ if __name__ == "__main__":
 
 
 def test_reload_mode_serves_the_reloaded_app(tmp_path):
-    import signal
     import subprocess
     import sys
 
@@ -1459,7 +1466,7 @@ def test_reload_mode_serves_the_reloaded_app(tmp_path):
         [sys.executable, "-m", "gradio", str(script)],
         cwd=tmp_path,
         env={**os.environ, "PYTHONPATH": os.getcwd()},
-        start_new_session=True,
+        **own_group(),
     )
     url = f"http://127.0.0.1:{port}/"
 
@@ -1492,7 +1499,7 @@ def test_reload_mode_serves_the_reloaded_app(tmp_path):
         assert labels() == ["after"]
         assert Client(url, verbose=False).predict("a", api_name="/echo") == "v2 a"
     finally:
-        os.killpg(proc.pid, signal.SIGTERM)
+        signal_tree(proc)
         proc.wait(timeout=30)
 
 

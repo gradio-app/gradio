@@ -44,6 +44,8 @@ from gradio.webrtc import connection as webrtc_connection
 from gradio.webrtc.handlers import VideoOptions
 from gradio.webrtc.utils import split_output
 
+from ..process_tree import needs_replicas
+
 
 def stream_fn_of(blocks, media):
     """The event of the stream with `transport=` that `media` (its gr.Image,
@@ -4260,6 +4262,7 @@ async def replica_app(tmp_path):
             print(log_path.read_text()[-5000:])
 
 
+@needs_replicas
 @pytest.mark.asyncio
 async def test_streams_on_two_replicas_each_stay_with_their_process(tmp_path):
     import os
