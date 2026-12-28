@@ -1603,22 +1603,25 @@ class TupleNoPrint(tuple):
 
 
 class MatplotlibBackendMananger:
+    """Uses matplotlib's "agg" backend while a function runs. This wraps every
+    call, so it switches backends only when another one is set."""
+
     def __enter__(self):
+        self._original_backend = None
         try:
             import matplotlib
-
-            self._original_backend = matplotlib.get_backend()
-            matplotlib.use("agg")
         except ImportError:
-            pass
+            return
+        backend = matplotlib.get_backend()
+        if backend.lower() != "agg":
+            self._original_backend = backend
+            matplotlib.use("agg")
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        try:
+        if self._original_backend is not None:
             import matplotlib
 
             matplotlib.use(self._original_backend)
-        except ImportError:
-            pass
 
 
 def tex2svg(formula, *_args):

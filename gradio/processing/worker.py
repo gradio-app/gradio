@@ -836,7 +836,10 @@ class Worker:
 
         import uvicorn
 
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        # Named as TCP so that asyncio turns off Nagle's algorithm on the
+        # connections it accepts: a reply's body would otherwise wait for the
+        # gateway to acknowledge its headers, about 40 ms on a reused connection
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("127.0.0.1", 0))
         sock.listen(128)
