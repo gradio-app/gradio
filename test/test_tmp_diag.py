@@ -27,7 +27,7 @@ def test_diag():
     client = grc.Client(local_url)
     done = threading.Event()
     t0 = time.monotonic()
-    log = []
+    log: list = []
     try:
         with httpx2.Client(timeout=10) as http:
 
