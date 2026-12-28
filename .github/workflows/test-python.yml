@@ -103,7 +103,6 @@ jobs:
     needs: [changes, build]
     if: needs.changes.outputs.should_run == 'true'
     strategy:
-      fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
         test-type: ["not flaky", "flaky"]
@@ -192,14 +191,7 @@ jobs:
         shell: bash
         run: |
           . ${{steps.install_deps.outputs.venv_activate}}
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            for i in $(seq 12); do
-              echo "ROUND $i"
-              timeout 300 python -m pytest -v -p no:cacheprovider test/components/test_webrtc.py -k "TestStreams" -x -n 4 -o faulthandler_timeout=100 > round.txt 2>&1 || { tail -400 round.txt; echo WATCHDOG; cat watchdog.txt || true; exit 1; }
-              tail -1 round.txt
-            done
-          fi
-          python -m pytest -n logical --durations=25 -v -o faulthandler_timeout=240 -m "${{ matrix.test-type }} and not serial"
+          python -m pytest -n logical --durations=25 -m "${{ matrix.test-type }} and not serial"
       - name: Run non-flaky serial tests
         if: matrix.test-type == 'not flaky'
         shell: bash
