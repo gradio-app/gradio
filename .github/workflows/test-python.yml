@@ -195,7 +195,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             for i in $(seq 25); do
               echo "ROUND $i"
-              python -m pytest -q -p no:cacheprovider test/components/test_webrtc.py -k "TestStreams" -x -n 4 2>&1 | tail -80 > round.txt || { cat round.txt; exit 1; }
+              timeout 300 python -m pytest -v -p no:cacheprovider test/components/test_webrtc.py -k "TestStreams" -x -n 4 -o faulthandler_timeout=100 > round.txt 2>&1 || { tail -400 round.txt; echo WATCHDOG; cat watchdog.txt || true; exit 1; }
               tail -1 round.txt
             done
             exit 1

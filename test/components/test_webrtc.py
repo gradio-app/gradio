@@ -3166,16 +3166,18 @@ class TestStreams:
     @pytest.mark.asyncio
     async def test_offers_racing_for_one_turn_get_one_connection(self, launched):
         h = launched
-        import sys
         import traceback
 
         async def watchdog():  # TEMPORARY
             await asyncio.sleep(25)
-            for task in asyncio.all_tasks():
-                print("TASK", task.get_name(), task.get_coro(), file=sys.stderr)
-                for frame in task.get_stack(limit=12):
-                    traceback.print_stack(frame, limit=1, file=sys.stderr)
-            sys.stderr.flush()
+            with open(
+                os.path.join(os.environ.get("GITHUB_WORKSPACE", "."), "watchdog.txt"),
+                "w",
+            ) as out:
+                for task in asyncio.all_tasks():
+                    print("TASK", task.get_name(), task.get_coro(), file=out)
+                    for frame in task.get_stack(limit=12):
+                        traceback.print_stack(frame, limit=1, file=out)
             os._exit(3)
 
         dog = asyncio.ensure_future(watchdog())
