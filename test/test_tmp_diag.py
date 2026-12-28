@@ -73,7 +73,7 @@ def test_diag():
             for sender in senders:
                 sender.start()
             q = demo._queue
-            end = time.monotonic() + 6
+            end = time.monotonic() + 15
             seen = 0
             while time.monotonic() < end:
                 seen = max(seen, q.streams_waiting_for_worker)
@@ -83,7 +83,10 @@ def test_diag():
                         "state",
                         q.streams_waiting_for_worker,
                         [bool(j) for j in q.active_jobs],
-                        len(q.event_ids_to_events),
+                        [
+                            (round(e.run_time, 2), e.out_of_time, e.called_once)
+                            for e in list(q.event_ids_to_events.values())
+                        ],
                     )
                 )
                 time.sleep(0.05)
@@ -94,5 +97,5 @@ def test_diag():
         done.set()
         client.close()
         demo.close()
-    print("\n".join(map(str, log[:400])))
+    print("\n".join(map(str, log[:900])))
     assert seen > 0, "never waited"
