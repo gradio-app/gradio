@@ -204,6 +204,11 @@ def frames_forever(*args):
         yield np.zeros((16, 16, 3), dtype=np.uint8)
 
 
+# What a wait may fall short of its length by on the clock: about 16 ms on
+# Windows, where time.monotonic() advances in steps of that
+CLOCK_TICK = time.get_clock_info("monotonic").resolution
+
+
 # A stream past its time limit, sending and receiving or only receiving (media
 # out only, started by a button): the server treats both the same, and the
 # page does not start one that only receives again without a click (see
@@ -5965,7 +5970,7 @@ class TestCleanUp:
         manager._add_shutdown(asyncio.Event().wait())
         started = time.monotonic()
         await manager._wait_for_shutdowns()
-        assert time.monotonic() - started >= 0.2
+        assert time.monotonic() - started >= 0.2 - CLOCK_TICK
         started = time.monotonic()
         await manager._wait_for_shutdowns()
         assert time.monotonic() - started < 0.1
@@ -5981,7 +5986,7 @@ class TestCleanUp:
         stream._shutdowns.add(manager._add_shutdown(asyncio.Event().wait()))
         started = time.monotonic()
         await stream.shut_down()
-        assert time.monotonic() - started >= 0.2
+        assert time.monotonic() - started >= 0.2 - CLOCK_TICK
         # Neither the stream's next step nor the next stream waits again
         started = time.monotonic()
         await stream.shut_down()

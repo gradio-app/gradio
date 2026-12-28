@@ -85,6 +85,21 @@ def connect():
 
 
 @pytest.fixture(autouse=True)
+def no_public_stun_server(monkeypatch):
+    """aiortc asks a public STUN server for its address from every network
+    adapter, and waits 5 seconds for an adapter that cannot reach it, such as
+    the virtual one of a Windows runner. The streams of a test connect within
+    the machine."""
+    try:
+        from aiortc import RTCIceGatherer
+    except ImportError:
+        return
+    monkeypatch.setattr(
+        RTCIceGatherer, "getDefaultIceServers", classmethod(lambda cls: [])
+    )
+
+
+@pytest.fixture(autouse=True)
 def gradio_temp_dir(monkeypatch, tmp_path):
     """tmp_path is unique to each test function.
     It will be cleared automatically according to pytest docs: https://docs.pytest.org/en/6.2.x/reference.html#tmp-path
