@@ -1,7 +1,7 @@
 # `gradio_components`: the UI components of Gradio
 
 Starting with Gradio 7, `pip install gradio` installs only the lightweight core:
-the server, the queue, the API engine and `gr.Server`. Everything that builds a
+the server, the queue, the API engine and `gr.App`. Everything that builds a
 user interface (`gr.Blocks`, `gr.Interface`, `gr.ChatInterface` and every built-in
 component such as `gr.Textbox` or `gr.Image`) lives in this package, together with
 the heavier dependencies those components need.

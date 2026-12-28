@@ -71,6 +71,9 @@ for guide_folder in guide_folders:
                     metadata = metadata.split(", ")
             return metadata
 
+        pretty_guide_name = (
+            get_labeled_metadata("Sidebar title:", is_list=False) or pretty_guide_name
+        )
         tags = get_labeled_metadata("Tags:")
         spaces = get_labeled_metadata("Related spaces:")
         contributor = get_labeled_metadata("Contributed by", is_list=False)

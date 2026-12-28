@@ -80,7 +80,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		vi.restoreAllMocks();
 	});
 
-	test("shows the launcher on a gr.Server or Blocks app's own page, without a <script> tag", async () => {
+	test("shows the launcher on a gr.App or Blocks app's own page, without a <script> tag", async () => {
 		const scripts = document.scripts.length;
 		expect(mount_launcher(app_config())).not.toBeNull();
 		expect(mount_launcher(app_config())).not.toBeNull();
@@ -922,7 +922,7 @@ describe.skipIf(!in_browser)("launcher in a browser", () => {
 		expect(shadow().querySelector(".ev")).toBeNull();
 	});
 
-	test("gr.Server endpoints (which default to show_progress='hidden') still show in the launcher", async () => {
+	test("gr.App endpoints (which default to show_progress='hidden') still show in the launcher", async () => {
 		mount_launcher(
 			app_config({
 				mode: "server",

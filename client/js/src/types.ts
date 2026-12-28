@@ -401,7 +401,7 @@ export interface ClientOptions {
 	 * Whether to show the Gradio launcher, the tab in the bottom-right corner
 	 * that shows this page's running events and the code for the last run, in
 	 * place of the footer. Defaults to true. It only appears in a browser, on
-	 * the app's own page (the Blocks page, or a gr.Server app's frontend), and
+	 * the app's own page (the Blocks page, or a gr.App app's frontend), and
 	 * false opts out just this client. The app can turn it off for everyone
 	 * with `footer_links=[]`.
 	 */

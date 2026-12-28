@@ -1290,7 +1290,7 @@ class TestRoutes:
         def block_anonymous(request: Request):
             return request.headers.get("user")
 
-        server = gr.Server()
+        server = gr.App()
 
         @server.api(name="echo")
         def echo(x: str) -> str:

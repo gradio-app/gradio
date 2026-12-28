@@ -1464,7 +1464,7 @@ class Blocks(BlockContext, BlocksEvents, metaclass=BlocksMeta):
         self._deprecated_head_paths = deprecated_kwargs.get("head_paths")
 
         if mode != "server":
-            # Only `gr.Server` works without components: it has no user interface.
+            # Only `gr.App` works without components: it has no user interface.
             _components_package.require("`gr.Blocks`")
 
         self.default_config = BlocksConfig(self)
@@ -3537,7 +3537,7 @@ Received inputs:
             )
             return TupleNoPrint((self.server_app, self.local_url, self.share_url))
 
-        # gr.Server apps have no UI for Node to render: the proxy would only forward
+        # gr.App apps have no UI for Node to render: the proxy would only forward
         # requests to Python (and break WebSocket routes), so SSR stays opt-in there.
         self.ssr_mode = self._resolve_ssr_mode(
             ssr_mode,
@@ -4617,7 +4617,7 @@ Received inputs:
 
 
 def close_all(verbose: bool = True) -> None:
-    """Closes every running app in this process, including `gr.Server` apps."""
+    """Closes every running app in this process, including `gr.App` apps."""
     for instance in Blocks.get_instances():
         if instance.is_running:
             instance.close(verbose)

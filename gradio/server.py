@@ -1,4 +1,4 @@
-"""Gradio Server mode — a FastAPI-based server with Gradio's API engine."""
+"""gr.App combines FastAPI with Gradio's API engine."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from gradio_client.documentation import document
 
 from gradio import mcp
 from gradio.i18n import I18n
-from gradio.routes import App
+from gradio.routes import App as RoutesApp
 from gradio.themes import ThemeClass as Theme
 
 if TYPE_CHECKING:
@@ -62,12 +62,11 @@ def import_gateway(path: str) -> tuple[fastapi.APIRouter, list]:
 
 
 @document("api", "launch")
-class Server(App):
+class App(RoutesApp):
     """
-    Server is the Gradio API engine exposed on a FastAPI application (Server mode),
-    also available as `gr.App`. It inherits from FastAPI, so all standard FastAPI
-    methods (.get(), .post(), .add_middleware(), .include_router(), etc.) work
-    directly on this instance.
+    `gr.App` is the Gradio API engine exposed on a FastAPI application. It
+    inherits from FastAPI, so all standard FastAPI methods (.get(), .post(),
+    .include_router(), etc.) work directly on this instance.
 
     New methods added on top of FastAPI:
         queue(): Decorator to register a Gradio API endpoint with queue,
@@ -96,7 +95,7 @@ class Server(App):
 
         app = gr.App()
 
-        @app.queue(name="hello")
+        @app.api(name="hello")
         def hello(name: str) -> str:
             return f"Hello {name}"
 
@@ -104,7 +103,7 @@ class Server(App):
 
         app.launch()
     Demos: server_app
-    Guides: server-mode
+    Guides: gr-app
     """
 
     def __init__(
@@ -375,8 +374,8 @@ class Server(App):
         resume_sessions: bool | None = None,
         executor: Literal["thread", "process"] | None = None,
         replicas: int | Literal["auto"] | None = None,
-    ) -> tuple[App, str, str]:
-        """Launch the Gradio API server (Server mode).
+    ) -> tuple[RoutesApp, str, str]:
+        """Launch the Gradio app.
 
         Parameters match ``Blocks.launch()``; see that method for full descriptions.
 

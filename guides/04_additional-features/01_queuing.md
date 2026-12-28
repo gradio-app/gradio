@@ -1,6 +1,22 @@
 # Queuing
 
-Every Gradio app comes with a built-in queuing system that can scale to thousands of concurrent users. Because many of your event listeners may involve heavy processing, Gradio automatically creates a queue to handle every event listener in the backend. Every event listener in your app automatically has a queue to process incoming events.
+Gradio queues calls to [`gr.App`](/guides/gr-app) endpoints and component event listeners by default.
+
+## Queuing API calls
+
+Set `concurrency_limit` on `@app.api()` to control how many calls can run at once. For example, if your model can handle two requests at a time, the third call waits for a slot. Here `model` is a text generation model you’ve already loaded.
+
+```python
+import gradio as gr
+
+app = gr.App()
+
+@app.api(concurrency_limit=2)
+def predict(prompt: str) -> str:
+    return model.generate(prompt)
+```
+
+If two endpoints use the same model, give them the same `concurrency_id` so they share the limit.
 
 ## Configuring the Queue
 

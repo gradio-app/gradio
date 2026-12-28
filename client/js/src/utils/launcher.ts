@@ -1,7 +1,7 @@
 // The Gradio launcher is the tab in the bottom-right corner of an app's page
 // that shows the page's running events and the code for the last run, in
 // place of the footer. It ships with the client: when the client connects to
-// an app from the app's own page (the Blocks page, or a gr.Server app's own
+// an app from the app's own page (the Blocks page, or a gr.App app's own
 // frontend), it loads the launcher (../launcher/ui.ts) and reports each event
 // to it. Nothing is added to the page's HTML.
 //

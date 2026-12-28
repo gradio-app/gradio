@@ -105,7 +105,7 @@ export function submit(
 			dependency.transport?.type === "webrtc" && !resume_event_id
 				? dependency.transport
 				: null;
-		// Named arguments (a gr.Server endpoint) in the endpoint's order
+		// Named arguments (a gr.App endpoint) in the endpoint's order
 		const transport_data =
 			webrtc && !Array.isArray(data)
 				? map_data_to_params(data, endpoint_info)

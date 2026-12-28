@@ -2,15 +2,31 @@
 
 In some cases, you may want to stream a sequence of outputs rather than show a single output at once. For example, you might have an image generation model and you want to show the image that is generated at each step, leading up to the final image. Or you might have a chatbot which streams its response one token at a time instead of returning it all at once.
 
-In such cases, you can supply a **generator** function into Gradio instead of a regular function. Creating generators in Python is very simple: instead of a single `return` value, a function should `yield` a series of values instead. Usually the `yield` statement is put in some kind of loop. Here's an example of an generator that simply counts up to a given number:
+With [`gr.App`](/guides/gr-app), decorate a Python **generator** with `@app.api()`. Each `yield` sends another value to the client. This example counts up from zero.
 
 ```python
-def my_generator(x):
+from collections.abc import Iterator
+import gradio as gr
+
+app = gr.App()
+
+@app.api()
+def count(x: int) -> Iterator[int]:
     for i in range(x):
         yield i
+
+app.launch()
 ```
 
-You supply a generator into Gradio the same way as you would a regular function. For example, here's a a (fake) image generation model that generates noise for several steps before outputting an image using the `gr.Interface` class:
+In a browser, iterate over the submission to read each value as it arrives. Here `client` is the JavaScript client from the [Quickstart](/guides/quickstart).
+
+```js
+for await (const message of client.submit("/count", { x: 3 })) {
+    if (message.type === "data") console.log(message.data[0]);
+}
+```
+
+For a `gr.Interface` example, here's a simulated image generation model that generates noise for several steps before outputting an image:
 
 $code_fake_diffusion
 $demo_fake_diffusion

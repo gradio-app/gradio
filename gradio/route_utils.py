@@ -87,12 +87,12 @@ config_lock = threading.Lock()
 API_PREFIX = "/gradio_api"
 
 # The first path segments that Gradio's API, login and monitoring routes are
-# served under, which a `gr.Server`'s static files can't take.
+# served under, which a `gr.App`'s static files can't take.
 RESERVED_PATHS = ("gradio_api", "config", "login", "logout", "monitoring")
 
 
 class RootStaticMount(Mount):
-    """A `gr.Server`'s StaticFiles mounted at "/". A plain Mount there matches
+    """A `gr.App`'s StaticFiles mounted at "/". A plain Mount there matches
     every request, Gradio's API included, so this one leaves the reserved
     paths to Gradio's routes. It still serves "/" and the other paths of
     Gradio's own page, which the app's frontend replaces."""

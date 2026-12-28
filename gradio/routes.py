@@ -964,7 +964,7 @@ class App(FastAPI):
                 base_url = "./"
                 if is_run_history:
                     # A custom frontend owns /assets and /static. Load the Runs
-                    # page's files under /gradio_api on a gr.Server instead.
+                    # page's files under /gradio_api on a gr.App instead.
                     trailing_slash = request.url.path.endswith("/")
                     if blocks.mode == "server":
                         base_url = "../" if trailing_slash else "./"
@@ -980,7 +980,7 @@ class App(FastAPI):
                 )
             except FileNotFoundError as err:
                 if not _components_package.is_installed():
-                    # The Gradio UI is shipped by `gradio_components`. A `gr.Server`
+                    # The Gradio UI is shipped by `gradio_components`. A `gr.App`
                     # app without it serves its own routes and the API only.
                     return HTMLResponse(NO_FRONTEND_PAGE)
                 if blocks.share:

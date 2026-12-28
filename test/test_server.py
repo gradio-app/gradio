@@ -18,12 +18,16 @@ from gradio.route_utils import API_PREFIX
 
 
 class TestServer:
+    def test_deprecated_server_alias(self):
+        with pytest.warns(DeprecationWarning, match=r"gr\.Server.*gr\.App"):
+            assert gr.Server is gr.App
+
     def test_server_launch_merges_lifespan_into_request_state(self):
         @asynccontextmanager
         async def lifespan(_):
             yield {"hello": "world"}
 
-        server = gr.Server()
+        server = gr.App()
 
         @server.get("/state-check")
         def state_check(request: Request):
@@ -43,7 +47,7 @@ class TestServer:
             gr.close_all()
 
     def test_server_launch_queue_and_api_predict(self):
-        server = gr.Server()
+        server = gr.App()
 
         @server.api(name="echo")
         def echo(x: str) -> str:
@@ -65,7 +69,7 @@ class TestServer:
             gr.close_all()
 
     def test_server_stream_can_resume_with_python_client(self):
-        server = gr.Server()
+        server = gr.App()
 
         @server.api(name="count")
         def count(limit: int) -> Iterator[str]:
@@ -106,7 +110,7 @@ class TestServer:
             gr.close_all()
 
     def test_server_api_generator_can_skip_an_output(self):
-        server = gr.Server()
+        server = gr.App()
 
         @server.api(name="count")
         def count(limit: int) -> Iterator[str]:
@@ -136,7 +140,7 @@ class TestServer:
             raise ValueError("Your machine must be logged in to HF")
 
         monkeypatch.setattr(oauth, "_get_mocked_oauth_info", no_login)
-        server = gr.Server()
+        server = gr.App()
 
         @server.api(name="report")
         def report(token: gr.OAuthToken | None) -> str:
@@ -156,7 +160,7 @@ class TestServer:
             gr.close_all()
 
     def test_server_launch_enables_mcp(self):
-        server = gr.Server()
+        server = gr.App()
 
         @server.api(name="double")
         def double(word: str) -> str:
@@ -181,7 +185,7 @@ class TestServer:
             gr.close_all()
 
     def test_server_api_appears_in_gradio_api_info(self):
-        server = gr.Server()
+        server = gr.App()
 
         @server.api(name="named_echo")
         def named_echo(msg: str) -> str:
@@ -198,7 +202,7 @@ class TestServer:
 
 def test_server_launch_args_match_blocks_launch():
     launch_params = inspect.signature(gr.Blocks.launch).parameters
-    server_params = inspect.signature(gr.Server.launch).parameters
+    server_params = inspect.signature(gr.App.launch).parameters
 
     exception_list = {"self", "_app"}
     missing_params = []
@@ -207,7 +211,7 @@ def test_server_launch_args_match_blocks_launch():
             missing_params.append(param_name)
 
     assert not missing_params, (
-        f"Parameters in Blocks.launch() but missing in Server.launch(): {missing_params}"
+        f"Parameters in Blocks.launch() but missing in App.launch(): {missing_params}"
     )
 
     extra_params = []
@@ -216,7 +220,7 @@ def test_server_launch_args_match_blocks_launch():
             extra_params.append(param_name)
 
     assert not extra_params, (
-        f"Parameters in Server.launch() but not in Blocks.launch(): {extra_params}"
+        f"Parameters in App.launch() but not in Blocks.launch(): {extra_params}"
     )
 
 
@@ -225,7 +229,7 @@ def test_static_files_mounted_at_root_leave_gradio_routes(tmp_path, executor):
     (tmp_path / "index.html").write_text("<h1>home</h1>")
     (tmp_path / "assets").mkdir()
     (tmp_path / "assets" / "app.js").write_text("// app")
-    app = gr.Server()
+    app = gr.App()
 
     @app.api(name="echo")
     def echo(x: str) -> str:
@@ -255,18 +259,18 @@ def test_static_files_mounted_at_root_leave_gradio_routes(tmp_path, executor):
 
 def test_mounts_that_hide_gradio_routes_raise(tmp_path):
     (tmp_path / "config").mkdir()
-    app = gr.Server()
+    app = gr.App()
     app.mount("/", StaticFiles(directory=tmp_path, html=True))
     with pytest.raises(ValueError, match="'config'"):
         app.launch(prevent_thread_lock=True)
 
-    app = gr.Server()
+    app = gr.App()
     app.mount(f"{API_PREFIX}/files", StaticFiles(directory=tmp_path))
     with pytest.raises(ValueError, match="can't be mounted"):
         app.launch(prevent_thread_lock=True)
 
-    app = gr.Server()
-    app.mount("/", gr.Server())
+    app = gr.App()
+    app.mount("/", gr.App())
     with pytest.raises(ValueError, match="receives every request"):
         app.launch(prevent_thread_lock=True)
 
@@ -277,7 +281,7 @@ def test_server_pages_are_served_unchanged(tmp_path, executor):
     they are: no <script> tag is added to them."""
     page = "<html><head><title>home</title></head><body><h1>home</h1></body></html>"
     (tmp_path / "index.html").write_text(page)
-    app = gr.Server()
+    app = gr.App()
     app.mount("/", StaticFiles(directory=tmp_path, html=True))
     _, url, _ = app.launch(executor=executor, prevent_thread_lock=True)
     try:
@@ -292,7 +296,7 @@ def test_server_pages_are_served_unchanged(tmp_path, executor):
 
 def test_server_launcher_can_be_turned_off(tmp_path):
     (tmp_path / "index.html").write_text("<body>home</body>")
-    app = gr.Server()
+    app = gr.App()
     app.mount("/", StaticFiles(directory=tmp_path, html=True))
     _, url, _ = app.launch(footer_links=[], prevent_thread_lock=True)
     try:
