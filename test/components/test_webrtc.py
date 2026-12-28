@@ -3166,6 +3166,19 @@ class TestStreams:
     @pytest.mark.asyncio
     async def test_offers_racing_for_one_turn_get_one_connection(self, launched):
         h = launched
+        import sys
+        import traceback
+
+        async def watchdog():  # TEMPORARY
+            await asyncio.sleep(25)
+            for task in asyncio.all_tasks():
+                print("TASK", task.get_name(), task.get_coro(), file=sys.stderr)
+                for frame in task.get_stack(limit=12):
+                    traceback.print_stack(frame, limit=1, file=sys.stderr)
+            sys.stderr.flush()
+            os._exit(3)
+
+        dog = asyncio.ensure_future(watchdog())
         first_event = await h.start("zero")
         await h.join("one")
         offers = [await make_offer(video=True) for _ in range(2)]
@@ -3185,6 +3198,7 @@ class TestStreams:
         }
         for pc in offers:
             await pc.close()
+        dog.cancel()
 
     @pytest.mark.asyncio
     async def test_rtc_configuration_resolution(self):

@@ -192,6 +192,14 @@ jobs:
         shell: bash
         run: |
           . ${{steps.install_deps.outputs.venv_activate}}
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            for i in $(seq 25); do
+              echo "ROUND $i"
+              python -m pytest -q -p no:cacheprovider test/components/test_webrtc.py -k "TestStreams" -x -n 4 2>&1 | tail -80 > round.txt || { cat round.txt; exit 1; }
+              tail -1 round.txt
+            done
+            exit 1
+          fi
           python -m pytest -n logical --durations=25 -v -o faulthandler_timeout=240 -m "${{ matrix.test-type }} and not serial"
       - name: Run non-flaky serial tests
         if: matrix.test-type == 'not flaky'
