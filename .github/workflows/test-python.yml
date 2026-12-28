@@ -114,6 +114,7 @@ jobs:
     # fail the run. ubuntu + not-flaky should, so that a red job shows up as a
     # red run rather than only inside the job.
     continue-on-error: ${{ matrix.test-type == 'flaky' || matrix.os == 'windows-latest' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Download gradio wheel
@@ -133,7 +134,7 @@ jobs:
           path: components-dist/
       - name: install dependencies
         id: install_deps
-        uses: "gradio-app/gradio/.github/actions/install-all-deps@7.0-dev"
+        uses: "gradio-app/gradio/.github/actions/install-all-deps@fix-windows-ci-ffmpeg-unzip"
         with:
           python_version: "3.11"
           os: ${{ matrix.os }}
