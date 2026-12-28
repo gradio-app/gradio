@@ -1,5 +1,17 @@
 # @gradio/paramviewer
 
+## 0.13.0-dev.0
+
+### Features
+
+- [#14016](https://github.com/gradio-app/gradio/pull/14016) [`37d538e`](https://github.com/gradio-app/gradio/commit/37d538efb3e6089dad184009ab47c71ce80a93a3) - Make SSR mode the default when a patched Node is installed.  Thanks @dawoodkhan82!
+
+### Dependency updates
+
+- @gradio/statustracker@0.17.0-dev.0
+- @gradio/utils@0.16.0-dev.0
+- @gradio/atoms@0.27.0-dev.0
+
 ## 0.12.1
 
 ### Dependency updates

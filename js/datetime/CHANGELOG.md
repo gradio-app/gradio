@@ -1,5 +1,13 @@
 # @gradio/datetime
 
+## 0.4.13-dev.0
+
+### Dependency updates
+
+- @gradio/statustracker@0.17.0-dev.0
+- @gradio/utils@0.16.0-dev.0
+- @gradio/atoms@0.27.0-dev.0
+
 ## 0.4.12
 
 ### Dependency updates
