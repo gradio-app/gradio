@@ -38,6 +38,8 @@ class Memory:
         self.kind = "cpu"
         self.telemetry_error = None
         self.gpu: tuple[float, dict[str, Any]] | None = None
+        # The GPUs the app's processes were last seen on
+        self.app_gpus: list[str] = []
         if platform.system() == "Darwin":
             self.kind = "unified"
             self.libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
@@ -63,7 +65,16 @@ class Memory:
         for pid, uuid, memory in nvidia_smi("compute-apps", "pid,gpu_uuid,used_memory"):
             if pid.isdigit() and int(pid) in pids:
                 used.setdefault(uuid, {})[int(pid)] = megabytes(memory)
-        app_gpus = [uuid for uuid in gpus if uuid in used] or self.visible(gpus)
+        # With no process (scaled to zero), the GPUs its processes used: the
+        # next one loads there, not on the first visible GPU
+        observed = [uuid for uuid in gpus if uuid in used]
+        if observed:
+            self.app_gpus = observed
+        app_gpus = (
+            observed
+            or [uuid for uuid in self.app_gpus if uuid in gpus]
+            or self.visible(gpus)
+        )
         result: dict[str, Any] = {"processes": {}}
         if app_gpus:
             # With several GPUs, the one with the least free memory decides

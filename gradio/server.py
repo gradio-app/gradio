@@ -375,6 +375,7 @@ class Server(App):
         resume_sessions: bool | None = None,
         executor: Literal["thread", "process"] | None = None,
         replicas: int | Literal["auto"] | None = None,
+        autoscale_group: str | None = None,
     ) -> tuple[App, str, str]:
         """Launch the Gradio API server (Server mode).
 
@@ -451,6 +452,7 @@ class Server(App):
             resume_sessions=resume_sessions,
             executor=executor,
             replicas=replicas,
+            autoscale_group=autoscale_group,
         )
 
     def _build_blocks(self) -> Blocks:
