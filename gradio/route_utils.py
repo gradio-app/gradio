@@ -61,6 +61,7 @@ from starlette.responses import (
     StreamingResponse,
 )
 from starlette.routing import Match, Mount, get_route_path
+from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from gradio import _components_package, history, processing_utils, utils
@@ -89,6 +90,7 @@ API_PREFIX = "/gradio_api"
 # The first path segments that Gradio's API, login and monitoring routes are
 # served under, which a `gr.Server`'s static files can't take.
 RESERVED_PATHS = ("gradio_api", "config", "login", "logout", "monitoring")
+GRADIO_ASSET_PREFIXES = ("assets/", "static/", "favicon.ico")
 
 
 class RootStaticMount(Mount):
@@ -100,9 +102,24 @@ class RootStaticMount(Mount):
     def matches(self, scope: Scope) -> tuple[Match, Scope]:
         if scope["type"] != "http":
             return Match.NONE, {}
-        if get_route_path(scope).lstrip("/").split("/")[0] in RESERVED_PATHS:
+        path = get_route_path(scope).lstrip("/")
+        if path.split("/")[0] in RESERVED_PATHS:
+            return Match.NONE, {}
+        if path.startswith(GRADIO_ASSET_PREFIXES) and not self._has_file(path):
             return Match.NONE, {}
         return super().matches(scope)
+
+    def _has_file(self, path: str) -> bool:
+        """Whether the app's static files include `path`. Gradio's own pages
+        (such as the run history page) load their scripts and styles from
+        /assets and /static, which fall through to Gradio's routes when the
+        app doesn't serve a file there itself."""
+        app = cast(StaticFiles, self.app)
+        try:
+            _, stat_result = app.lookup_path(path)
+        except Exception:
+            return False
+        return stat_result is not None
 
 
 GATEWAY_USER_SCOPE_KEY = "gradio.gateway_user"
