@@ -193,8 +193,7 @@ jobs:
         run: |
           . ${{steps.install_deps.outputs.venv_activate}}
           uv pip install pytest-timeout
-          python -m pytest test/components/test_webrtc.py -p no:xdist -k "TestStreams and test_a_stream_hands_over_at_its_time_limit_to_an_event_waiting and launched0" --timeout=120 -o log_cli=true -o log_cli_level=DEBUG -o log_cli_format="%(asctime)s.%(msecs)03d %(name)s %(message)s" -o log_cli_date_format="%H:%M:%S" > ice.log 2>&1 || true
-          grep -E "aioice|aiortc|PASSED|FAILED|assert" ice.log | grep -v "RTP\|RTCP\|rtp" | cut -c1-240 | head -400
+          python -m pytest test/test_tmp_diag.py -p no:xdist -s --timeout=120 || true
           python -m pytest -n logical --timeout=600 -rfE --tb=short -m "not flaky and not serial" || true
           python -m pytest --timeout=240 -rfE --tb=short -m "not flaky and serial" || true
       - name: Run parallel tests
