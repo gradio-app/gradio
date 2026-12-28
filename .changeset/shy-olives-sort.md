@@ -2,4 +2,4 @@
 "gradio": minor
 ---
 
-feat:Fix the Windows CI setup step that unpacks ffmpeg
+feat:Get the Windows CI test job running and passing
