@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 
 import click
 import pytest
@@ -58,7 +59,7 @@ def test_boolean_options_can_be_negated():
     )
     assert build_command.callback is _build
     CliRunner().invoke(command, ["some/dir", "--no-build-frontend", "--bump-version"])
-    assert str(seen["path"]) == "some/dir"
+    assert Path(seen["path"]) == Path("some/dir")
     assert seen["build_frontend"] is False
     assert seen["bump_version"] is True
     assert seen["generate_docs"] is True

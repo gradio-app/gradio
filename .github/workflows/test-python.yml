@@ -114,6 +114,8 @@ jobs:
     # fail the run. ubuntu + not-flaky should, so that a red job shows up as a
     # red run rather than only inside the job.
     continue-on-error: ${{ matrix.test-type == 'flaky' || matrix.os == 'windows-latest' }}
+    # A test that never returns would otherwise hold the runner for six hours
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Download gradio wheel
