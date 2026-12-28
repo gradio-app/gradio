@@ -132,9 +132,12 @@ def test_failed_connections_increase_backoff(response, short_backoff):
         with heartbeat_client(url):
             wait_for(lambda: len(attempts) >= 4)
             gaps = [b[0] - a[0] for a, b in zip(attempts, attempts[1:])]
-            assert gaps[0] >= 0.1
-            assert gaps[1] >= 0.2
-            assert gaps[2] >= 0.4
+            # A gap can measure one step of the clock short: about 16 ms on
+            # Windows, where time.monotonic() advances in steps of that
+            tick = time.get_clock_info("monotonic").resolution
+            assert gaps[0] >= 0.1 - tick
+            assert gaps[1] >= 0.2 - tick
+            assert gaps[2] >= 0.4 - tick
 
 
 def test_recovers_after_retryable_errors(short_backoff):

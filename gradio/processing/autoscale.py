@@ -27,6 +27,38 @@ def _setting(name: str, default: float) -> float:
     return float(os.environ.get(f"GRADIO_AUTOSCALE_{name}", default))
 
 
+class AppMemory:
+    """`Memory`, sampled by the app's process: a sandboxed gateway cannot
+    read other processes' memory or run nvidia-smi."""
+
+    telemetry_error = None
+
+    def __init__(self, pool: Pool):
+        self.pool = pool
+
+    def sample(self, pids: list[int]) -> dict[str, Any]:
+        import asyncio
+
+        link = self.pool.primary
+        try:
+            snapshot = asyncio.run_coroutine_threadsafe(
+                link._call("memory", {"pids": pids}), link.loop
+            ).result(15)
+            # The connection may carry a dict's keys as strings
+            snapshot["processes"] = {
+                int(pid): usage for pid, usage in snapshot["processes"].items()
+            }
+            return snapshot
+        except Exception as err:  # noqa: BLE001 -- no reading, so no new replica
+            return {
+                "kind": "cpu",
+                "total": 0,
+                "available": 0,
+                "processes": {},
+                "error": f"the app's process did not report memory: {err!r}",
+            }
+
+
 class Autoscaler:
     def __init__(self, pool: Pool, blocks: Blocks):
         self.pool = pool
@@ -38,7 +70,9 @@ class Autoscaler:
         self.cooldown_seconds = _setting("COOLDOWN_SECONDS", 60)
         self.trial_seconds = _setting("TRIAL_SECONDS", 10)
         self.trial_events = int(_setting("TRIAL_EVENTS", 12))
-        self.memory = Memory()
+        from gradio.processing import gateway
+
+        self.memory = AppMemory(pool) if gateway.SANDBOX.enabled else Memory()
         if self.memory.telemetry_error:
             print(
                 f'replicas="auto" cannot read GPU memory ({self.memory.telemetry_error}), '

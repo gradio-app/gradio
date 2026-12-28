@@ -1414,6 +1414,17 @@ async def make_offer(audio=False, video=False, receive=(), direction="sendrecv")
     return pc
 
 
+async def close_unconnected(pc):
+    """Closes an offer that was never given its answer. On Windows that close
+    sometimes never returns (about one run in three of the test that races two
+    offers), so there it is given 5 seconds and then left."""
+    try:
+        await asyncio.wait_for(pc.close(), timeout=5)
+    except TimeoutError:
+        if sys.platform != "win32":
+            raise
+
+
 class Harness:
     """Drives a launched app the way the browser does: join the queue with the
     stream event, wait for the turn, then negotiate the peer connection."""
@@ -3184,7 +3195,7 @@ class TestStreams:
             "connection_already_exists"
         }
         for pc in offers:
-            await pc.close()
+            await close_unconnected(pc)
 
     @pytest.mark.asyncio
     async def test_rtc_configuration_resolution(self):

@@ -5,6 +5,7 @@ Defines helper methods useful for loading and caching Interface examples.
 from __future__ import annotations
 
 import ast
+import contextlib
 import copy
 import csv
 import inspect
@@ -349,6 +350,11 @@ class Examples:
             simplify_file_data=False, verbose=False, dataset_file_name="log.csv"
         )
         self.cached_folder = utils.get_cache_folder() / str(self.dataset._id)
+        if self.cache_examples:
+            # The gateway process is given the cache folder to serve when it
+            # starts, and can only be given a folder that exists by then
+            with contextlib.suppress(OSError):
+                utils.get_cache_folder().mkdir(parents=True, exist_ok=True)
         if (
             os.environ.get("GRADIO_RESET_EXAMPLES_CACHE") == "True"
             and self.cached_folder.exists()

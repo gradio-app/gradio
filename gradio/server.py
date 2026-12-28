@@ -175,7 +175,7 @@ class Server(App):
             include_in_schema: Whether to include all routes in the OpenAPI schema.
             generate_unique_id_function: Custom function to generate unique operation IDs.
             separate_input_output_schemas: Whether to generate separate input/output schemas.
-            gateway: Routers to serve from the gateway process, by import path ("module:router", or a list of them), such as "web:router" for `router` in web.py. With executor="process", the gateway imports that module, and never this script, so those routes stay responsive while queued functions run; keep models out of it. Middleware the module defines in a `middleware` list wraps every route, Gradio's included. With executor="thread", the routers and middleware are added to this app.
+            gateway: Routers to serve from the gateway process, by import path ("module:router", or a list of them), such as "web:router" for `router` in web.py. With executor="process", the gateway imports that module, and never this script, so those routes stay responsive while queued functions run; keep models out of it. Middleware the module defines in a `middleware` list wraps every route, Gradio's included. With executor="thread", the routers and middleware are added to this app. Where the gateway's file sandbox is on (Linux and macOS, see GRADIO_GATEWAY_SANDBOX), this code can read only the app's public directories and sees only the environment variables Gradio needs: name others in GRADIO_GATEWAY_ENV, and other paths in GRADIO_GATEWAY_READ_PATHS or GRADIO_GATEWAY_WRITE_PATHS.
         """
         init_kwargs: dict[str, Any] = {
             "debug": debug,
