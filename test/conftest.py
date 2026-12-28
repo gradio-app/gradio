@@ -5,6 +5,7 @@ os.environ.setdefault("GRADIO_GATEWAY_ZYGOTE", "1")
 import inspect
 import pathlib
 import shutil
+import sys
 from contextlib import contextmanager
 
 import pytest
@@ -82,6 +83,31 @@ def connect():
             demo.close()
 
     return _connect
+
+
+@pytest.fixture(autouse=True)
+def webrtc_within_the_machine(monkeypatch):
+    """The streams of a test connect within the machine, so they do without
+    what aiortc does to reach another one.
+
+    It asks a public STUN server for its address from every network adapter,
+    and waits 5 seconds for an adapter that cannot reach it, such as the
+    virtual one of a Windows runner. On Windows, a connection also offers only
+    the loopback address: sending from that adapter fails, and closing a
+    connection with such a send still pending never returns on Python 3.11.
+    """
+    try:
+        import aioice.ice
+        from aiortc import RTCIceGatherer
+    except ImportError:
+        return
+    monkeypatch.setattr(
+        RTCIceGatherer, "getDefaultIceServers", classmethod(lambda cls: [])
+    )
+    if sys.platform == "win32":
+        monkeypatch.setattr(
+            aioice.ice, "get_host_addresses", lambda use_ipv4, use_ipv6: ["127.0.0.1"]
+        )
 
 
 @pytest.fixture(autouse=True)

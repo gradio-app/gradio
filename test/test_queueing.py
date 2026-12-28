@@ -1975,6 +1975,13 @@ def test_a_stream_that_runs_out_of_time_hands_over_to_an_event_waiting():
         demo.close()
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="On Windows the queue looks for a free worker every 50 ms (1 ms "
+    "elsewhere). A stream whose chunks keep coming frees its worker for less "
+    "than that between them, so the second stream never starts and none "
+    "waits for a worker.",
+)
 def test_streams_that_keep_the_workers_busy_hand_over_at_their_time_limit():
     def respond(chunk):
         time.sleep(0.2)

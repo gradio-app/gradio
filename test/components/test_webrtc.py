@@ -44,6 +44,8 @@ from gradio.webrtc import connection as webrtc_connection
 from gradio.webrtc.handlers import VideoOptions
 from gradio.webrtc.utils import split_output
 
+from ..process_tree import needs_replicas
+
 
 def stream_fn_of(blocks, media):
     """The event of the stream with `transport=` that `media` (its gr.Image,
@@ -200,6 +202,11 @@ def frames_forever(*args):
     while True:
         time.sleep(0.05)
         yield np.zeros((16, 16, 3), dtype=np.uint8)
+
+
+# What a wait may fall short of its length by on the clock: about 16 ms on
+# Windows, where time.monotonic() advances in steps of that
+CLOCK_TICK = time.get_clock_info("monotonic").resolution
 
 
 # A stream past its time limit, sending and receiving or only receiving (media
@@ -4260,6 +4267,7 @@ async def replica_app(tmp_path):
             print(log_path.read_text()[-5000:])
 
 
+@needs_replicas
 @pytest.mark.asyncio
 async def test_streams_on_two_replicas_each_stay_with_their_process(tmp_path):
     import os
@@ -5962,7 +5970,7 @@ class TestCleanUp:
         manager._add_shutdown(asyncio.Event().wait())
         started = time.monotonic()
         await manager._wait_for_shutdowns()
-        assert time.monotonic() - started >= 0.2
+        assert time.monotonic() - started >= 0.2 - CLOCK_TICK
         started = time.monotonic()
         await manager._wait_for_shutdowns()
         assert time.monotonic() - started < 0.1
@@ -5978,7 +5986,7 @@ class TestCleanUp:
         stream._shutdowns.add(manager._add_shutdown(asyncio.Event().wait()))
         started = time.monotonic()
         await stream.shut_down()
-        assert time.monotonic() - started >= 0.2
+        assert time.monotonic() - started >= 0.2 - CLOCK_TICK
         # Neither the stream's next step nor the next stream waits again
         started = time.monotonic()
         await stream.shut_down()

@@ -98,15 +98,22 @@ class TestInterface:
     @patch("time.sleep")
     @pytest.mark.serial
     def test_block_thread(self, mock_sleep):
-        with pytest.raises(KeyboardInterrupt):
-            with captured_output() as (out, _):
-                mock_sleep.side_effect = KeyboardInterrupt()
-                interface = Interface(lambda x: x, "textbox", "label")
+        with captured_output() as (out, _):
+            mock_sleep.side_effect = KeyboardInterrupt()
+            interface = Interface(lambda x: x, "textbox", "label")
+            try:
                 interface.launch(prevent_thread_lock=False)
-                output = out.getvalue().strip()
+            except KeyboardInterrupt:
+                # From a sleep while the server starts, before the thread blocks
+                pass
+            else:
                 assert (
-                    "Keyboard interruption in main thread... closing server." in output
+                    "Keyboard interruption in main thread... closing server."
+                    in out.getvalue()
                 )
+            finally:
+                mock_sleep.side_effect = None
+                interface.close()
 
     @patch("gradio.utils.colab_check")
     @patch("gradio.networking.setup_tunnel")

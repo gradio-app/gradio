@@ -1530,7 +1530,9 @@ class App(FastAPI):
 
             path = routes_safe_join(
                 DeveloperPath(module_dir),
-                UserProvidedPath(requested_path),
+                # On Windows, joining to a TEMPLATE_DIR without a trailing
+                # slash gives a backslash, which the join below refuses
+                UserProvidedPath(Path(requested_path).as_posix()),
             )
 
             # Uncomment when we support custom component SSR

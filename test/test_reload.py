@@ -9,6 +9,8 @@ import gradio as gr
 from gradio.cli.commands.reload import _setup_config, build_app
 from gradio.http_server import Server
 
+from .process_tree import SIGKILL, own_group, signal_tree
+
 
 def build_demo():
     with gr.Blocks() as demo:
@@ -244,7 +246,6 @@ class TestAppHotReload:
     ):
         import json
         import os
-        import signal
         import socket
         import sys
         import time
@@ -308,7 +309,7 @@ class TestAppHotReload:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
-            start_new_session=True,
+            **own_group(),
         )
         try:
             # Wait for initial server startup
@@ -375,17 +376,13 @@ class TestAppHotReload:
                 assert paths.keys() >= initial_paths.keys()
                 assert "post" in paths["/ping"]
         finally:
+            # With the processes it started: on Windows they are not ended
+            # with it, and they hold the pipe that is read below open
             if proc.poll() is None:
-                if os.name != "nt":
-                    os.killpg(proc.pid, signal.SIGTERM)
-                else:
-                    proc.terminate()
+                signal_tree(proc)
                 try:
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
-                    if os.name != "nt":
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    else:
-                        proc.kill()
+                    signal_tree(proc, SIGKILL)
             output = proc.stdout.read() if proc.stdout else ""
             assert "AttributeError" not in output, output
