@@ -103,6 +103,7 @@ jobs:
     needs: [changes, build]
     if: needs.changes.outputs.should_run == 'true'
     strategy:
+      fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
         test-type: ["not flaky", "flaky"]
@@ -191,7 +192,7 @@ jobs:
         shell: bash
         run: |
           . ${{steps.install_deps.outputs.venv_activate}}
-          python -m pytest -n logical --durations=25 -m "${{ matrix.test-type }} and not serial"
+          python -m pytest -n logical --durations=25 -v -o faulthandler_timeout=240 -m "${{ matrix.test-type }} and not serial"
       - name: Run non-flaky serial tests
         if: matrix.test-type == 'not flaky'
         shell: bash
