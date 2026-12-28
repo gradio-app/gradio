@@ -5,6 +5,7 @@ os.environ.setdefault("GRADIO_GATEWAY_ZYGOTE", "1")
 import inspect
 import pathlib
 import shutil
+import sys
 from contextlib import contextmanager
 
 import pytest
@@ -85,18 +86,28 @@ def connect():
 
 
 @pytest.fixture(autouse=True)
-def no_public_stun_server(monkeypatch):
-    """aiortc asks a public STUN server for its address from every network
-    adapter, and waits 5 seconds for an adapter that cannot reach it, such as
-    the virtual one of a Windows runner. The streams of a test connect within
-    the machine."""
+def webrtc_within_the_machine(monkeypatch):
+    """The streams of a test connect within the machine, so they do without
+    what aiortc does to reach another one.
+
+    It asks a public STUN server for its address from every network adapter,
+    and waits 5 seconds for an adapter that cannot reach it, such as the
+    virtual one of a Windows runner. On Windows, a connection also offers only
+    the loopback address: sending from that adapter fails, and closing a
+    connection with such a send still pending never returns on Python 3.11.
+    """
     try:
+        import aioice.ice
         from aiortc import RTCIceGatherer
     except ImportError:
         return
     monkeypatch.setattr(
         RTCIceGatherer, "getDefaultIceServers", classmethod(lambda cls: [])
     )
+    if sys.platform == "win32":
+        monkeypatch.setattr(
+            aioice.ice, "get_host_addresses", lambda use_ipv4, use_ipv6: ["127.0.0.1"]
+        )
 
 
 @pytest.fixture(autouse=True)
@@ -205,40 +216,3 @@ def stateful_mcp_app():
             queue=False,
         )
     return demo
-
-
-@pytest.fixture(autouse=True)
-def tmp_dump_tasks():
-    """TEMPORARY: where every task of every event loop is, after 25 seconds."""
-    import asyncio
-    import gc
-    import os
-    import sys
-    import threading
-
-    if not os.environ.get("DIAG_TASKS"):
-        yield
-        return
-    done = threading.Event()
-
-    def dump():
-        if done.wait(25):
-            return
-        for loop in [
-            o for o in gc.get_objects() if isinstance(o, asyncio.AbstractEventLoop)
-        ]:
-            print("LOOP", loop, file=sys.stderr)
-            try:
-                tasks = list(asyncio.all_tasks(loop))
-            except Exception as e:
-                print("  could not list", e, file=sys.stderr)
-                continue
-            for task in tasks:
-                print("  TASK", task.get_name(), file=sys.stderr)
-                task.print_stack(limit=12, file=sys.stderr)
-        sys.stderr.flush()
-
-    thread = threading.Thread(target=dump, daemon=True)
-    thread.start()
-    yield
-    done.set()
