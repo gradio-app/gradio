@@ -55,7 +55,6 @@
 		"waiting": "Kutilmoqda"
 	},
 	"blocks": {
-		"connection_can_break": "Mobil qurilmada, agar bu yorliq fokusdan chiqsa yoki qurilma uyqu rejimiga o'tsa, aloqa uzilib, navbatdagi o'rningizni yo'qotishingiz mumkin.",
 		"long_requests_queue": "So'rovlar navbati juda uzun. Navbatni chetlab o'tish uchun bu Space-ni nusxalang.",
 		"lost_connection": "Sahifadan chiqib ketganligi sababli aloqa uzildi. Navbatga qayta qo'shilmoqda...",
 		"waiting_for_inputs": "Fayl(lar) yuklanib bo'lishini kutish, iltimos, qayta urinib ko'ring."

@@ -23,7 +23,6 @@
 		"drop_to_upload": "将音频文件拖放到此处以上传"
 	},
 	"blocks": {
-		"connection_can_break": "在移动设备上，如果此标签页失去焦点或设备休眠，连接可能会中断，导致您在队列中失去位置。",
 		"long_requests_queue": "有一个长时间的待处理请求队列。复制此 Space 以跳过队列。",
 		"lost_connection": "由于离开页面，连接已丢失。正在重新加入队列...",
 		"waiting_for_inputs": "等待文件上传完成，请稍后重试。"

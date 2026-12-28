@@ -406,6 +406,8 @@ class BlocksConfigDict(TypedDict):
     analytics_enabled: bool
     components: list[dict[str, Any]]
     css: str | None
+    heartbeat_interval: float
+    queue_resume_ttl: float
     connect_heartbeat: bool
     js: str | None
     head: str | None

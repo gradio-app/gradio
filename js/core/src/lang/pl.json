@@ -23,7 +23,6 @@
 		"drop_to_upload": "Upuść plik audio tutaj, aby go przesłać"
 	},
 	"blocks": {
-		"connection_can_break": "Na urządzeniu mobilnym połączenie może zostać przerwane, jeśli ta karta straci fokus lub urządzenie przejdzie w tryb uśpienia, tracąc twoje miejsce w kolejce.",
 		"long_requests_queue": "Istnieje długa kolejka oczekujących żądań. Zduplikuj ten Space, aby ją pominąć.",
 		"lost_connection": "Utracono połączenie z powodu opuszczenia strony. Powrót do kolejki...",
 		"waiting_for_inputs": "Oczekiwanie na zakończenie przesyłania pliku(ów), proszę spróbować ponownie."

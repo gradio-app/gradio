@@ -2999,6 +2999,8 @@ Received inputs:
             "components": [],
             "css": self.css,
             "connect_heartbeat": False,
+            "heartbeat_interval": utils.get_heartbeat_rate(),
+            "queue_resume_ttl": self._queue.resume_ttl,
             "js": self.js,
             "head": self.head,
             "title": self.title or "Gradio",

@@ -55,7 +55,6 @@
 		"waiting": "Wachten"
 	},
 	"blocks": {
-		"connection_can_break": "Op mobiel kan de verbinding verbroken worden als dit tabblad niet actief is of het apparaat in slaapstand gaat, waardoor je plaats in de wachtrij verloren gaat.",
 		"long_requests_queue": "Er is een lange wachtrij van aanvragen. Dupliceer deze Space om de wachtrij over te slaan.",
 		"lost_connection": "Verbinding verloren door het verlaten van de pagina. Opnieuw aansluiten in de wachtrij...",
 		"waiting_for_inputs": "Wachten tot het uploaden van bestand(en) is voltooid, probeer het opnieuw."

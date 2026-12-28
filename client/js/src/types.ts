@@ -180,6 +180,8 @@ export interface Config {
 	session_user?: string | null;
 	analytics_enabled: boolean;
 	connect_heartbeat: boolean;
+	heartbeat_interval?: number;
+	queue_resume_ttl?: number;
 	dev_mode: boolean;
 	auth_message: string;
 	components: ComponentMeta[];

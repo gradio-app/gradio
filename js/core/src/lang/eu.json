@@ -23,7 +23,6 @@
 		"drop_to_upload": "Arrastatu audio fitxategia hemen igotzeko"
 	},
 	"blocks": {
-		"connection_can_break": "Mugikorretan, konexioa eten daiteke fitxa honek fokua galtzen badu edo gailua lokartu egiten bada, ilaran duzun posizioa galduz.",
 		"long_requests_queue": "Eskaera ilara luzea dago zain. Space hau bikoiztu saltatzeko.",
 		"lost_connection": "Konexioa galdu da orria uzteagatik. Ilarara itzultzen...",
 		"waiting_for_inputs": "Itxaron fitxategiak igo arte, saiatu berriro mesedez"

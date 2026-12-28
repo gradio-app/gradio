@@ -998,7 +998,7 @@ export class DependencyManager {
 				// `.failure()`, which a refresh in the middle of the run must not
 				// cut off (e.g. `gr.ChatInterface` saves the history in one).
 				const { success, failure, all } = dep.get_triggers();
-				let outcome: "complete" | "error" | null = null;
+				let outcome: "complete" | "error" | "gone" | null = null;
 
 				try {
 					for await (const result of submission) {
@@ -1025,7 +1025,9 @@ export class DependencyManager {
 						) {
 							// The server answered but no longer has the job (e.g. it
 							// restarted), so there is nothing to resume: this is not
-							// the job failing, and the page keeps what it restored.
+							// the job failing. Run only unconditional .then() steps
+							// so restored controls (e.g. the chat input) unlock.
+							outcome = "gone";
 							this.loading_stati.update({
 								status: "complete",
 								fn_index,
@@ -1080,13 +1082,12 @@ export class DependencyManager {
 				}
 				// `cancel()` runs a cancelled run's chain
 				if (outcome !== null && !this.cancelled.has(submission)) {
-					// As for a run that was not interrupted: `.then()` and
-					// `.success()` follow a completed run, `.then()` and
-					// `.failure()` a failed one.
 					const chained =
-						outcome === "complete"
-							? [...success, ...all]
-							: [...failure, ...all];
+						outcome === "gone"
+							? all
+							: outcome === "complete"
+								? [...success, ...all]
+								: [...failure, ...all];
 					for (const dep_id of chained) {
 						this.dispatch({
 							type: "fn",

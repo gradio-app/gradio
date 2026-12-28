@@ -23,7 +23,6 @@
 		"waiting": "Ootel"
 	},
 	"blocks": {
-		"connection_can_break": "Mobiilis võib ühendus katkeda, kui see vahekaart kaotab fookuse või seade läheb ooteolekusse, mistõttu kaob sinu koht järjekorras.",
 		"long_requests_queue": "Ootel päringute järjekord on pikk. Vahelejätmiseks dubleeri see Space.",
 		"lost_connection": "Ühendus katkes lehelt lahkumise tõttu. Liitutakse järjekorraga uuesti...",
 		"waiting_for_inputs": "Oodatakse faili(de) üleslaadimise lõppu, palun proovi uuesti."
