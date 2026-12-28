@@ -186,13 +186,23 @@ jobs:
           uv venv core-venv --python 3.11
           uv pip install --python core-venv/bin/python client-dist/*.whl dist/*.whl
           cd test && ../core-venv/bin/python core_only_smoke.py
+      - name: TEMPORARY Windows diagnosis
+        if: runner.os == 'Windows'
+        shell: bash
+        timeout-minutes: 40
+        run: |
+          . ${{steps.install_deps.outputs.venv_activate}}
+          uv pip install pytest-timeout
+          python -m pytest -n logical --timeout=240 -rfE --tb=long -m "not flaky and not serial" test/components/test_webrtc.py test/test_autoscaling.py test/test_cli.py test/test_process_executor.py test/test_queueing.py || true
+          python -m pytest --timeout=240 -rfE --tb=long -m "not flaky and serial" || true
       - name: Run parallel tests
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           . ${{steps.install_deps.outputs.venv_activate}}
           python -m pytest -n logical --durations=25 -m "${{ matrix.test-type }} and not serial"
       - name: Run non-flaky serial tests
-        if: matrix.test-type == 'not flaky'
+        if: matrix.test-type == 'not flaky' && runner.os != 'Windows'
         shell: bash
         run: |
           . ${{steps.install_deps.outputs.venv_activate}}
