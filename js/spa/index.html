@@ -48,6 +48,17 @@
 				font-family: Arial, Helvetica, sans-serif;
 			}
 
+			:root.scrolls-itself {
+				overflow: hidden;
+			}
+
+			:root.scrolls-itself body {
+				box-sizing: border-box;
+				flex: none !important;
+				height: 100vh;
+				overflow: auto;
+			}
+
 			@media (prefers-color-scheme: dark) {
 				body {
 					background: var(--bg-dark);
@@ -78,10 +89,19 @@
 				onReady: () =>
 					window.dispatchEvent(new Event("gradio:iframe-resizer-ready"))
 			};
-			window.parent?.postMessage(
-				{ type: "SET_SCROLLING", enabled: false },
-				"*"
-			);
+			// The frame keeps its height and scrolling when it moves on to another
+			// page, so the run history leaves both alone and scrolls by itself.
+			window.__gradio_scrolls_itself__ =
+				window.parent !== window &&
+				/\/gradio_api\/runs\/?$/.test(window.location.pathname);
+			if (window.__gradio_scrolls_itself__) {
+				document.documentElement.classList.add("scrolls-itself");
+			} else {
+				window.parent?.postMessage(
+					{ type: "SET_SCROLLING", enabled: false },
+					"*"
+				);
+			}
 		</script>
 		<script>
 			(() => {
@@ -117,7 +137,7 @@
 					origin
 				).toString();
 				script.async = true;
-				document.head.appendChild(script);
+				if (!window.__gradio_scrolls_itself__) document.head.appendChild(script);
 			})();
 		</script>
 		<link rel="manifest" href="/manifest.json" />
