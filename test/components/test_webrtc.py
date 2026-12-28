@@ -1414,6 +1414,17 @@ async def make_offer(audio=False, video=False, receive=(), direction="sendrecv")
     return pc
 
 
+async def close_unconnected(pc):
+    """Closes an offer that was never given its answer. On Windows that close
+    sometimes never returns (about one run in three of the test that races two
+    offers), so there it is given 5 seconds and then left."""
+    try:
+        await asyncio.wait_for(pc.close(), timeout=5)
+    except TimeoutError:
+        if sys.platform != "win32":
+            raise
+
+
 class Harness:
     """Drives a launched app the way the browser does: join the queue with the
     stream event, wait for the turn, then negotiate the peer connection."""
@@ -3166,21 +3177,6 @@ class TestStreams:
     @pytest.mark.asyncio
     async def test_offers_racing_for_one_turn_get_one_connection(self, launched):
         h = launched
-        import traceback
-
-        async def watchdog():  # TEMPORARY
-            await asyncio.sleep(25)
-            with open(
-                os.path.join(os.environ.get("GITHUB_WORKSPACE", "."), "watchdog.txt"),
-                "w",
-            ) as out:
-                for task in asyncio.all_tasks():
-                    print("TASK", task.get_name(), task.get_coro(), file=out)
-                    for frame in task.get_stack(limit=12):
-                        traceback.print_stack(frame, limit=1, file=out)
-            os._exit(3)
-
-        dog = asyncio.ensure_future(watchdog())
         first_event = await h.start("zero")
         await h.join("one")
         offers = [await make_offer(video=True) for _ in range(2)]
@@ -3199,8 +3195,7 @@ class TestStreams:
             "connection_already_exists"
         }
         for pc in offers:
-            await pc.close()
-        dog.cancel()
+            await close_unconnected(pc)
 
     @pytest.mark.asyncio
     async def test_rtc_configuration_resolution(self):
